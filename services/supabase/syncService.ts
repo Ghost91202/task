@@ -148,6 +148,33 @@ const learningNoteSchema = z.object( {
 	updated_at: z.string(),
 } );
 
+const appRestrictionSchema = z.object( {
+	id: z.string().min( 1 ),
+	user_id: z.string().uuid(),
+	package_name: z.string().min( 1 ).max( 255 ),
+	label: z.string().min( 1 ),
+	category: z.enum( [ 'social', 'games', 'entertainment', 'custom' ] ),
+	is_active: z.boolean(),
+	daily_limit_minutes: z.number().int().positive().nullable(),
+	temporary_until: z.number().int().nullable(),
+	created_at: z.string(),
+	updated_at: z.string(),
+} );
+
+const restrictionScheduleSchema = z.object( {
+	id: z.string().min( 1 ),
+	user_id: z.string().uuid(),
+	name: z.string().min( 1 ),
+	start_time: z.string().regex( /^(?:[01]\d|2[0-3]):[0-5]\d$/ ),
+	end_time: z.string().regex( /^(?:[01]\d|2[0-3]):[0-5]\d$/ ),
+	days: z.array( z.number().int().min( 0 ).max( 6 ) ),
+	package_names: z.array( z.string().min( 1 ) ),
+	enabled: z.boolean(),
+	timezone: z.string().min( 1 ),
+	created_at: z.string(),
+	updated_at: z.string(),
+} );
+
 type LearningTable =
 	| 'study_plans'
 	| 'study_plan_tasks'
@@ -155,6 +182,34 @@ type LearningTable =
 	| 'exam_topics'
 	| 'flashcards'
 	| 'learning_notes';
+
+type WellbeingTable = 'app_restrictions' | 'restriction_schedules';
+
+async function syncWellbeingRecord(
+	tableName: WellbeingTable,
+	action: 'insert' | 'update' | 'delete',
+	payload: Record<string, unknown>,
+	userId: string
+): Promise<{ message: string } | null> {
+	const id = typeof payload.id === 'string' ? payload.id : null;
+	if ( !id ) return { message: 'Invalid queued wellbeing record ID.' };
+
+	if ( action === 'delete' ) {
+		return ( await supabase.from( tableName ).delete().eq( 'id', id ).eq( 'user_id', userId ) ).error;
+	}
+
+	if ( tableName === 'app_restrictions' ) {
+		const parsed = appRestrictionSchema.safeParse( payload );
+		if ( !parsed.success ) return { message: 'Invalid queued app restriction payload.' };
+		if ( parsed.data.user_id !== userId ) return { message: 'Queued wellbeing owner does not match the queue owner.' };
+		return ( await supabase.from( 'app_restrictions' ).upsert( parsed.data, { onConflict: 'id' } ) ).error;
+	}
+
+	const parsed = restrictionScheduleSchema.safeParse( payload );
+	if ( !parsed.success ) return { message: 'Invalid queued restriction schedule payload.' };
+	if ( parsed.data.user_id !== userId ) return { message: 'Queued wellbeing owner does not match the queue owner.' };
+	return ( await supabase.from( 'restriction_schedules' ).upsert( parsed.data, { onConflict: 'id' } ) ).error;
+}
 
 async function syncLearningRecord(
 	tableName: LearningTable,
@@ -300,6 +355,13 @@ export async function syncPendingChanges(
 			].includes( change.table_name ) ) {
 				error = await syncLearningRecord(
 					change.table_name as LearningTable,
+					change.action,
+					payload,
+					userId
+				);
+			} else if ( change.table_name === 'app_restrictions' || change.table_name === 'restriction_schedules' ) {
+				error = await syncWellbeingRecord(
+					change.table_name,
 					change.action,
 					payload,
 					userId

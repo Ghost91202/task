@@ -9,7 +9,7 @@ import type { FocusMode, FocusSession, TimerState } from '../types';
 import { sessionRepository } from '../repositories/sessionRepository';
 import { useAuthStore } from './authStore';
 import { calculateElapsedSeconds } from '../utils/timeUtils';
-import { setStrictFocusUntil } from '../modules/digital-wellbeing';
+import { setBlockingRules, setStrictFocusUntil } from '../modules/digital-wellbeing';
 
 type PersistedTimerState = TimerState & {
   selectedSubjectId: string | null;
@@ -245,6 +245,14 @@ export const useTimerStore = create<TimerStoreState>( ( set, get ) => ( {
     const sessionId = Crypto.randomUUID();
     const nowMs = Date.now();
     setStrictFocusUntil( strictFocusEnabled ? nowMs + durationSeconds * 1000 : 0 );
+    if ( strictFocusEnabled && Platform.OS === 'android' ) {
+      import( '../repositories/wellbeingRepository' ).then( ({ wellbeingRepository }) => {
+        wellbeingRepository.getBlockedApps( userId ).then( ( blocked ) => {
+          const activePackages = blocked.filter( ( a ) => a.is_active ).map( ( a ) => a.package_name );
+          setBlockingRules( activePackages, [] );
+        } ).catch( () => {} );
+      } ).catch( () => {} );
+    }
 
     const newState: TimerState = {
       userId,

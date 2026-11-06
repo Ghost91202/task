@@ -72,7 +72,10 @@ export default function RootLayout() {
       return;
     }
 
-    if ( ( isAuthRoute && !isPasswordResetRoute ) || isOnboardingRoute ) {
+    if (
+      ( user && !isGuest && isAuthRoute && !isPasswordResetRoute ) ||
+      ( ( user || isGuest ) && isOnboardingRoute )
+    ) {
       router.replace( '/(tabs)' );
     }
   }, [ hasCompletedOnboarding, isGuest, isLoading, router, segments, user ] );

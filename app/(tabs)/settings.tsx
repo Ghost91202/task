@@ -10,6 +10,7 @@ import {
   TextInput,
   Alert,
   Share,
+  Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
@@ -22,7 +23,7 @@ import { SOUND_TRACKS } from '../../constants/focusModes';
 import { sessionRepository } from '../../repositories/sessionRepository';
 import { wellbeingRepository } from '../../repositories/wellbeingRepository';
 import type { AppBlockEntry, AppCategory, AppRestrictionSchedule, ThemePreference } from '../../types';
-import { getInstalledApps } from '../../utils/digitalWellbeing';
+import { getInstalledApps, getTemporaryBlockExpiry } from '../../utils/digitalWellbeing';
 import {
   getDailyUsage,
   hasAccessibilityAccess,
@@ -30,6 +31,7 @@ import {
   isDigitalWellbeingModuleAvailable,
   openAccessibilitySettings,
   openUsageAccessSettings,
+  setAccessibilityConsent,
   setBlockingRules,
 } from '../../modules/digital-wellbeing';
 import { Typography } from '../../theme/typography';
@@ -74,12 +76,15 @@ export default function SettingsScreen() {
   } );
   const [ wellbeingApps, setWellbeingApps ] = useState<{ label: string; packageName: string }[]>( [] );
   const [ wellbeingBlockedApps, setWellbeingBlockedApps ] = useState<AppBlockEntry[]>( [] );
+  const [ wellbeingLimitDrafts, setWellbeingLimitDrafts ] = useState<Record<string, string>>( {} );
   const [ wellbeingSchedules, setWellbeingSchedules ] = useState<AppRestrictionSchedule[]>( [] );
   const [ wellbeingAccessibilityEnabled, setWellbeingAccessibilityEnabled ] = useState( false );
   const [ wellbeingUsageAccessEnabled, setWellbeingUsageAccessEnabled ] = useState( false );
+  const [ wellbeingNotificationsAllowed, setWellbeingNotificationsAllowed ] = useState( false );
   const [ wellbeingScheduleStart, setWellbeingScheduleStart ] = useState( '09:00' );
   const [ wellbeingScheduleEnd, setWellbeingScheduleEnd ] = useState( '12:00' );
   const [ wellbeingScheduleDays, setWellbeingScheduleDays ] = useState<number[]>( [ 1, 2, 3, 4, 5 ] );
+  const [ wellbeingScheduleApps, setWellbeingScheduleApps ] = useState<string[]>( [] );
   const [ wellbeingCustomPackage, setWellbeingCustomPackage ] = useState( '' );
   const [ wellbeingCustomCategory, setWellbeingCustomCategory ] = useState<AppCategory>( 'custom' );
   const [ syncStatus, setSyncStatus ] = useState<SyncQueueStatus>( {
@@ -102,18 +107,33 @@ export default function SettingsScreen() {
 
   const loadWellbeingOverview = useCallback( async () => {
     try {
-      const [ summary, blockedApps, schedules, installedApps, accessibilityEnabled, usageAccessEnabled ] = await Promise.all( [
+      const [ summary, blockedApps, schedules, installedApps, accessibilityEnabled, usageAccessEnabled, notificationsAllowed ] = await Promise.all( [
         wellbeingRepository.getWellbeingSummary( userId ),
         wellbeingRepository.getBlockedApps( userId ),
         wellbeingRepository.getSchedules( userId ),
         getInstalledApps(),
         hasAccessibilityAccess(),
         hasUsageAccess(),
+        Platform.OS === 'web'
+          ? Promise.resolve( false )
+          : import( 'expo-notifications' ).then( ( Notifications ) =>
+            Notifications.getPermissionsAsync().then( ( permission ) => permission.granted )
+          ).catch( () => false ),
       ] );
 
       setBlockingRules(
         blockedApps.filter( ( app ) => app.is_active ).map( ( app ) => app.package_name ),
         schedules,
+        Object.fromEntries(
+          blockedApps
+            .filter( ( app ) => app.is_active && app.daily_limit_minutes !== null )
+            .map( ( app ) => [ app.package_name, app.daily_limit_minutes! ] ),
+        ),
+        Object.fromEntries(
+          blockedApps
+            .filter( ( app ) => app.is_active && app.temporary_until !== null && app.temporary_until > Date.now() )
+            .map( ( app ) => [ app.package_name, app.temporary_until! ] ),
+        ),
       );
 
       const appOptions = new Map( installedApps.map( ( app ) => [ app.packageName, app ] ) );
@@ -142,10 +162,17 @@ export default function SettingsScreen() {
         ? await wellbeingRepository.getWellbeingSummary( userId )
         : summary );
       setWellbeingBlockedApps( blockedApps );
+      setWellbeingLimitDrafts( Object.fromEntries(
+        blockedApps.map( ( app ) => [
+          app.package_name,
+          app.daily_limit_minutes === null ? '' : String( app.daily_limit_minutes ),
+        ] ),
+      ) );
       setWellbeingSchedules( schedules );
       setWellbeingApps( Array.from( appOptions.values() ) );
       setWellbeingAccessibilityEnabled( accessibilityEnabled );
       setWellbeingUsageAccessEnabled( usageAccessEnabled );
+      setWellbeingNotificationsAllowed( notificationsAllowed );
     } catch ( error ) {
       console.error( '[Wellbeing] Could not load digital wellbeing overview:', error );
     }
@@ -195,6 +222,39 @@ export default function SettingsScreen() {
     await loadWellbeingOverview();
   };
 
+  const handleSaveDailyLimit = async ( packageName: string, label: string, value: string ) => {
+    const trimmed = value.trim();
+    const minutes = trimmed ? Number( trimmed ) : null;
+    if ( minutes !== null && ( !Number.isInteger( minutes ) || minutes < 1 || minutes > 1440 ) ) {
+      Alert.alert( 'Invalid daily limit', 'Enter a whole number from 1 to 1440 minutes.' );
+      return;
+    }
+
+    const existing = wellbeingBlockedApps.find( ( app ) => app.package_name === packageName );
+    if ( minutes === null && !existing ) return;
+
+    await wellbeingRepository.saveBlockedApp( userId, {
+      package_name: packageName,
+      label,
+      category: existing?.category ?? 'custom',
+      enabled: minutes !== null || existing?.is_active === true,
+      daily_limit_minutes: minutes,
+    } );
+    await loadWellbeingOverview();
+  };
+
+  const handleTemporaryBlock = async ( packageName: string, label: string, durationMinutes: number ) => {
+    const existing = wellbeingBlockedApps.find( ( app ) => app.package_name === packageName );
+    await wellbeingRepository.saveBlockedApp( userId, {
+      package_name: packageName,
+      label,
+      category: existing?.category ?? 'custom',
+      enabled: true,
+      temporary_until: getTemporaryBlockExpiry( durationMinutes ),
+    } );
+    await loadWellbeingOverview();
+  };
+
   const handleSaveSchedule = async () => {
     const validTime = ( value: string ) => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test( value );
     if ( !validTime( wellbeingScheduleStart ) || !validTime( wellbeingScheduleEnd ) ) {
@@ -205,14 +265,19 @@ export default function SettingsScreen() {
       Alert.alert( 'Choose days', 'Select at least one day for this schedule.' );
       return;
     }
+    if ( wellbeingScheduleApps.length === 0 ) {
+      Alert.alert( 'Choose apps', 'Select at least one app for this schedule.' );
+      return;
+    }
 
     await wellbeingRepository.saveSchedule( userId, {
       name: 'Study restriction',
       start_time: wellbeingScheduleStart,
       end_time: wellbeingScheduleEnd,
       days: wellbeingScheduleDays,
+      package_names: wellbeingScheduleApps,
       enabled: true,
-      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+      timezone: 'LOCAL',
     } );
     await loadWellbeingOverview();
   };
@@ -224,6 +289,7 @@ export default function SettingsScreen() {
       start_time: schedule.start_time,
       end_time: schedule.end_time,
       days: schedule.days,
+      package_names: schedule.package_names,
       enabled: !schedule.enabled,
       timezone: schedule.timezone,
     } );
@@ -249,12 +315,29 @@ export default function SettingsScreen() {
       Alert.alert( 'Android development build required', 'App restrictions are available only in the Android development build, not Expo Go or web.' );
       return;
     }
+    if ( wellbeingAccessibilityEnabled ) {
+      Alert.alert(
+        'Turn off app restrictions?',
+        'Focus will stop checking foreground app identifiers immediately. Android Settings will open so you can also turn off the Accessibility service.',
+        [
+          { text: 'Keep enabled', style: 'cancel' },
+          { text: 'Turn off and open Settings', style: 'destructive', onPress: () => {
+            setAccessibilityConsent( false );
+            openAccessibilitySettings();
+          } },
+        ],
+      );
+      return;
+    }
     Alert.alert(
       'Enable app restrictions',
       'Focus reads only the foreground app package name to compare it with your selected apps and saved schedule. It does not read screen text or content. When a selected app is opened during an active restriction window, Android returns you to the Home screen. You can turn this service off in Android settings at any time.',
       [
         { text: 'Cancel', style: 'cancel' },
-        { text: 'Open Android settings', onPress: openAccessibilitySettings },
+        { text: 'I agree, open Android settings', onPress: () => {
+          setAccessibilityConsent( true );
+          openAccessibilitySettings();
+        } },
       ],
     );
   };
@@ -272,6 +355,19 @@ export default function SettingsScreen() {
         { text: 'Open Android settings', onPress: openUsageAccessSettings },
       ],
     );
+  };
+
+  const handleRequestNotificationPermission = async () => {
+    try {
+      const Notifications = await import( 'expo-notifications' );
+      const permission = await Notifications.requestPermissionsAsync();
+      setWellbeingNotificationsAllowed( permission.granted );
+    } catch ( error ) {
+      Alert.alert(
+        'Notification permission unavailable',
+        error instanceof Error ? error.message : 'Open Android app settings to review notification access.'
+      );
+    }
   };
 
   const handleSyncNow = async () => {
@@ -338,7 +434,7 @@ export default function SettingsScreen() {
         onPress: async () => {
           try {
             await signOut();
-            router.replace( '/(onboarding)' );
+            router.replace( '/(auth)/login' );
           } catch ( error: unknown ) {
             Alert.alert(
               'Sign Out Failed',
@@ -821,9 +917,10 @@ export default function SettingsScreen() {
                 {'\n'}Usage access: {isDigitalWellbeingModuleAvailable
                   ? wellbeingUsageAccessEnabled ? 'Enabled' : 'Not enabled'
                   : 'Development build required'}
+                {'\n'}Notifications: {wellbeingNotificationsAllowed ? 'Allowed' : 'Not allowed'}
               </Text>
               <Button
-                title="Set up app restriction access"
+                title={wellbeingAccessibilityEnabled ? 'Turn off app restrictions' : 'Set up app restriction access'}
                 onPress={handleOpenAccessibilitySettings}
                 variant="outline"
                 size="sm"
@@ -843,6 +940,15 @@ export default function SettingsScreen() {
                 size="sm"
                 style={{ marginBottom: Spacing.md }}
               />
+              {!wellbeingNotificationsAllowed && (
+                <Button
+                  title="Enable limit notifications"
+                  onPress={() => { void handleRequestNotificationPermission(); }}
+                  variant="outline"
+                  size="sm"
+                  style={{ marginBottom: Spacing.md }}
+                />
+              )}
 
               <Text style={[ styles.modalSectionTitle, { color: colors.text } ]}>App list</Text>
               <View style={[ styles.formRow, { backgroundColor: colors.surfaceSecondary } ]}>
@@ -874,23 +980,74 @@ export default function SettingsScreen() {
               </View>
               <Button title="Add custom restriction" onPress={() => { void handleAddWellbeingApp(); }} variant="primary" size="sm" />
 
-              <Text style={[ styles.modalSectionTitle, { color: colors.text } ]}>Suggested apps</Text>
+              <Text style={[ styles.modalSectionTitle, { color: colors.text } ]}>Installed apps</Text>
+              {wellbeingApps.length === 0 && (
+                <Text style={[ styles.menuItemDesc, { color: colors.textSecondary } ]}>
+                  No launchable apps were found. Add an app by its Android package name.
+                </Text>
+              )}
+              {wellbeingApps.length > 0 && (
+                <Text style={[ styles.menuItemDesc, { color: colors.textSecondary, marginBottom: Spacing.sm } ]}>
+                  Set minutes per day. Usage Access is required to enforce a limit.
+                </Text>
+              )}
               {wellbeingApps.map( ( app ) => {
                 const blocked = wellbeingBlockedApps.some( ( item ) => item.package_name === app.packageName && item.is_active );
                 return (
-                  <TouchableOpacity
-                    key={app.packageName}
-                    onPress={() => { void handleToggleWellbeingApp( app.packageName, app.label ); }}
-                    style={[ styles.appRow, { backgroundColor: colors.surfaceSecondary } ]}
-                  >
-                    <View style={{ flex: 1 }}>
-                      <Text style={[ styles.menuItemTitle, { color: colors.text } ]}>{app.label}</Text>
-                      <Text style={[ styles.menuItemDesc, { color: colors.textSecondary } ]}>{app.packageName}</Text>
+                  <React.Fragment key={app.packageName}>
+                    <View style={[ styles.appRow, { backgroundColor: colors.surfaceSecondary } ]}>
+                      <TouchableOpacity
+                        onPress={() => { void handleToggleWellbeingApp( app.packageName, app.label ); }}
+                        style={{ flex: 1, flexDirection: 'row', alignItems: 'center' }}
+                      >
+                        <View style={{ flex: 1 }}>
+                          <Text style={[ styles.menuItemTitle, { color: colors.text } ]}>{app.label}</Text>
+                          <Text style={[ styles.menuItemDesc, { color: colors.textSecondary } ]}>{app.packageName}</Text>
+                        </View>
+                        <Text style={{ color: blocked ? colors.accent : colors.textTertiary, fontWeight: '700' }}>
+                          {blocked ? 'Restricted' : 'Allow'}
+                        </Text>
+                      </TouchableOpacity>
+                      <TextInput
+                        value={wellbeingLimitDrafts[app.packageName] ?? ''}
+                        onChangeText={( value ) => setWellbeingLimitDrafts( ( current ) => ( {
+                          ...current,
+                          [app.packageName]: value,
+                        } ) )}
+                        onEndEditing={( event ) => {
+                          void handleSaveDailyLimit( app.packageName, app.label, event.nativeEvent.text );
+                        }}
+                        placeholder="min/day"
+                        placeholderTextColor={colors.textTertiary}
+                        keyboardType="number-pad"
+                        returnKeyType="done"
+                        accessibilityLabel={`Daily usage limit in minutes for ${app.label}`}
+                        style={[ styles.modalInput, {
+                          width: 76,
+                          marginLeft: Spacing.sm,
+                          color: colors.text,
+                          borderColor: colors.border,
+                          backgroundColor: colors.surface,
+                          textAlign: 'center',
+                        } ]}
+                      />
                     </View>
-                    <Text style={{ color: blocked ? colors.accent : colors.textTertiary, fontWeight: '700' }}>
-                      {blocked ? 'Restricted' : 'Allow'}
-                    </Text>
-                  </TouchableOpacity>
+                    <View style={[ styles.categoryRow, { marginTop: Spacing.xs, marginBottom: Spacing.sm } ]}>
+                      {[ 15, 30, 60, 120 ].map( ( durationMinutes ) => (
+                        <TouchableOpacity
+                          key={durationMinutes}
+                          onPress={() => { void handleTemporaryBlock( app.packageName, app.label, durationMinutes ); }}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Block ${app.label} for ${durationMinutes} minutes`}
+                          style={[ styles.categoryChip, { backgroundColor: colors.surfaceSecondary, borderColor: colors.border, borderWidth: 1 } ]}
+                        >
+                          <Text style={{ color: colors.text, fontWeight: '600' }}>
+                            {durationMinutes < 60 ? `${durationMinutes}m` : `${durationMinutes / 60}h`}
+                          </Text>
+                        </TouchableOpacity>
+                      ) )}
+                    </View>
+                  </React.Fragment>
                 );
               } )}
 
@@ -934,6 +1091,30 @@ export default function SettingsScreen() {
                   );
                 } )}
               </View>
+              <Text style={[ styles.modalSectionTitle, { color: colors.text } ]}>Apply to selected apps</Text>
+              {wellbeingBlockedApps.filter( ( app ) => app.is_active ).length === 0 ? (
+                <Text style={[ styles.menuItemDesc, { color: colors.textSecondary } ]}>
+                  Enable an app restriction above before creating a schedule.
+                </Text>
+              ) : wellbeingBlockedApps.filter( ( app ) => app.is_active ).map( ( app ) => {
+                const selected = wellbeingScheduleApps.includes( app.package_name );
+                return (
+                  <TouchableOpacity
+                    key={app.package_name}
+                    onPress={() => setWellbeingScheduleApps( ( current ) => selected
+                      ? current.filter( ( packageName ) => packageName !== app.package_name )
+                      : [ ...current, app.package_name ] )}
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: selected }}
+                    style={[ styles.appRow, { backgroundColor: colors.surfaceSecondary } ]}
+                  >
+                    <Text style={[ styles.menuItemTitle, { flex: 1, color: colors.text } ]}>{app.label}</Text>
+                    <Text style={{ color: selected ? colors.accent : colors.textTertiary, fontWeight: '700' }}>
+                      {selected ? 'Selected' : 'Not selected'}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              } )}
               <Button title="Save study window" onPress={() => { void handleSaveSchedule(); }} variant="outline" size="sm" style={{ marginBottom: Spacing.md }} />
               {wellbeingSchedules.length === 0 ? (
                 <Text style={[ styles.menuItemDesc, { color: colors.textSecondary } ]}>No recurring schedules yet.</Text>
@@ -943,6 +1124,11 @@ export default function SettingsScreen() {
                     <Text style={[ styles.menuItemTitle, { color: colors.text } ]}>{schedule.name}</Text>
                     <Text style={[ styles.menuItemDesc, { color: colors.textSecondary } ]}>
                       {schedule.start_time} - {schedule.end_time} • {schedule.days.map( ( day ) => ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][day] ?? '?' ).join( ', ' )}
+                    </Text>
+                    <Text style={[ styles.menuItemDesc, { color: colors.textSecondary } ]}>
+                      {schedule.package_names.map( ( packageName ) =>
+                        wellbeingApps.find( ( app ) => app.packageName === packageName )?.label ?? packageName
+                      ).join( ', ' )}
                     </Text>
                   </View>
                   <Switch
@@ -958,7 +1144,7 @@ export default function SettingsScreen() {
               ) )}
 
               <Text style={[ styles.modalBodyText, { color: colors.textSecondary, marginTop: Spacing.lg } ]}>
-                Without saved schedules, selected apps are restricted at all times. Once schedules exist, restrictions apply only during enabled windows. The Android Accessibility service must be enabled; it redirects selected apps to Home and does not force-stop them. Usage totals refresh on this screen and require Android Usage Access.
+                Selected apps without an assigned schedule are restricted at all times. Apps with an assigned schedule are restricted only during its enabled windows. Accessibility access is required for blocking; Usage Access is required to enforce daily limits and read usage totals. Blocking returns the selected app to Home and does not force-stop it.
               </Text>
             </ScrollView>
             <Button

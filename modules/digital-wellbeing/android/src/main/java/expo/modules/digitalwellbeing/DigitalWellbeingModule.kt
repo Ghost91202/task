@@ -1,5 +1,6 @@
 package expo.modules.digitalwellbeing
 
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.AppOpsManager
 import android.app.usage.UsageStatsManager
 import android.content.ComponentName
@@ -7,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Process
 import android.provider.Settings
+import android.view.accessibility.AccessibilityManager
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.util.Calendar
@@ -17,17 +19,59 @@ class DigitalWellbeingModule : Module() {
 
     Function("hasAccessibilityAccess") {
       val context = requireContext()
-      val componentName = ComponentName(context, FocusRestrictionAccessibilityService::class.java)
-        .flattenToString()
-      val enabledServices = Settings.Secure.getString(
+      val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
+      val enabledServices = am?.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK).orEmpty()
+      val targetPackage = context.packageName
+      val targetClass = FocusRestrictionAccessibilityService::class.java.name
+
+      val isEnabledViaManager = enabledServices.any {
+        val info = it.resolveInfo?.serviceInfo ?: return@any false
+        info.packageName == targetPackage && (info.name == targetClass || info.name.endsWith("FocusRestrictionAccessibilityService"))
+      }
+
+      if (isEnabledViaManager) {
+        context.getSharedPreferences(preferencesName(), Context.MODE_PRIVATE)
+          .edit()
+          .putBoolean("accessibility_consent", true)
+          .apply()
+        return@Function true
+      }
+
+      // Fallback check via Settings.Secure
+      val componentName = ComponentName(context, FocusRestrictionAccessibilityService::class.java).flattenToString()
+      val shortComponentName = ComponentName(context, FocusRestrictionAccessibilityService::class.java).flattenToShortString()
+      val settingString = Settings.Secure.getString(
         context.contentResolver,
         Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
       ).orEmpty()
-      enabledServices.split(':').any { it.equals(componentName, ignoreCase = true) }
+
+      val isEnabledViaSettings = settingString.split(':').any {
+        it.equals(componentName, ignoreCase = true) ||
+        it.equals(shortComponentName, ignoreCase = true) ||
+        it.contains("FocusRestrictionAccessibilityService", ignoreCase = true)
+      }
+
+      if (isEnabledViaSettings) {
+        context.getSharedPreferences(preferencesName(), Context.MODE_PRIVATE)
+          .edit()
+          .putBoolean("accessibility_consent", true)
+          .apply()
+        return@Function true
+      }
+
+      return@Function false
     }
 
     Function("hasUsageAccess") {
       hasUsageAccess(requireContext())
+    }
+
+    Function("setAccessibilityConsent") { consented: Boolean ->
+      requireContext()
+        .getSharedPreferences(preferencesName(), Context.MODE_PRIVATE)
+        .edit()
+        .putBoolean("accessibility_consent", consented)
+        .apply()
     }
 
     Function("openAccessibilitySettings") {
@@ -44,12 +88,14 @@ class DigitalWellbeingModule : Module() {
       )
     }
 
-    Function("setBlockingRules") { blockedPackages: List<String>, schedulesJson: String ->
+    Function("setBlockingRules") { blockedPackages: List<String>, schedulesJson: String, dailyLimitsJson: String, temporaryBlocksJson: String ->
       requireContext()
         .getSharedPreferences(preferencesName(), Context.MODE_PRIVATE)
         .edit()
         .putStringSet("blocked_packages", blockedPackages.toSet())
         .putString("schedules_json", schedulesJson)
+        .putString("daily_limits_json", dailyLimitsJson)
+        .putString("temporary_blocks_json", temporaryBlocksJson)
         .apply()
     }
 
@@ -59,6 +105,25 @@ class DigitalWellbeingModule : Module() {
         .edit()
         .putLong("strict_focus_until", untilTimestamp.toLong())
         .apply()
+    }
+
+    AsyncFunction("getInstalledApps") {
+      val context = requireContext()
+      val packageManager = context.packageManager
+      val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+
+      packageManager.queryIntentActivities(launcherIntent, 0)
+        .mapNotNull { resolveInfo ->
+          val activityInfo = resolveInfo.activityInfo ?: return@mapNotNull null
+          val packageName = activityInfo.packageName
+          if (packageName == context.packageName) return@mapNotNull null
+          mapOf(
+            "packageName" to packageName,
+            "label" to resolveInfo.loadLabel(packageManager).toString()
+          )
+        }
+        .distinctBy { it["packageName"] }
+        .sortedBy { it["label"].orEmpty().lowercase() }
     }
 
     AsyncFunction("getDailyUsage") { packageNames: List<String> ->

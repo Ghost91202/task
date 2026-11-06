@@ -15,6 +15,11 @@ import { Button } from '../../components/ui/Button';
 import { Typography } from '../../theme/typography';
 import { BorderRadius, Spacing } from '../../theme/spacing';
 import { storage } from '../../utils/storage';
+import {
+  isDigitalWellbeingModuleAvailable,
+  openAccessibilitySettings,
+  setAccessibilityConsent,
+} from '../../modules/digital-wellbeing';
 
 const GOALS = [
   { id: 'exam', label: 'Prepare for Exams', icon: '📝' },
@@ -33,6 +38,9 @@ export default function OnboardingScreen() {
   const router = useRouter();
   const { colors } = useSettingsStore();
   const { setOnboardingCompleted, setGuestMode, updateDailyGoal } = useAuthStore();
+  const hasAccessibilityDisclosure = Platform.OS === 'android' && isDigitalWellbeingModuleAvailable;
+  const notificationStep = hasAccessibilityDisclosure ? 4 : 3;
+  const readyStep = notificationStep + 1;
 
   const [ step, setStep ] = useState( 0 );
   const [ selectedGoal, setSelectedGoal ] = useState( 'habit' );
@@ -40,26 +48,36 @@ export default function OnboardingScreen() {
 
   const handleFinish = async ( isGuest: boolean = true ) => {
     await setGuestMode( isGuest );
-    await updateDailyGoal( selectedTarget );
     await setOnboardingCompleted();
+    await updateDailyGoal( selectedTarget );
     router.replace( '/(tabs)' );
   };
 
   const handleNext = async () => {
-    if ( step === 3 ) {
-      // Step 3 is notification permissions
+    if ( step === notificationStep ) {
       try {
         if ( Platform.OS !== 'web' ) {
           const Notifications = await import( 'expo-notifications' );
           await Notifications.requestPermissionsAsync();
         }
       } catch { }
-      setStep( 4 );
-    } else if ( step < 4 ) {
+      setStep( readyStep );
+    } else if ( step < readyStep ) {
       setStep( step + 1 );
     } else {
       await handleFinish( true );
     }
+  };
+
+  const handleAccessibilityConsent = () => {
+    setAccessibilityConsent( true );
+    setStep( notificationStep );
+    openAccessibilitySettings();
+  };
+
+  const handleContinueWithoutRestrictions = () => {
+    setAccessibilityConsent( false );
+    setStep( notificationStep );
   };
 
   return (
@@ -67,7 +85,7 @@ export default function OnboardingScreen() {
       {/* Top bar with Skip button */}
       <View style={styles.topBar}>
         <View style={styles.stepIndicator}>
-          {[ 0, 1, 2, 3, 4 ].map( ( i ) => (
+          {Array.from( { length: readyStep + 1 }, ( _, i ) => i ).map( ( i ) => (
             <View
               key={i}
               style={[
@@ -81,7 +99,7 @@ export default function OnboardingScreen() {
           ) )}
         </View>
 
-        {step < 4 && (
+        {step < readyStep && (
           <TouchableOpacity onPress={() => handleFinish( true )} hitSlop={12}>
             <Text style={[ styles.skipText, { color: colors.textSecondary } ]}>Skip</Text>
           </TouchableOpacity>
@@ -188,7 +206,22 @@ export default function OnboardingScreen() {
           </View>
         )}
 
-        {step === 3 && (
+        {hasAccessibilityDisclosure && step === 3 && (
+          <View style={styles.slide}>
+            <Text style={styles.heroEmoji}>⛨</Text>
+            <Text style={[ styles.title, { color: colors.text } ]}>
+              Optional app restrictions
+            </Text>
+            <Text style={[ styles.subtitle, { color: colors.textSecondary } ]}>
+              If you enable this feature, Focus uses Android Accessibility access to read the foreground app&apos;s package identifier when the active window changes. It compares that identifier with apps and schedules you selected, then returns you to Home during an active restriction. It does not inspect screen text, passwords, or other content, and does not send foreground identifiers to Focus&apos;s servers.
+            </Text>
+            <Text style={[ styles.disclosureNote, { color: colors.textSecondary } ]}>
+              You must enable the service in Android Settings. You can revoke it there at any time. Usage tracking is a separate optional access.
+            </Text>
+          </View>
+        )}
+
+        {step === notificationStep && (
           <View style={styles.slide}>
             <Text style={styles.heroEmoji}>🔔</Text>
             <Text style={[ styles.title, { color: colors.text } ]}>
@@ -200,7 +233,7 @@ export default function OnboardingScreen() {
           </View>
         )}
 
-        {step === 4 && (
+        {step === readyStep && (
           <View style={styles.slide}>
             <Text style={styles.heroEmoji}>✨</Text>
             <Text style={[ styles.title, { color: colors.text } ]}>
@@ -235,15 +268,34 @@ export default function OnboardingScreen() {
       </ScrollView>
 
       {/* Bottom Action Bar */}
-      {step < 4 && (
+      {step < readyStep && (
         <View style={styles.bottomBar}>
-          <Button
-            title={step === 3 ? 'Enable & Continue' : 'Continue'}
-            onPress={handleNext}
-            variant="primary"
-            size="lg"
-            style={styles.fullWidth}
-          />
+          {hasAccessibilityDisclosure && step === 3 ? (
+            <View style={styles.accessibilityActions}>
+              <Button
+                title="I agree and open Android Settings"
+                onPress={handleAccessibilityConsent}
+                variant="primary"
+                size="md"
+                style={styles.fullWidth}
+              />
+              <Button
+                title="Continue without restrictions"
+                onPress={handleContinueWithoutRestrictions}
+                variant="outline"
+                size="md"
+                style={styles.fullWidth}
+              />
+            </View>
+          ) : (
+            <Button
+              title={step === notificationStep ? 'Enable & Continue' : 'Continue'}
+              onPress={handleNext}
+              variant="primary"
+              size="lg"
+              style={styles.fullWidth}
+            />
+          )}
         </View>
       )}
     </SafeAreaView>
@@ -326,6 +378,15 @@ const styles = StyleSheet.create( {
   },
   bottomBar: {
     padding: Spacing.xl,
+  },
+  accessibilityActions: {
+    gap: Spacing.sm,
+  },
+  disclosureNote: {
+    fontSize: Typography.fontSize.sm,
+    lineHeight: Typography.fontSize.sm * 1.5,
+    textAlign: 'center',
+    maxWidth: 320,
   },
   fullWidth: {
     width: '100%',

@@ -205,6 +205,9 @@ export interface AppBlockEntry {
   label: string;
   category: AppCategory;
   is_active: boolean;
+  daily_limit_minutes: number | null;
+  temporary_until: number | null;
+  is_deleted: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -216,7 +219,9 @@ export interface AppRestrictionSchedule {
   start_time: string;
   end_time: string;
   days: number[];
+  package_names: string[];
   enabled: boolean;
+  is_deleted: boolean;
   timezone: string;
   created_at: string;
   updated_at: string;

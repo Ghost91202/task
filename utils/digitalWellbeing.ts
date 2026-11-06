@@ -7,6 +7,7 @@ export interface RestrictionScheduleLike {
 	start_time: string;
 	end_time: string;
 	days: number[];
+	package_names?: string[];
 	enabled: boolean;
 	timezone: string;
 	created_at: string;
@@ -48,7 +49,7 @@ export function normalizeDayIndex( day: number ): number {
 }
 
 function getTimePartsForZone( date: Date, timeZone?: string ): { day: number; hours: number; minutes: number } {
-	if ( timeZone && typeof Intl !== 'undefined' && typeof Intl.DateTimeFormat === 'function' ) {
+	if ( timeZone && timeZone !== 'LOCAL' && typeof Intl !== 'undefined' && typeof Intl.DateTimeFormat === 'function' ) {
 		const parts = new Intl.DateTimeFormat( 'en-US', {
 			timeZone,
 			weekday: 'short',
@@ -81,10 +82,12 @@ function getTimePartsForZone( date: Date, timeZone?: string ): { day: number; ho
 }
 
 export function isRestrictionActiveAt(
-	schedule: Pick<RestrictionScheduleLike, 'enabled' | 'start_time' | 'end_time' | 'days'>,
+	schedule: Pick<RestrictionScheduleLike, 'enabled' | 'start_time' | 'end_time' | 'days' | 'package_names'>,
 	now: Date = new Date(),
+	packageName?: string,
 ): boolean {
 	if ( !schedule.enabled ) return false;
+	if ( packageName && schedule.package_names?.length && !schedule.package_names.includes( packageName ) ) return false;
 
 	const scheduleTimeZone = 'timezone' in schedule && typeof schedule.timezone === 'string'
 		? schedule.timezone
@@ -125,25 +128,16 @@ export function getUsageLimitStatus(
 	};
 }
 
+export function getTemporaryBlockExpiry( durationMinutes: number ): number {
+	return Date.now() + Math.max( 0, durationMinutes ) * 60_000;
+}
+
 export async function getInstalledApps(): Promise<Array<{ label: string; packageName: string }>> {
 	try {
-		const Application = await import( 'expo-application' );
-		const applicationApi = Application as any;
-		const installed = typeof applicationApi?.getInstalledApplications === 'function'
-			? await applicationApi.getInstalledApplications()
-			: [];
-
-		if ( Array.isArray( installed ) && installed.length > 0 ) {
-			return installed
-				.filter( ( app ) => typeof app?.packageName === 'string' && app.packageName )
-				.map( ( app ) => ( {
-					label: typeof app.appName === 'string' && app.appName ? app.appName : app.packageName,
-					packageName: app.packageName,
-				} ) );
-		}
+		const { getInstalledApps: getNativeInstalledApps } = await import( '../modules/digital-wellbeing' );
+		const installed = await getNativeInstalledApps();
+		return installed.map( ( app ) => ( { label: app.label, packageName: app.packageName } ) );
 	} catch {
-		// fall back to a curated list when native install enumeration is unavailable
+		return [];
 	}
-
-	return DEFAULT_APP_SUGGESTIONS;
 }

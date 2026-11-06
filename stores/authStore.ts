@@ -25,6 +25,8 @@ function makeGuestProfile( dailyGoalMinutes = 120 ): UserProfile {
 }
 
 interface AuthState {
+  status: 'INITIALIZING' | 'UNAUTHENTICATED' | 'GUEST' | 'AUTHENTICATED' | 'ERROR';
+  authError: string | null;
   user: UserProfile | null;
   isGuest: boolean;
   isLoading: boolean;
@@ -38,6 +40,8 @@ interface AuthState {
 }
 
 export const useAuthStore = create<AuthState>( ( set, get ) => ( {
+  status: 'INITIALIZING',
+  authError: null,
   user: null,
   isGuest: false,
   isLoading: true,
@@ -45,7 +49,7 @@ export const useAuthStore = create<AuthState>( ( set, get ) => ( {
 
   initializeAuth: async () => {
     const loadVersion = ++authLoadVersion;
-    set( { isLoading: true } );
+    set( { status: 'INITIALIZING', authError: null, isLoading: true } );
     let onboarded = false;
     let guest = false;
     let guestDailyGoal = 120;
@@ -68,22 +72,29 @@ export const useAuthStore = create<AuthState>( ( set, get ) => ( {
         }
 
         if ( !authSubscription ) {
-          const { data: { subscription } } = supabase.auth.onAuthStateChange( ( _event, session ) => {
+          const { data: { subscription } } = supabase.auth.onAuthStateChange( ( event, session ) => {
+            if ( !session?.user && event === 'INITIAL_SESSION' ) return;
             const loadVersion = ++authLoadVersion;
             if ( !session?.user ) {
-              set( { user: null, isGuest: false, isLoading: false } );
+              set( { status: 'UNAUTHENTICATED', authError: null, user: null, isGuest: false, isLoading: false } );
               return;
             }
-            set( { user: null, isGuest: false, isLoading: true } );
+            set( { status: 'INITIALIZING', authError: null, user: null, isGuest: false, isLoading: true } );
             setTimeout( () => {
               void profileRepository.getOrCreate( session.user ).then( ( profile ) => {
                 if ( loadVersion === authLoadVersion ) {
-                  set( { user: profile, isGuest: false, isLoading: false } );
+                  set( { status: 'AUTHENTICATED', authError: null, user: profile, isGuest: false, isLoading: false } );
                 }
               } ).catch( ( error: unknown ) => {
                 console.error( '[Auth] Could not hydrate authenticated profile:', error );
                 if ( loadVersion === authLoadVersion ) {
-                  set( { user: null, isGuest: false, isLoading: false } );
+                  set( {
+                    status: 'ERROR',
+                    authError: error instanceof Error ? error.message : 'Could not load the signed-in profile.',
+                    user: null,
+                    isGuest: false,
+                    isLoading: false,
+                  } );
                 }
               } );
             }, 0 );
@@ -97,6 +108,8 @@ export const useAuthStore = create<AuthState>( ( set, get ) => ( {
           user,
           isGuest,
           hasCompletedOnboarding: onboarded,
+          status: user ? ( isGuest ? 'GUEST' : 'AUTHENTICATED' ) : 'UNAUTHENTICATED',
+          authError: null,
           isLoading: false,
         } );
       }
@@ -107,6 +120,8 @@ export const useAuthStore = create<AuthState>( ( set, get ) => ( {
           user: guest ? makeGuestProfile() : null,
           isGuest: guest,
           hasCompletedOnboarding: onboarded,
+          status: guest ? 'GUEST' : 'ERROR',
+          authError: error instanceof Error ? error.message : 'Could not restore the application session.',
           isLoading: false,
         } );
       }
@@ -120,6 +135,8 @@ export const useAuthStore = create<AuthState>( ( set, get ) => ( {
     set( {
       isGuest,
       user: isGuest ? makeGuestProfile( dailyGoalMinutes ) : null,
+      status: isGuest ? 'GUEST' : 'UNAUTHENTICATED',
+      authError: null,
       isLoading: false,
     } );
   },
@@ -131,17 +148,31 @@ export const useAuthStore = create<AuthState>( ( set, get ) => ( {
 
   setAuthenticatedUser: async ( authUser ) => {
     const loadVersion = ++authLoadVersion;
-    await storage.setGuestMode( false );
-    const profile = await profileRepository.getOrCreate( authUser );
-    const pendingGoal = await storage.consumePendingOnboardingDailyGoal();
-    if ( pendingGoal !== null ) {
-      await profileRepository.updateDailyGoal( profile, pendingGoal );
-    }
-    const user = pendingGoal === null
-      ? profile
-      : { ...profile, daily_goal_minutes: pendingGoal };
-    if ( loadVersion === authLoadVersion ) {
-      set( { user, isGuest: false, isLoading: false } );
+    set( { status: 'INITIALIZING', authError: null, isLoading: true } );
+    try {
+      await storage.setGuestMode( false );
+      const profile = await profileRepository.getOrCreate( authUser );
+      const pendingGoal = await storage.consumePendingOnboardingDailyGoal();
+      if ( pendingGoal !== null ) {
+        await profileRepository.updateDailyGoal( profile, pendingGoal );
+      }
+      const user = pendingGoal === null
+        ? profile
+        : { ...profile, daily_goal_minutes: pendingGoal };
+      if ( loadVersion === authLoadVersion ) {
+        set( { status: 'AUTHENTICATED', authError: null, user, isGuest: false, isLoading: false } );
+      }
+    } catch ( error ) {
+      if ( loadVersion === authLoadVersion ) {
+        set( {
+          status: 'ERROR',
+          authError: error instanceof Error ? error.message : 'Could not load the signed-in profile.',
+          user: null,
+          isGuest: false,
+          isLoading: false,
+        } );
+      }
+      throw error;
     }
   },
 
@@ -152,7 +183,7 @@ export const useAuthStore = create<AuthState>( ( set, get ) => ( {
     }
     await storage.setGuestMode( false );
     authLoadVersion++;
-    set( { user: null, isGuest: false, isLoading: false } );
+    set( { status: 'UNAUTHENTICATED', authError: null, user: null, isGuest: false, isLoading: false } );
   },
 
   updateDailyGoal: async ( minutes: number ) => {

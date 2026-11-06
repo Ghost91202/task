@@ -3,10 +3,28 @@
     "appVersionSource": "local"
   },
   "build": {
+    "development": {
+      "developmentClient": true,
+      "distribution": "internal",
+      "environment": "development"
+    },
     "preview": {
       "distribution": "internal",
+      "credentialsSource": "remote",
+      "environment": "preview",
+      "env": {
+        "EXPO_ANDROID_ARCHS": "arm64-v8a"
+      },
       "android": {
         "buildType": "apk"
+      }
+    },
+    "production": {
+      "distribution": "store",
+      "credentialsSource": "remote",
+      "environment": "production",
+      "android": {
+        "buildType": "app-bundle"
       }
     }
   }

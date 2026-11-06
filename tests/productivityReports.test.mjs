@@ -153,6 +153,7 @@ test("restriction schedules activate only during configured windows and usage li
     start_time: "09:00",
     end_time: "12:00",
     days: [1, 2, 3, 4, 5],
+    package_names: ["com.instagram.android"],
     enabled: true,
     timezone: "UTC",
     created_at: "2025-01-01T00:00:00.000Z",
@@ -165,6 +166,14 @@ test("restriction schedules activate only during configured windows and usage li
   );
   assert.equal(
     isRestrictionActiveAt(schedule, new Date("2025-01-06T12:30:00.000Z")),
+    false,
+  );
+  assert.equal(
+    isRestrictionActiveAt(
+      schedule,
+      new Date("2025-01-06T10:00:00.000Z"),
+      "com.youtube.android",
+    ),
     false,
   );
 

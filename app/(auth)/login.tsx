@@ -21,7 +21,7 @@ import { BorderRadius, Spacing } from '../../theme/spacing';
 export default function LoginScreen() {
   const router = useRouter();
   const { colors } = useSettingsStore();
-  const { setAuthenticatedUser, setGuestMode, setOnboardingCompleted } = useAuthStore();
+  const { authError, setAuthenticatedUser, setGuestMode, setOnboardingCompleted } = useAuthStore();
 
   const [ email, setEmail ] = useState( '' );
   const [ password, setPassword ] = useState( '' );
@@ -92,6 +92,9 @@ export default function LoginScreen() {
 
           {/* Form */}
           <View style={styles.form}>
+            {authError && (
+              <Text style={[ styles.subtitle, { color: colors.danger } ]}>{authError}</Text>
+            )}
             <View style={styles.inputGroup}>
               <Text style={[ styles.label, { color: colors.textSecondary } ]}>EMAIL</Text>
               <TextInput

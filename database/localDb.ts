@@ -159,6 +159,9 @@ async function initTables( db: SQLite.SQLiteDatabase ): Promise<void> {
       label TEXT NOT NULL,
       category TEXT NOT NULL DEFAULT 'custom',
       is_active INTEGER NOT NULL DEFAULT 1,
+      daily_limit_minutes INTEGER,
+      temporary_until INTEGER,
+      is_deleted INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
       UNIQUE(user_id, package_name)
@@ -171,7 +174,9 @@ async function initTables( db: SQLite.SQLiteDatabase ): Promise<void> {
       start_time TEXT NOT NULL,
       end_time TEXT NOT NULL,
       days TEXT NOT NULL,
+      package_names TEXT NOT NULL DEFAULT '[]',
       enabled INTEGER NOT NULL DEFAULT 1,
+      is_deleted INTEGER NOT NULL DEFAULT 0,
       timezone TEXT NOT NULL DEFAULT 'UTC',
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
@@ -293,6 +298,25 @@ async function initTables( db: SQLite.SQLiteDatabase ): Promise<void> {
   const sessionColumns = await db.getAllAsync<{ name: string }>( 'PRAGMA table_info(local_sessions)' );
   if ( !sessionColumns.some( ( column ) => column.name === 'task_id' ) ) {
     await db.execAsync( 'ALTER TABLE local_sessions ADD COLUMN task_id TEXT' );
+  }
+
+  const blockedAppColumns = await db.getAllAsync<{ name: string }>( 'PRAGMA table_info(local_blocked_apps)' );
+  if ( !blockedAppColumns.some( ( column ) => column.name === 'daily_limit_minutes' ) ) {
+    await db.execAsync( 'ALTER TABLE local_blocked_apps ADD COLUMN daily_limit_minutes INTEGER' );
+  }
+  if ( !blockedAppColumns.some( ( column ) => column.name === 'temporary_until' ) ) {
+    await db.execAsync( 'ALTER TABLE local_blocked_apps ADD COLUMN temporary_until INTEGER' );
+  }
+  if ( !blockedAppColumns.some( ( column ) => column.name === 'is_deleted' ) ) {
+    await db.execAsync( 'ALTER TABLE local_blocked_apps ADD COLUMN is_deleted INTEGER NOT NULL DEFAULT 0' );
+  }
+
+  const restrictionScheduleColumns = await db.getAllAsync<{ name: string }>( 'PRAGMA table_info(local_restriction_schedules)' );
+  if ( !restrictionScheduleColumns.some( ( column ) => column.name === 'package_names' ) ) {
+    await db.execAsync( "ALTER TABLE local_restriction_schedules ADD COLUMN package_names TEXT NOT NULL DEFAULT '[]'" );
+  }
+  if ( !restrictionScheduleColumns.some( ( column ) => column.name === 'is_deleted' ) ) {
+    await db.execAsync( 'ALTER TABLE local_restriction_schedules ADD COLUMN is_deleted INTEGER NOT NULL DEFAULT 0' );
   }
 
   const queueColumns = await db.getAllAsync<{ name: string }>( 'PRAGMA table_info(sync_queue)' );
