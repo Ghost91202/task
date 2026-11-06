@@ -1,0 +1,168 @@
+import { create } from 'zustand';
+import type { User } from '@supabase/supabase-js';
+import { isSupabaseConfigured, supabase } from '../services/supabase/client';
+import { storage } from '../utils/storage';
+import type { UserProfile } from '../types';
+import { profileRepository } from '../repositories/profileRepository';
+
+let authSubscription: { unsubscribe: () => void } | null = null;
+let authLoadVersion = 0;
+
+function makeGuestProfile( dailyGoalMinutes = 120 ): UserProfile {
+  const now = new Date().toISOString();
+  return {
+    id: 'guest_user',
+    display_name: 'Guest Scholar',
+    avatar_url: null,
+    daily_goal_minutes: dailyGoalMinutes,
+    weekly_goal_minutes: 600,
+    preferred_focus_duration: 25,
+    preferred_break_duration: 5,
+    subscription_tier: 'free',
+    created_at: now,
+    updated_at: now,
+  };
+}
+
+interface AuthState {
+  user: UserProfile | null;
+  isGuest: boolean;
+  isLoading: boolean;
+  hasCompletedOnboarding: boolean;
+  setGuestMode: ( isGuest: boolean ) => Promise<void>;
+  setOnboardingCompleted: () => Promise<void>;
+  setAuthenticatedUser: ( user: User ) => Promise<void>;
+  initializeAuth: () => Promise<void>;
+  signOut: () => Promise<void>;
+  updateDailyGoal: ( minutes: number ) => Promise<void>;
+}
+
+export const useAuthStore = create<AuthState>( ( set, get ) => ( {
+  user: null,
+  isGuest: false,
+  isLoading: true,
+  hasCompletedOnboarding: false,
+
+  initializeAuth: async () => {
+    const loadVersion = ++authLoadVersion;
+    set( { isLoading: true } );
+    let onboarded = false;
+    let guest = false;
+    let guestDailyGoal = 120;
+
+    try {
+      [ onboarded, guest, guestDailyGoal ] = await Promise.all( [
+        storage.isOnboardingDone(),
+        storage.isGuestMode(),
+        storage.getGuestDailyGoal().then( ( value ) => value ?? 120 ),
+      ] );
+
+      let user: UserProfile | null = guest ? makeGuestProfile( guestDailyGoal ) : null;
+      let isGuest = guest;
+      if ( isSupabaseConfigured ) {
+        const { data: { session }, error } = await supabase.auth.getSession();
+        if ( error ) throw error;
+        if ( session?.user ) {
+          user = await profileRepository.getOrCreate( session.user );
+          isGuest = false;
+        }
+
+        if ( !authSubscription ) {
+          const { data: { subscription } } = supabase.auth.onAuthStateChange( ( _event, session ) => {
+            const loadVersion = ++authLoadVersion;
+            if ( !session?.user ) {
+              set( { user: null, isGuest: false, isLoading: false } );
+              return;
+            }
+            set( { user: null, isGuest: false, isLoading: true } );
+            setTimeout( () => {
+              void profileRepository.getOrCreate( session.user ).then( ( profile ) => {
+                if ( loadVersion === authLoadVersion ) {
+                  set( { user: profile, isGuest: false, isLoading: false } );
+                }
+              } ).catch( ( error: unknown ) => {
+                console.error( '[Auth] Could not hydrate authenticated profile:', error );
+                if ( loadVersion === authLoadVersion ) {
+                  set( { user: null, isGuest: false, isLoading: false } );
+                }
+              } );
+            }, 0 );
+          } );
+          authSubscription = subscription;
+        }
+      }
+
+      if ( loadVersion === authLoadVersion ) {
+        set( {
+          user,
+          isGuest,
+          hasCompletedOnboarding: onboarded,
+          isLoading: false,
+        } );
+      }
+    } catch ( error ) {
+      console.error( '[Auth] Session initialization failed:', error );
+      if ( loadVersion === authLoadVersion ) {
+        set( {
+          user: guest ? makeGuestProfile() : null,
+          isGuest: guest,
+          hasCompletedOnboarding: onboarded,
+          isLoading: false,
+        } );
+      }
+    }
+  },
+
+  setGuestMode: async ( isGuest: boolean ) => {
+    authLoadVersion++;
+    await storage.setGuestMode( isGuest );
+    const dailyGoalMinutes = isGuest ? ( await storage.getGuestDailyGoal() ?? 120 ) : 120;
+    set( {
+      isGuest,
+      user: isGuest ? makeGuestProfile( dailyGoalMinutes ) : null,
+      isLoading: false,
+    } );
+  },
+
+  setOnboardingCompleted: async () => {
+    await storage.setOnboardingDone( true );
+    set( { hasCompletedOnboarding: true } );
+  },
+
+  setAuthenticatedUser: async ( authUser ) => {
+    const loadVersion = ++authLoadVersion;
+    await storage.setGuestMode( false );
+    const profile = await profileRepository.getOrCreate( authUser );
+    const pendingGoal = await storage.consumePendingOnboardingDailyGoal();
+    if ( pendingGoal !== null ) {
+      await profileRepository.updateDailyGoal( profile, pendingGoal );
+    }
+    const user = pendingGoal === null
+      ? profile
+      : { ...profile, daily_goal_minutes: pendingGoal };
+    if ( loadVersion === authLoadVersion ) {
+      set( { user, isGuest: false, isLoading: false } );
+    }
+  },
+
+  signOut: async () => {
+    if ( isSupabaseConfigured ) {
+      const { error } = await supabase.auth.signOut();
+      if ( error ) throw error;
+    }
+    await storage.setGuestMode( false );
+    authLoadVersion++;
+    set( { user: null, isGuest: false, isLoading: false } );
+  },
+
+  updateDailyGoal: async ( minutes: number ) => {
+    if ( !Number.isInteger( minutes ) || minutes < 1 ) return;
+    await storage.setGuestDailyGoal( minutes );
+    const current = get().user;
+    if ( !current ) return;
+    const updated = { ...current, daily_goal_minutes: minutes };
+    set( { user: updated } );
+
+    if ( !get().isGuest ) await profileRepository.updateDailyGoal( current, minutes );
+  },
+} ) );
