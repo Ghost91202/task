@@ -1,12 +1,23 @@
 import { create } from 'zustand';
 import { Appearance } from 'react-native';
 import { createAudioPlayer, setAudioModeAsync, type AudioPlayer } from 'expo-audio';
-import { Colors, type ThemeColors } from '../theme/colors';
+import {
+  THEME_PALETTES,
+  type ThemePalette,
+  type AppearanceMode,
+  type TextSizePreference,
+  type ThemeColors,
+} from '../theme/colors';
 import { preferenceRepository } from '../repositories/preferenceRepository';
 import type { ThemePreference, SoundTrack, UserPreferences } from '../types';
 
 interface SettingsState {
-  theme: ThemePreference;
+  theme: ThemePreference; // backwards compat: 'light' | 'dark' | 'system'
+  themePalette: ThemePalette;
+  appearanceMode: AppearanceMode;
+  customAccentColor: string | null;
+  textSize: TextSizePreference;
+  reducedMotion: boolean;
   resolvedTheme: 'light' | 'dark';
   colors: ThemeColors;
   hapticsEnabled: boolean;
@@ -20,6 +31,11 @@ interface SettingsState {
   // Actions
   loadPreferences: ( userId: string ) => Promise<void>;
   setTheme: ( theme: ThemePreference, userId: string ) => Promise<void>;
+  setThemePalette: ( palette: ThemePalette, userId: string ) => Promise<void>;
+  setAppearanceMode: ( mode: AppearanceMode, userId: string ) => Promise<void>;
+  setCustomAccentColor: ( accent: string | null, userId: string ) => Promise<void>;
+  setTextSize: ( size: TextSizePreference, userId: string ) => Promise<void>;
+  toggleReducedMotion: ( userId: string ) => Promise<void>;
   toggleHaptics: ( userId: string ) => Promise<void>;
   toggleNotifications: ( userId: string ) => Promise<void>;
   toggleKeepScreenAwake: ( userId: string ) => Promise<void>;
@@ -32,12 +48,26 @@ interface SettingsState {
 
 let soundObject: AudioPlayer | null = null;
 
-function resolveColors( theme: ThemePreference ): { resolved: 'light' | 'dark'; colors: ThemeColors } {
+function resolveEffectiveColors(
+  palette: ThemePalette = 'midnightSage',
+  appearance: AppearanceMode = 'system',
+  customAccent: string | null = null
+): { resolved: 'light' | 'dark'; colors: ThemeColors } {
   const isDark =
-    theme === 'dark' || ( theme === 'system' && Appearance.getColorScheme() === 'dark' );
+    appearance === 'dark' || ( appearance === 'system' && Appearance.getColorScheme() === 'dark' );
+  const modeKey: 'light' | 'dark' = isDark ? 'dark' : 'light';
+  const paletteConfig = THEME_PALETTES[ palette ] || THEME_PALETTES.midnightSage;
+  const baseColors = { ...paletteConfig[ modeKey ] };
+
+  if ( customAccent ) {
+    baseColors.accent = customAccent;
+    baseColors.timerRing = customAccent;
+    baseColors.tabBarActivePill = `${ customAccent }25`;
+  }
+
   return {
-    resolved: isDark ? 'dark' : 'light',
-    colors: isDark ? Colors.dark : Colors.light,
+    resolved: modeKey,
+    colors: baseColors,
   };
 }
 
@@ -46,10 +76,15 @@ async function persistPreferences( preferences: UserPreferences ): Promise<void>
 }
 
 export const useSettingsStore = create<SettingsState>( ( set, get ) => {
-  const initial = resolveColors( 'system' );
+  const initial = resolveEffectiveColors( 'midnightSage', 'system', null );
 
   return {
     theme: 'system',
+    themePalette: 'midnightSage',
+    appearanceMode: 'system',
+    customAccentColor: null,
+    textSize: 'normal',
+    reducedMotion: false,
     resolvedTheme: initial.resolved,
     colors: initial.colors,
     hapticsEnabled: true,
@@ -63,9 +98,12 @@ export const useSettingsStore = create<SettingsState>( ( set, get ) => {
     loadPreferences: async ( userId: string ) => {
       try {
         const pref = await preferenceRepository.get( userId );
-        const { resolved, colors } = resolveColors( pref.theme );
+        const appearance: AppearanceMode = ( pref.theme as AppearanceMode ) || 'system';
+        const { resolved, colors } = resolveEffectiveColors( 'midnightSage', appearance, null );
+
         set( {
           theme: pref.theme,
+          appearanceMode: appearance,
           resolvedTheme: resolved,
           colors,
           hapticsEnabled: pref.haptics_enabled,
@@ -77,35 +115,27 @@ export const useSettingsStore = create<SettingsState>( ( set, get ) => {
         } );
       } catch ( error ) {
         console.error( '[Preferences] Could not load preferences:', error );
-        const pref: UserPreferences = {
-          user_id: userId,
-          theme: 'system',
-          haptics_enabled: true,
-          notifications_enabled: true,
-          keep_screen_awake: true,
-          sound_enabled: false,
-          selected_sound: 'rain',
-          sound_volume: 0.5,
-          updated_at: new Date().toISOString(),
-        };
-        const { resolved, colors } = resolveColors( pref.theme );
+        const appearance: AppearanceMode = 'system';
+        const { resolved, colors } = resolveEffectiveColors( 'midnightSage', appearance, null );
         set( {
-          theme: pref.theme,
+          theme: 'system',
+          appearanceMode: 'system',
           resolvedTheme: resolved,
           colors,
-          hapticsEnabled: pref.haptics_enabled,
-          notificationsEnabled: pref.notifications_enabled,
-          keepScreenAwake: pref.keep_screen_awake,
-          soundEnabled: pref.sound_enabled,
-          selectedSound: pref.selected_sound,
-          soundVolume: pref.sound_volume,
+          hapticsEnabled: true,
+          notificationsEnabled: true,
+          keepScreenAwake: true,
+          soundEnabled: false,
+          selectedSound: 'rain',
+          soundVolume: 0.5,
         } );
       }
     },
 
     setTheme: async ( theme: ThemePreference, userId: string ) => {
-      const { resolved, colors } = resolveColors( theme );
-      set( { theme, resolvedTheme: resolved, colors } );
+      const appearance: AppearanceMode = theme as AppearanceMode;
+      const { resolved, colors } = resolveEffectiveColors( get().themePalette, appearance, get().customAccentColor );
+      set( { theme, appearanceMode: appearance, resolvedTheme: resolved, colors } );
 
       const current = get();
       await persistPreferences( {
@@ -119,6 +149,42 @@ export const useSettingsStore = create<SettingsState>( ( set, get ) => {
         sound_volume: current.soundVolume,
         updated_at: new Date().toISOString(),
       } );
+    },
+
+    setThemePalette: async ( palette: ThemePalette, userId: string ) => {
+      const { resolved, colors } = resolveEffectiveColors( palette, get().appearanceMode, get().customAccentColor );
+      set( { themePalette: palette, resolvedTheme: resolved, colors } );
+    },
+
+    setAppearanceMode: async ( mode: AppearanceMode, userId: string ) => {
+      const { resolved, colors } = resolveEffectiveColors( get().themePalette, mode, get().customAccentColor );
+      set( { appearanceMode: mode, theme: mode, resolvedTheme: resolved, colors } );
+
+      const current = get();
+      await persistPreferences( {
+        user_id: userId,
+        theme: mode,
+        haptics_enabled: current.hapticsEnabled,
+        notifications_enabled: current.notificationsEnabled,
+        keep_screen_awake: current.keepScreenAwake,
+        sound_enabled: current.soundEnabled,
+        selected_sound: current.selectedSound,
+        sound_volume: current.soundVolume,
+        updated_at: new Date().toISOString(),
+      } );
+    },
+
+    setCustomAccentColor: async ( accent: string | null, userId: string ) => {
+      const { resolved, colors } = resolveEffectiveColors( get().themePalette, get().appearanceMode, accent );
+      set( { customAccentColor: accent, resolvedTheme: resolved, colors } );
+    },
+
+    setTextSize: async ( size: TextSizePreference, userId: string ) => {
+      set( { textSize: size } );
+    },
+
+    toggleReducedMotion: async ( userId: string ) => {
+      set( { reducedMotion: !get().reducedMotion } );
     },
 
     toggleHaptics: async ( userId: string ) => {
@@ -290,11 +356,12 @@ export const useSettingsStore = create<SettingsState>( ( set, get ) => {
 // Update colors when OS appearance changes
 Appearance.addChangeListener( ( { colorScheme } ) => {
   const store = useSettingsStore.getState();
-  if ( store.theme === 'system' ) {
+  if ( store.appearanceMode === 'system' ) {
     const isDark = colorScheme === 'dark';
+    const { colors } = resolveEffectiveColors( store.themePalette, 'system', store.customAccentColor );
     useSettingsStore.setState( {
       resolvedTheme: isDark ? 'dark' : 'light',
-      colors: isDark ? Colors.dark : Colors.light,
+      colors,
     } );
   }
 } );

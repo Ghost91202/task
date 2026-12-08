@@ -8,16 +8,16 @@ interface CardProps extends ViewProps {
   variant?: 'elevated' | 'outlined' | 'flat';
 }
 
-export const Card: React.FC<CardProps> = ({
+export const Card: React.FC<CardProps> = ( {
   children,
   style,
   variant = 'outlined',
   ...props
-}) => {
+} ) => {
   const { colors } = useSettingsStore();
 
   const getStyle = (): ViewStyle => {
-    switch (variant) {
+    switch ( variant ) {
       case 'outlined':
         return {
           backgroundColor: colors.surface,
@@ -44,15 +44,15 @@ export const Card: React.FC<CardProps> = ({
   };
 
   return (
-    <View style={[styles.card, getStyle(), style]} {...props}>
+    <View style={[ styles.card, getStyle(), style ]} {...props}>
       {children}
     </View>
   );
 };
 
-const styles = StyleSheet.create({
+const styles = StyleSheet.create( {
   card: {
-    borderRadius: BorderRadius.xl,
+    borderRadius: BorderRadius.lg,
     padding: Spacing.base,
   },
-});
+} );

@@ -2,6 +2,7 @@ import { isSupabaseConfigured, supabase } from '../services/supabase/client';
 import { isPublicSchemaMissing, reportPublicSchemaError } from '../services/supabase/schemaStatus';
 import * as Crypto from 'expo-crypto';
 import { isUuid } from '../utils/idUtils';
+import { toLocalDateKey } from '../utils/dateUtils';
 import {
   getLocalSessions,
   getUnsyncedLocalSessions,
@@ -19,8 +20,17 @@ import {
 import type { FocusInterruption, FocusSession } from '../types';
 
 export const sessionRepository = {
-  async getAll( userId: string ): Promise<FocusSession[]> {
+  async getAll( userId: string, forceCloudSync: boolean = false ): Promise<FocusSession[]> {
     const local = await getLocalSessions( userId );
+    // Local-first: If local sessions exist and no forced cloud sync is requested, return immediately
+    if ( local.length > 0 && !forceCloudSync ) {
+      // Trigger background reconciliation without blocking UI
+      if ( isSupabaseConfigured && isUuid( userId ) && !isPublicSchemaMissing() ) {
+        void this.fetchAndCacheRemote( userId ).catch( () => {} );
+      }
+      return local;
+    }
+
     if ( isSupabaseConfigured && isUuid( userId ) && !isPublicSchemaMissing() ) {
       const remote = await this.fetchAndCacheRemote( userId );
       if ( remote ) {
@@ -123,7 +133,7 @@ export const sessionRepository = {
     }
 
     // 4. Update daily statistics
-    const statDate = session.start_time.split( 'T' )[ 0 ];
+    const statDate = toLocalDateKey( session.start_time );
     await recordLocalDailyStat(
       validatedSession.user_id,
       statDate,

@@ -25,7 +25,7 @@ export interface ButtonProps {
   icon?: React.ReactNode;
 }
 
-export const Button: React.FC<ButtonProps> = ({
+export const Button: React.FC<ButtonProps> = ( {
   title,
   onPress,
   variant = 'primary',
@@ -35,19 +35,19 @@ export const Button: React.FC<ButtonProps> = ({
   style,
   textStyle,
   icon,
-}) => {
+} ) => {
   const { colors, hapticsEnabled } = useSettingsStore();
 
   const handlePress = () => {
-    if (disabled || loading) return;
-    if (hapticsEnabled) {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    if ( disabled || loading ) return;
+    if ( hapticsEnabled ) {
+      Haptics.impactAsync( Haptics.ImpactFeedbackStyle.Light ).catch( () => { } );
     }
     onPress();
   };
 
   const getContainerStyle = (): ViewStyle => {
-    switch (variant) {
+    switch ( variant ) {
       case 'primary':
         return {
           backgroundColor: colors.accent,
@@ -79,7 +79,7 @@ export const Button: React.FC<ButtonProps> = ({
   };
 
   const getTextColor = (): string => {
-    switch (variant) {
+    switch ( variant ) {
       case 'primary':
         return '#FFFFFF';
       case 'secondary':
@@ -94,9 +94,9 @@ export const Button: React.FC<ButtonProps> = ({
   };
 
   const getHeight = (): number => {
-    switch (size) {
+    switch ( size ) {
       case 'sm':
-        return 36;
+        return 44;
       case 'md':
         return 48;
       case 'lg':
@@ -105,7 +105,7 @@ export const Button: React.FC<ButtonProps> = ({
   };
 
   const getPaddingHorizontal = (): number => {
-    switch (size) {
+    switch ( size ) {
       case 'sm':
         return Spacing.md;
       case 'md':
@@ -116,7 +116,7 @@ export const Button: React.FC<ButtonProps> = ({
   };
 
   const getFontSize = (): number => {
-    switch (size) {
+    switch ( size ) {
       case 'sm':
         return Typography.fontSize.sm;
       case 'md':
@@ -131,6 +131,8 @@ export const Button: React.FC<ButtonProps> = ({
       activeOpacity={0.7}
       onPress={handlePress}
       disabled={disabled || loading}
+      accessibilityRole="button"
+      accessibilityState={{ disabled: disabled || loading, busy: loading }}
       style={[
         styles.base,
         getContainerStyle(),
@@ -166,9 +168,9 @@ export const Button: React.FC<ButtonProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
+const styles = StyleSheet.create( {
   base: {
-    borderRadius: BorderRadius.lg,
+    borderRadius: BorderRadius.md,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -177,4 +179,4 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     letterSpacing: Typography.letterSpacing.wide,
   },
-});
+} );

@@ -23,6 +23,7 @@ import { SOUND_TRACKS } from '../../constants/focusModes';
 import { sessionRepository } from '../../repositories/sessionRepository';
 import { wellbeingRepository } from '../../repositories/wellbeingRepository';
 import type { AppBlockEntry, AppCategory, AppRestrictionSchedule, ThemePreference } from '../../types';
+import { THEME_PALETTES, ACCENT_COLOR_OPTIONS, type ThemePalette, type AppearanceMode, type TextSizePreference } from '../../theme/colors';
 import { getInstalledApps, getTemporaryBlockExpiry } from '../../utils/digitalWellbeing';
 import {
   getDailyUsage,
@@ -38,6 +39,7 @@ import { Typography } from '../../theme/typography';
 import { BorderRadius, Spacing } from '../../theme/spacing';
 import { getSyncQueueStatus, type SyncQueueStatus } from '../../database/localDb';
 import { syncPendingChanges } from '../../services/supabase/syncService';
+import { syncManager } from '../../services/sync/syncManager';
 import { isSupabaseConfigured } from '../../services/supabase/client';
 import { isPublicSchemaMissing } from '../../services/supabase/schemaStatus';
 
@@ -46,6 +48,11 @@ export default function SettingsScreen() {
   const { user, isGuest, signOut, updateDailyGoal } = useAuthStore();
   const {
     theme,
+    themePalette,
+    appearanceMode,
+    customAccentColor,
+    textSize,
+    reducedMotion,
     colors,
     hapticsEnabled,
     notificationsEnabled,
@@ -53,6 +60,11 @@ export default function SettingsScreen() {
     selectedSound,
     isPlayingSound,
     setTheme,
+    setThemePalette,
+    setAppearanceMode,
+    setCustomAccentColor,
+    setTextSize,
+    toggleReducedMotion,
     toggleHaptics,
     toggleNotifications,
     toggleKeepScreenAwake,
@@ -373,7 +385,7 @@ export default function SettingsScreen() {
   const handleSyncNow = async () => {
     setIsSyncing( true );
     try {
-      await syncPendingChanges( userId, true, true );
+      await syncManager.syncNow( userId, true );
       setSchemaMissing( isPublicSchemaMissing() );
       if ( isPublicSchemaMissing() ) {
         Alert.alert(
@@ -494,18 +506,65 @@ export default function SettingsScreen() {
           </View>
         </Card>
 
-        {/* SECTION 1: APPEARANCE */}
+        {/* SECTION 1: APPEARANCE & THEME */}
         <Text style={[ styles.sectionHeading, { color: colors.textSecondary } ]}>
-          APPEARANCE & THEME
+          DESIGN SYSTEM & THEMES
         </Text>
         <Card variant="outlined" style={styles.menuCard}>
+          {/* 4 Professional Palettes */}
+          <Text style={[ styles.settingSubHeading, { color: colors.text } ]}>Color Palette</Text>
+          <View style={styles.paletteGrid}>
+            {(Object.keys(THEME_PALETTES) as ThemePalette[]).map((palKey) => {
+              const pal = THEME_PALETTES[palKey];
+              const isSelected = themePalette === palKey;
+              return (
+                <TouchableOpacity
+                  key={palKey}
+                  onPress={() => setThemePalette(palKey, userId)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Theme ${pal.name}`}
+                  style={[
+                    styles.paletteCard,
+                    {
+                      backgroundColor: colors.surfaceSecondary,
+                      borderColor: isSelected ? colors.accent : colors.border,
+                      borderWidth: isSelected ? 2 : 1,
+                    },
+                  ]}
+                >
+                  <View style={styles.paletteHeader}>
+                    <Text style={[styles.paletteName, { color: colors.text }]}>{pal.name}</Text>
+                    {isSelected && <Ionicons name="checkmark-circle" size={16} color={colors.accent} />}
+                  </View>
+                  <Text style={[styles.paletteDesc, { color: colors.textSecondary }]} numberOfLines={2}>
+                    {pal.description}
+                  </Text>
+                  {/* Swatches */}
+                  <View style={styles.swatchRow}>
+                    <View style={[styles.swatch, { backgroundColor: pal.dark.background }]} />
+                    <View style={[styles.swatch, { backgroundColor: pal.dark.surface }]} />
+                    <View style={[styles.swatch, { backgroundColor: pal.dark.accent }]} />
+                  </View>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+
+          <View style={[styles.divider, { backgroundColor: colors.borderSubtle }]} />
+
+          {/* Light / Dark / System Appearance Mode */}
+          <Text style={[ styles.settingSubHeading, { color: colors.text } ]}>Appearance</Text>
           <View style={styles.themeRow}>
-            {( [ 'system', 'light', 'dark' ] as ThemePreference[] ).map( ( t ) => {
-              const isSelected = theme === t;
+            {( [ 'system', 'light', 'dark' ] as AppearanceMode[] ).map( ( t ) => {
+              const isSelected = (appearanceMode || theme) === t;
               return (
                 <TouchableOpacity
                   key={t}
-                  onPress={() => setTheme( t, userId )}
+                  onPress={() => {
+                    setAppearanceMode( t, userId );
+                    setTheme( t, userId );
+                  }}
+                  accessibilityRole="button"
                   style={[
                     styles.themeBtn,
                     {
@@ -524,6 +583,84 @@ export default function SettingsScreen() {
                 </TouchableOpacity>
               );
             } )}
+          </View>
+
+          <View style={[styles.divider, { backgroundColor: colors.borderSubtle }]} />
+
+          {/* Accent Color Customization */}
+          <Text style={[ styles.settingSubHeading, { color: colors.text } ]}>Custom Accent</Text>
+          <View style={styles.accentRow}>
+            {ACCENT_COLOR_OPTIONS.map((opt) => {
+              const isSelected = opt.id === 'default'
+                ? customAccentColor === null
+                : customAccentColor === opt.color;
+              return (
+                <TouchableOpacity
+                  key={opt.id}
+                  onPress={() => setCustomAccentColor(opt.id === 'default' ? null : opt.color, userId)}
+                  accessibilityLabel={`Accent ${opt.label}`}
+                  style={[
+                    styles.accentChip,
+                    {
+                      borderColor: isSelected ? colors.text : 'transparent',
+                    },
+                  ]}
+                >
+                  <View style={[styles.accentDot, { backgroundColor: opt.color }]}>
+                    {isSelected && <Ionicons name="checkmark" size={14} color="#FFFFFF" />}
+                  </View>
+                  <Text style={[styles.accentLabel, { color: colors.textSecondary }]}>{opt.label}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+
+          <View style={[styles.divider, { backgroundColor: colors.borderSubtle }]} />
+
+          {/* Text Size Scale */}
+          <Text style={[ styles.settingSubHeading, { color: colors.text } ]}>Text Size</Text>
+          <View style={styles.themeRow}>
+            {( [ 'small', 'normal', 'large' ] as TextSizePreference[] ).map( ( size ) => {
+              const isSelected = textSize === size;
+              return (
+                <TouchableOpacity
+                  key={size}
+                  onPress={() => setTextSize( size, userId )}
+                  style={[
+                    styles.themeBtn,
+                    {
+                      backgroundColor: isSelected ? colors.accent : colors.surfaceSecondary,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.themeBtnText,
+                      { color: isSelected ? '#FFFFFF' : colors.text },
+                    ]}
+                  >
+                    {size.charAt( 0 ).toUpperCase() + size.slice( 1 )}
+                  </Text>
+                </TouchableOpacity>
+              );
+            } )}
+          </View>
+
+          <View style={[styles.divider, { backgroundColor: colors.borderSubtle }]} />
+
+          {/* Animation / Reduced Motion */}
+          <View style={styles.settingToggleRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={[ styles.menuItemTitle, { color: colors.text } ]}>Reduced Motion</Text>
+              <Text style={[ styles.menuItemDesc, { color: colors.textSecondary } ]}>
+                Minimizes timer rings and list transition animations
+              </Text>
+            </View>
+            <Switch
+              value={reducedMotion}
+              onValueChange={() => toggleReducedMotion( userId )}
+              trackColor={{ true: colors.accent }}
+            />
           </View>
         </Card>
 
@@ -1290,6 +1427,71 @@ const styles = StyleSheet.create( {
     letterSpacing: 1.2,
     marginBottom: Spacing.sm,
     marginTop: Spacing.sm,
+  },
+  settingSubHeading: {
+    fontSize: Typography.fontSize.sm,
+    fontWeight: '700',
+    marginBottom: Spacing.sm,
+    marginTop: Spacing.xs,
+  },
+  paletteGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.sm,
+    marginBottom: Spacing.sm,
+  },
+  paletteCard: {
+    flexBasis: '48%',
+    flexGrow: 1,
+    padding: Spacing.sm,
+    borderRadius: BorderRadius.md,
+  },
+  paletteHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 2,
+  },
+  paletteName: {
+    fontSize: Typography.fontSize.xs,
+    fontWeight: '700',
+  },
+  paletteDesc: {
+    fontSize: 10,
+    lineHeight: 13,
+    marginBottom: 6,
+  },
+  swatchRow: {
+    flexDirection: 'row',
+    gap: 4,
+  },
+  swatch: {
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+  },
+  accentRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.sm,
+    marginBottom: Spacing.xs,
+  },
+  accentChip: {
+    alignItems: 'center',
+    padding: 4,
+    borderRadius: BorderRadius.md,
+    borderWidth: 1.5,
+  },
+  accentDot: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 2,
+  },
+  accentLabel: {
+    fontSize: 10,
   },
   menuCard: {
     padding: Spacing.base,

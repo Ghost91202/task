@@ -61,58 +61,58 @@ export default function FocusTimerScreen() {
     submitReflection,
   } = useTimerStore();
 
-  const [subjectPickerVisible, setSubjectPickerVisible] = useState(false);
-  const [taskPickerVisible, setTaskPickerVisible] = useState(false);
-  const [studyTasks, setStudyTasks] = useState<StudyTask[]>([]);
-  const [taskLoadError, setTaskLoadError] = useState<string | null>(null);
-  const [customDurationModalVisible, setCustomDurationModalVisible] = useState(false);
-  const [customInput, setCustomInput] = useState('45');
+  const [ subjectPickerVisible, setSubjectPickerVisible ] = useState( false );
+  const [ taskPickerVisible, setTaskPickerVisible ] = useState( false );
+  const [ studyTasks, setStudyTasks ] = useState<StudyTask[]>( [] );
+  const [ taskLoadError, setTaskLoadError ] = useState<string | null>( null );
+  const [ customDurationModalVisible, setCustomDurationModalVisible ] = useState( false );
+  const [ customInput, setCustomInput ] = useState( '45' );
 
   const userId = user?.id || 'guest_user';
-  const selectedSubject = subjects.find((s) => s.id === selectedSubjectId);
-  const availableTasks = studyTasks.filter((task) => !task.completed_at);
-  const selectedTask = studyTasks.find((task) => task.id === selectedTaskId);
+  const selectedSubject = subjects.find( ( s ) => s.id === selectedSubjectId );
+  const availableTasks = studyTasks.filter( ( task ) => !task.completed_at );
+  const selectedTask = studyTasks.find( ( task ) => task.id === selectedTaskId );
 
-  useFocusEffect(useCallback(() => {
+  useFocusEffect( useCallback( () => {
     let active = true;
-    learningRepository.getTasks(userId).then((loadedTasks) => {
-      if (active) {
-        setStudyTasks(loadedTasks);
-        setTaskLoadError(null);
+    learningRepository.getTasks( userId ).then( ( loadedTasks ) => {
+      if ( active ) {
+        setStudyTasks( loadedTasks );
+        setTaskLoadError( null );
       }
-    }).catch((error: unknown) => {
-      console.error('[Timer] Could not load planner tasks:', error);
-      if (active) setTaskLoadError('Study tasks could not be loaded. Try again from the Learn tab.');
-    });
+    } ).catch( ( error: unknown ) => {
+      console.error( '[Timer] Could not load planner tasks:', error );
+      if ( active ) setTaskLoadError( 'Study tasks could not be loaded. Try again from the Learn tab.' );
+    } );
     return () => {
       active = false;
     };
-  }, [userId]));
+  }, [ userId ] ) );
 
-  const handleModeChange = (newMode: FocusMode) => {
-    if (newMode === 'custom') {
-      setCustomDurationModalVisible(true);
+  const handleModeChange = ( newMode: FocusMode ) => {
+    if ( newMode === 'custom' ) {
+      setCustomDurationModalVisible( true );
     } else {
-      selectMode(newMode);
+      selectMode( newMode );
     }
   };
 
   const handleApplyCustomDuration = () => {
-    const mins = parseInt(customInput, 10);
-    if (isNaN(mins) || mins < 1 || mins > 360) {
-      Alert.alert('Invalid Duration', 'Please enter a duration between 1 and 360 minutes.');
+    const mins = parseInt( customInput, 10 );
+    if ( isNaN( mins ) || mins < 1 || mins > 360 ) {
+      Alert.alert( 'Invalid Duration', 'Please enter a duration between 1 and 360 minutes.' );
       return;
     }
-    selectMode('custom', mins);
-    setCustomDurationModalVisible(false);
+    selectMode( 'custom', mins );
+    setCustomDurationModalVisible( false );
   };
 
   const handleStartOrPause = () => {
-    if (status === 'idle') {
-      startTimer(userId);
-    } else if (status === 'running') {
+    if ( status === 'idle' ) {
+      startTimer( userId );
+    } else if ( status === 'running' ) {
       pauseTimer();
-    } else if (status === 'paused') {
+    } else if ( status === 'paused' ) {
       resumeTimer();
     }
   };
@@ -126,17 +126,19 @@ export default function FocusTimerScreen() {
         {
           text: 'End Session',
           style: 'destructive',
-          onPress: () => endSessionEarly(userId),
+          onPress: () => endSessionEarly( userId ),
         },
       ]
     );
   };
 
   return (
-    <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
+    <SafeAreaView style={[ styles.container, { backgroundColor: colors.background } ]}>
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
       >
         {/* Top Focus Mode Selector Tabs */}
         {!isBreak && (
@@ -145,13 +147,15 @@ export default function FocusTimerScreen() {
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={styles.modesRow}
           >
-            {FOCUS_MODES.map((m) => {
+            {FOCUS_MODES.map( ( m ) => {
               const isSelected = mode === m.id;
               return (
                 <TouchableOpacity
                   key={m.id}
                   disabled={status === 'running'}
-                  onPress={() => handleModeChange(m.id)}
+                  onPress={() => handleModeChange( m.id )}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: isSelected, disabled: status === 'running' }}
                   style={[
                     styles.modeChip,
                     {
@@ -175,18 +179,20 @@ export default function FocusTimerScreen() {
                       { color: isSelected ? '#E0E0E0' : colors.textTertiary },
                     ]}
                   >
-                    {m.id === 'custom' ? `${Math.round(durationSeconds / 60)}m` : `${m.durationMinutes}m`}
+                    {m.id === 'custom' ? `${ Math.round( durationSeconds / 60 ) }m` : `${ m.durationMinutes }m`}
                   </Text>
                 </TouchableOpacity>
               );
-            })}
+            } )}
           </ScrollView>
         )}
 
         {/* Subject Selection Trigger */}
         <TouchableOpacity
-          onPress={() => setSubjectPickerVisible(true)}
+          onPress={() => setSubjectPickerVisible( true )}
           disabled={status === 'running'}
+          accessibilityRole="button"
+          accessibilityLabel={selectedSubject ? `Study subject: ${ selectedSubject.name }` : 'Select study subject'}
           style={[
             styles.subjectSelector,
             {
@@ -202,18 +208,18 @@ export default function FocusTimerScreen() {
                 { backgroundColor: selectedSubject?.color || colors.accent },
               ]}
             />
-            <Text style={[styles.subjectSelectorText, { color: colors.text }]}>
-              {selectedSubject ? `${selectedSubject.icon || '📚'} ${selectedSubject.name}` : 'Select Study Subject'}
+            <Text style={[ styles.subjectSelectorText, { color: colors.text } ]}>
+              {selectedSubject ? `${ selectedSubject.icon || '📚' } ${ selectedSubject.name }` : 'Select Study Subject'}
             </Text>
           </View>
           <Ionicons name="chevron-down" size={18} color={colors.textSecondary} />
         </TouchableOpacity>
 
         <TouchableOpacity
-          onPress={() => setTaskPickerVisible(true)}
+          onPress={() => setTaskPickerVisible( true )}
           disabled={status === 'running' || status === 'paused'}
           accessibilityRole="button"
-          accessibilityLabel={selectedTask ? `Linked task: ${selectedTask.title}` : 'Link a planner task'}
+          accessibilityLabel={selectedTask ? `Linked task: ${ selectedTask.title }` : 'Link a planner task'}
           style={[
             styles.taskSelector,
             { backgroundColor: colors.surfaceSecondary, borderColor: colors.border },
@@ -221,29 +227,29 @@ export default function FocusTimerScreen() {
         >
           <View style={styles.taskSelectorTextWrap}>
             <Ionicons name="checkbox-outline" size={18} color={colors.accent} />
-            <Text style={[styles.taskSelectorText, { color: colors.text }]} numberOfLines={1}>
+            <Text style={[ styles.taskSelectorText, { color: colors.text } ]} numberOfLines={1}>
               {selectedTask?.title ?? 'Link a planner task (optional)'}
             </Text>
           </View>
           <Ionicons name="chevron-down" size={18} color={colors.textSecondary} />
         </TouchableOpacity>
         {taskLoadError ? (
-          <Text style={[styles.taskError, { color: colors.danger }]}>{taskLoadError}</Text>
+          <Text style={[ styles.taskError, { color: colors.danger } ]}>{taskLoadError}</Text>
         ) : null}
 
         {Platform.OS === 'android' && (
-          <View style={[styles.strictFocusRow, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+          <View style={[ styles.strictFocusRow, { backgroundColor: colors.surface, borderColor: colors.border } ]}>
             <View style={styles.strictFocusCopy}>
-              <Text style={[styles.strictFocusTitle, { color: colors.text }]}>Strict focus</Text>
-              <Text style={[styles.strictFocusDescription, { color: colors.textSecondary }]}>
+              <Text style={[ styles.strictFocusTitle, { color: colors.text } ]}>Strict focus</Text>
+              <Text style={[ styles.strictFocusDescription, { color: colors.textSecondary } ]}>
                 {isDigitalWellbeingModuleAvailable
-                  ? 'Restrict selected apps while this focus timer is running.'
-                  : 'Requires the Android development build and Accessibility access.'}
+                  ? 'Blocks distracting apps automatically while timer is running.'
+                  : 'Enable Focus Accessibility service in Android Settings to block distractions.'}
               </Text>
             </View>
             <Switch
               value={strictFocusEnabled}
-              onValueChange={(enabled) => { void setStrictFocusEnabled(enabled); }}
+              onValueChange={( enabled ) => { void setStrictFocusEnabled( enabled ); }}
               disabled={status !== 'idle' || !isDigitalWellbeingModuleAvailable}
               trackColor={{ true: colors.accent }}
               accessibilityLabel="Strict focus app restrictions"
@@ -266,7 +272,9 @@ export default function FocusTimerScreen() {
           {status !== 'idle' && (
             <TouchableOpacity
               onPress={resetTimer}
-              style={[styles.secondaryControlBtn, { backgroundColor: colors.surfaceSecondary }]}
+              accessibilityRole="button"
+              accessibilityLabel="Reset timer"
+              style={[ styles.secondaryControlBtn, { backgroundColor: colors.surfaceSecondary } ]}
             >
               <Ionicons name="refresh" size={22} color={colors.text} />
             </TouchableOpacity>
@@ -275,6 +283,8 @@ export default function FocusTimerScreen() {
           <TouchableOpacity
             activeOpacity={0.8}
             onPress={handleStartOrPause}
+            accessibilityRole="button"
+            accessibilityLabel={status === 'running' ? 'Pause focus timer' : status === 'paused' ? 'Resume focus timer' : 'Start focus timer'}
             style={[
               styles.primaryStartBtn,
               {
@@ -293,7 +303,9 @@ export default function FocusTimerScreen() {
           {status !== 'idle' && !isBreak && (
             <TouchableOpacity
               onPress={handleEndEarlyPrompt}
-              style={[styles.secondaryControlBtn, { backgroundColor: colors.dangerLight }]}
+              accessibilityRole="button"
+              accessibilityLabel="End focus session"
+              style={[ styles.secondaryControlBtn, { backgroundColor: colors.dangerLight } ]}
             >
               <Ionicons name="stop" size={22} color={colors.danger} />
             </TouchableOpacity>
@@ -303,14 +315,14 @@ export default function FocusTimerScreen() {
         {/* Break Mode Suggestions (Shown when idle or completed) */}
         {!isBreak && status === 'idle' && (
           <View style={styles.breakSuggestionContainer}>
-            <Text style={[styles.breakSectionTitle, { color: colors.textSecondary }]}>
+            <Text style={[ styles.breakSectionTitle, { color: colors.textSecondary } ]}>
               Or Take a Rest Break
             </Text>
             <View style={styles.breakRow}>
-              {BREAK_DURATION_OPTIONS.map((mins) => (
+              {BREAK_DURATION_OPTIONS.map( ( mins ) => (
                 <TouchableOpacity
                   key={mins}
-                  onPress={() => startBreak(mins)}
+                  onPress={() => startBreak( mins )}
                   style={[
                     styles.breakChip,
                     {
@@ -319,11 +331,11 @@ export default function FocusTimerScreen() {
                     },
                   ]}
                 >
-                  <Text style={[styles.breakChipText, { color: colors.text }]}>
+                  <Text style={[ styles.breakChipText, { color: colors.text } ]}>
                     {mins}m Break
                   </Text>
                 </TouchableOpacity>
-              ))}
+              ) )}
             </View>
           </View>
         )}
@@ -343,7 +355,7 @@ export default function FocusTimerScreen() {
         {/* Session Intention / Notes */}
         {!isBreak && (
           <View style={styles.notesContainer}>
-            <Text style={[styles.notesLabel, { color: colors.textSecondary }]}>
+            <Text style={[ styles.notesLabel, { color: colors.textSecondary } ]}>
               SESSION INTENTION (OPTIONAL)
             </Text>
             <TextInput
@@ -359,6 +371,8 @@ export default function FocusTimerScreen() {
               placeholderTextColor={colors.textTertiary}
               value={notes}
               onChangeText={setNotes}
+              multiline
+              textAlignVertical="top"
             />
           </View>
         )}
@@ -370,22 +384,22 @@ export default function FocusTimerScreen() {
         visible={subjectPickerVisible}
         transparent
         animationType="fade"
-        onRequestClose={() => setSubjectPickerVisible(false)}
+        onRequestClose={() => setSubjectPickerVisible( false )}
       >
         <TouchableOpacity
-          style={[styles.modalOverlay, { backgroundColor: colors.overlay }]}
+          style={[ styles.modalOverlay, { backgroundColor: colors.overlay } ]}
           activeOpacity={1}
-          onPress={() => setSubjectPickerVisible(false)}
+          onPress={() => setSubjectPickerVisible( false )}
         >
-          <View style={[styles.modalCard, { backgroundColor: colors.surface }]}>
-            <Text style={[styles.modalTitle, { color: colors.text }]}>
+          <View style={[ styles.modalCard, { backgroundColor: colors.surface } ]}>
+            <Text style={[ styles.modalTitle, { color: colors.text } ]}>
               Select Subject
             </Text>
             <ScrollView style={{ maxHeight: 280 }}>
               <TouchableOpacity
                 onPress={() => {
-                  selectSubject(null);
-                  setSubjectPickerVisible(false);
+                  selectSubject( null );
+                  setSubjectPickerVisible( false );
                 }}
                 style={[
                   styles.subjectPickerItem,
@@ -398,14 +412,14 @@ export default function FocusTimerScreen() {
                 )}
               </TouchableOpacity>
 
-              {subjects.map((sub) => {
+              {subjects.map( ( sub ) => {
                 const isSelected = selectedSubjectId === sub.id;
                 return (
                   <TouchableOpacity
                     key={sub.id}
                     onPress={() => {
-                      selectSubject(sub.id);
-                      setSubjectPickerVisible(false);
+                      selectSubject( sub.id );
+                      setSubjectPickerVisible( false );
                     }}
                     style={[
                       styles.subjectPickerItem,
@@ -414,10 +428,10 @@ export default function FocusTimerScreen() {
                   >
                     <View style={styles.subjectItemLeft}>
                       <View
-                        style={[styles.colorDot, { backgroundColor: sub.color }]}
+                        style={[ styles.colorDot, { backgroundColor: sub.color } ]}
                       />
-                      <Text style={[styles.subjectItemName, { color: colors.text }]}>
-                        {sub.icon ? `${sub.icon} ` : ''}
+                      <Text style={[ styles.subjectItemName, { color: colors.text } ]}>
+                        {sub.icon ? `${ sub.icon } ` : ''}
                         {sub.name}
                       </Text>
                     </View>
@@ -426,7 +440,7 @@ export default function FocusTimerScreen() {
                     )}
                   </TouchableOpacity>
                 );
-              })}
+              } )}
             </ScrollView>
           </View>
         </TouchableOpacity>
@@ -436,53 +450,53 @@ export default function FocusTimerScreen() {
         visible={taskPickerVisible}
         transparent
         animationType="fade"
-        onRequestClose={() => setTaskPickerVisible(false)}
+        onRequestClose={() => setTaskPickerVisible( false )}
       >
         <TouchableOpacity
-          style={[styles.modalOverlay, { backgroundColor: colors.overlay }]}
+          style={[ styles.modalOverlay, { backgroundColor: colors.overlay } ]}
           activeOpacity={1}
-          onPress={() => setTaskPickerVisible(false)}
+          onPress={() => setTaskPickerVisible( false )}
         >
-          <View style={[styles.modalCard, { backgroundColor: colors.surface }]}>
-            <Text style={[styles.modalTitle, { color: colors.text }]}>Choose a study task</Text>
+          <View style={[ styles.modalCard, { backgroundColor: colors.surface } ]}>
+            <Text style={[ styles.modalTitle, { color: colors.text } ]}>Choose a study task</Text>
             <ScrollView style={{ maxHeight: 360 }} keyboardShouldPersistTaps="handled">
               <TouchableOpacity
                 onPress={() => {
-                  selectTask(null);
-                  setTaskPickerVisible(false);
+                  selectTask( null );
+                  setTaskPickerVisible( false );
                 }}
-                style={[styles.subjectPickerItem, { borderBottomColor: colors.border }]}
+                style={[ styles.subjectPickerItem, { borderBottomColor: colors.border } ]}
               >
                 <Text style={{ color: colors.textSecondary }}>No linked task</Text>
                 {!selectedTaskId ? <Ionicons name="checkmark" size={20} color={colors.accent} /> : null}
               </TouchableOpacity>
-              {availableTasks.map((task) => {
-                const subject = subjects.find((item) => item.id === task.subject_id);
+              {availableTasks.map( ( task ) => {
+                const subject = subjects.find( ( item ) => item.id === task.subject_id );
                 const isSelected = selectedTaskId === task.id;
                 return (
                   <TouchableOpacity
                     key={task.id}
                     onPress={() => {
-                      selectTask(task.id);
-                      selectSubject(task.subject_id);
-                      setTaskPickerVisible(false);
+                      selectTask( task.id );
+                      selectSubject( task.subject_id );
+                      setTaskPickerVisible( false );
                     }}
-                    style={[styles.taskPickerItem, { borderBottomColor: colors.border }]}
+                    style={[ styles.taskPickerItem, { borderBottomColor: colors.border } ]}
                   >
                     <View style={styles.taskPickerCopy}>
-                      <Text style={[styles.taskItemTitle, { color: colors.text }]} numberOfLines={2}>
+                      <Text style={[ styles.taskItemTitle, { color: colors.text } ]} numberOfLines={2}>
                         {task.title}
                       </Text>
-                      <Text style={[styles.taskItemMeta, { color: colors.textSecondary }]}>
+                      <Text style={[ styles.taskItemMeta, { color: colors.textSecondary } ]}>
                         {subject?.name ?? 'No subject'} · {task.estimated_minutes} min
                       </Text>
                     </View>
                     {isSelected ? <Ionicons name="checkmark" size={20} color={colors.accent} /> : null}
                   </TouchableOpacity>
                 );
-              })}
+              } )}
               {availableTasks.length === 0 ? (
-                <Text style={[styles.emptyTaskList, { color: colors.textSecondary }]}>
+                <Text style={[ styles.emptyTaskList, { color: colors.textSecondary } ]}>
                   No open planner tasks yet. Create one in Learn to link it to a focus session.
                 </Text>
               ) : null}
@@ -496,11 +510,11 @@ export default function FocusTimerScreen() {
         visible={customDurationModalVisible}
         transparent
         animationType="fade"
-        onRequestClose={() => setCustomDurationModalVisible(false)}
+        onRequestClose={() => setCustomDurationModalVisible( false )}
       >
-        <View style={[styles.modalOverlay, { backgroundColor: colors.overlay }]}>
-          <View style={[styles.modalCard, { backgroundColor: colors.surface }]}>
-            <Text style={[styles.modalTitle, { color: colors.text }]}>
+        <View style={[ styles.modalOverlay, { backgroundColor: colors.overlay } ]}>
+          <View style={[ styles.modalCard, { backgroundColor: colors.surface } ]}>
+            <Text style={[ styles.modalTitle, { color: colors.text } ]}>
               Custom Duration (Minutes)
             </Text>
             <TextInput
@@ -520,7 +534,7 @@ export default function FocusTimerScreen() {
             <View style={styles.modalBtnRow}>
               <Button
                 title="Cancel"
-                onPress={() => setCustomDurationModalVisible(false)}
+                onPress={() => setCustomDurationModalVisible( false )}
                 variant="outline"
                 size="md"
                 style={{ flex: 1 }}
@@ -548,14 +562,14 @@ export default function FocusTimerScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = StyleSheet.create( {
   container: {
     flex: 1,
   },
   scrollContent: {
     paddingHorizontal: Spacing.xl,
     paddingTop: Spacing.md,
-    paddingBottom: Spacing['3xl'],
+    paddingBottom: Spacing[ '3xl' ],
     alignItems: 'center',
   },
   modesRow: {
@@ -571,6 +585,7 @@ const styles = StyleSheet.create({
     borderRadius: BorderRadius.full,
     borderWidth: 1,
     gap: 6,
+    minHeight: 44,
   },
   modeEmoji: {
     fontSize: 14,
@@ -587,6 +602,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     width: '100%',
+    minHeight: 48,
     paddingHorizontal: Spacing.base,
     paddingVertical: Spacing.md,
     borderRadius: BorderRadius.lg,
@@ -707,7 +723,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   breakSuggestionContainer: {
-    marginTop: Spacing['2xl'],
+    marginTop: Spacing[ '2xl' ],
     alignItems: 'center',
     width: '100%',
   },
@@ -737,7 +753,7 @@ const styles = StyleSheet.create({
   },
   notesContainer: {
     width: '100%',
-    marginTop: Spacing['2xl'],
+    marginTop: Spacing[ '2xl' ],
   },
   notesLabel: {
     fontSize: Typography.fontSize.xs,
@@ -746,6 +762,7 @@ const styles = StyleSheet.create({
     marginBottom: 6,
   },
   notesInput: {
+    minHeight: 88,
     borderRadius: BorderRadius.lg,
     paddingHorizontal: Spacing.base,
     paddingVertical: Spacing.md,
@@ -760,7 +777,7 @@ const styles = StyleSheet.create({
   },
   modalCard: {
     width: '100%',
-    borderRadius: BorderRadius['2xl'],
+    borderRadius: BorderRadius[ '2xl' ],
     padding: Spacing.xl,
   },
   modalTitle: {
@@ -803,4 +820,4 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: Spacing.md,
   },
-});
+} );

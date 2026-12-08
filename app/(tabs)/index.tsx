@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useMemo, useEffect } from 'react';
 import {
   View,
   Text,
@@ -6,13 +6,19 @@ import {
   ScrollView,
   TouchableOpacity,
   RefreshControl,
+  Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import * as Haptics from 'expo-haptics';
 import { useAuthStore } from '../../stores/authStore';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { useSubjectStore } from '../../stores/subjectStore';
+import { useStudyStore } from '../../stores/studyStore';
+import { syncManager } from '../../services/sync/syncManager';
+import { realtimeSync } from '../../services/supabase/realtimeSync';
+import { SyncStatusPill } from '../../components/ui/SyncStatusPill';
 import { useTimerStore } from '../../stores/timerStore';
 import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
@@ -21,85 +27,123 @@ import { WeeklyBarChart } from '../../components/charts/WeeklyBarChart';
 import { getGreeting, formatDate, formatMinutes, formatDuration } from '../../utils/timeUtils';
 import { statsRepository } from '../../repositories/statsRepository';
 import { sessionRepository } from '../../repositories/sessionRepository';
+import { learningRepository } from '../../repositories/learningRepository';
 import type { AnalyticsSummary, FocusSession, StudyTask } from '../../types';
 import { Typography } from '../../theme/typography';
 import { BorderRadius, Spacing } from '../../theme/spacing';
 import { EmptyState } from '../../components/ui/EmptyState';
-import { learningRepository } from '../../repositories/learningRepository';
 
 export default function HomeDashboard() {
   const router = useRouter();
   const { user } = useAuthStore();
-  const { colors } = useSettingsStore();
+  const { colors, hapticsEnabled } = useSettingsStore();
   const { subjects, loadSubjects } = useSubjectStore();
-  const { status, selectSubject } = useTimerStore();
+  const { status, mode, durationSeconds, selectedSubjectId, selectSubject, startTimer } = useTimerStore();
 
-  const [refreshing, setRefreshing] = useState(false);
-  const [isLoading, setIsLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [todaySessions, setTodaySessions] = useState<FocusSession[]>([]);
-  const [analytics, setAnalytics] = useState<AnalyticsSummary | null>(null);
-  const [nextTask, setNextTask] = useState<StudyTask | null>(null);
+  const [ refreshing, setRefreshing ] = useState( false );
+  const [ completingTaskId, setCompletingTaskId ] = useState<string | null>( null );
 
   const userId = user?.id || 'guest_user';
   const dailyGoalMinutes = user?.daily_goal_minutes || 120;
 
-  const loadDashboardData = useCallback(async () => {
-    setLoadError(null);
-    try {
-      const [allSessions, statsData, recommendedTask] = await Promise.all([
-        sessionRepository.getAll(userId),
-        statsRepository.getAnalytics(userId),
-        learningRepository.getTodayRecommendation(userId),
-        loadSubjects(userId),
-      ]);
+  const {
+    todaySessions,
+    todayFocusSeconds: todayTotalSeconds,
+    todayMinutes,
+    progressRatio,
+    currentStreak,
+    weeklyData,
+    recommendedTask: nextTask,
+    analyticsSummary: analytics,
+    init,
+    refreshDashboard,
+    onTaskToggled,
+  } = useStudyStore();
 
-      const todayStr = new Date().toISOString().split('T')[0];
-      const todayList = allSessions.filter(
-        (s) => s.status === 'completed' && s.start_time.startsWith(todayStr)
-      );
-
-      setTodaySessions(todayList);
-      setAnalytics(statsData);
-      setNextTask(recommendedTask);
-    } catch (error) {
-      console.error('[Home] Could not load dashboard data:', error);
-      setLoadError(error instanceof Error ? error.message : 'Unable to load your study activity.');
-    } finally {
-      setIsLoading(false);
-      setRefreshing(false);
-    }
-  }, [loadSubjects, userId]);
+  useEffect( () => {
+    void init( userId, dailyGoalMinutes );
+    void loadSubjects( userId );
+    syncManager.startAutoSync( userId );
+    realtimeSync.subscribe( userId );
+  }, [ init, loadSubjects, userId, dailyGoalMinutes ] );
 
   useFocusEffect(
-    useCallback(() => {
-      void loadDashboardData();
-    }, [loadDashboardData])
+    useCallback( () => {
+      void refreshDashboard( userId, dailyGoalMinutes );
+    }, [ refreshDashboard, userId, dailyGoalMinutes ] )
   );
 
   const onRefresh = async () => {
-    setRefreshing(true);
-    await loadDashboardData();
+    setRefreshing( true );
+    try {
+      await refreshDashboard( userId, dailyGoalMinutes );
+      await syncManager.syncNow( userId );
+    } finally {
+      setRefreshing( false );
+    }
   };
 
-  // Calculate today's focused minutes
-  const todayTotalSeconds = todaySessions.reduce(
-    (acc, s) => acc + (s.duration_seconds || 0),
-    0
+  // Selected subject info
+  const activeSubject = useMemo(
+    () => subjects.find( ( s ) => s.id === selectedSubjectId ) || subjects[ 0 ],
+    [ selectedSubjectId, subjects ]
   );
-  const todayMinutes = Math.round(todayTotalSeconds / 60);
-  const progressRatio = Math.min(1, todayMinutes / dailyGoalMinutes);
-  const currentStreak = analytics?.currentStreakDays || 0;
 
-  const handleQuickStart = (subjectId?: string) => {
-    if (subjectId) {
-      selectSubject(subjectId);
+  const modeDisplayName = useMemo( () => {
+    switch ( mode ) {
+      case 'pomodoro':
+        return 'Pomodoro 25m';
+      case 'deep_work':
+        return 'Deep Work 90m';
+      case 'short_focus':
+        return 'Short Focus 15m';
+      default:
+        return `Custom ${ Math.round( durationSeconds / 60 ) }m`;
     }
-    router.push('/(tabs)/timer');
+  }, [ mode, durationSeconds ] );
+
+  const handleStartFocus = async () => {
+    if ( hapticsEnabled ) {
+      Haptics.impactAsync( Haptics.ImpactFeedbackStyle.Medium ).catch( () => { } );
+    }
+    if ( status === 'running' || status === 'paused' ) {
+      router.push( '/(tabs)/timer' );
+    } else {
+      if ( activeSubject && !selectedSubjectId ) {
+        selectSubject( activeSubject.id );
+      }
+      await startTimer( userId );
+      router.push( '/(tabs)/timer' );
+    }
+  };
+
+  const handleQuickSubjectSelect = ( subjectId: string ) => {
+    if ( hapticsEnabled ) {
+      Haptics.selectionAsync().catch( () => { } );
+    }
+    selectSubject( subjectId );
+    router.push( '/(tabs)/timer' );
+  };
+
+  const handleCompleteTask = async ( task: StudyTask ) => {
+    if ( completingTaskId ) return;
+    setCompletingTaskId( task.id );
+    if ( hapticsEnabled ) {
+      Haptics.notificationAsync( Haptics.NotificationFeedbackType.Success ).catch( () => { } );
+    }
+    try {
+      void onTaskToggled( task.id, true, userId );
+      await learningRepository.toggleTask( userId, task.id, true );
+      await refreshDashboard( userId, dailyGoalMinutes );
+    } catch ( error ) {
+      console.error( '[Home] Could not complete task:', error );
+    } finally {
+      setCompletingTaskId( null );
+    }
   };
 
   return (
-    <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
+    <SafeAreaView style={[ styles.container, { backgroundColor: colors.background } ]}>
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
@@ -111,45 +155,38 @@ export default function HomeDashboard() {
           />
         }
       >
-        {loadError ? (
-          <Card variant="flat" style={styles.loadErrorCard}>
-            <Text style={[styles.emptyTitle, { color: colors.text }]}>
-              Couldn&apos;t load your dashboard
-            </Text>
-            <Text style={[styles.emptySubtitle, { color: colors.textSecondary }]}>
-              Your saved sessions are safe. Pull down to retry.
-            </Text>
-            <Button
-              title="Try Again"
-              onPress={() => void loadDashboardData()}
-              variant="outline"
-              size="sm"
-              style={styles.retryButton}
-            />
-          </Card>
-        ) : null}
+        
+
         {/* Header Greeting */}
         <View style={styles.header}>
-          <View>
-            <Text style={[styles.greeting, { color: colors.textSecondary }]}>
-              {getGreeting()}, {user?.display_name?.split(' ')[0] || 'Scholar'}
+          <View style={{ flex: 1 }}>
+            <Text style={[ styles.greeting, { color: colors.textSecondary } ]}>
+              {getGreeting()}, {user?.display_name?.split( ' ' )[ 0 ] || 'Scholar'}
             </Text>
-            <Text style={[styles.dateText, { color: colors.text }]}>
-              {formatDate(new Date())}
+            <Text style={[ styles.dateText, { color: colors.text } ]}>
+              {formatDate( new Date() )}
             </Text>
           </View>
 
-          {/* Streak Badge */}
+          {/* Streak Badge with Info */}
           <TouchableOpacity
-            style={[styles.streakBadge, { backgroundColor: colors.surfaceSecondary, borderColor: colors.border }]}
-            onPress={() => router.push('/(tabs)/stats')}
+            style={[
+              styles.streakBadge,
+              {
+                backgroundColor: colors.surfaceSecondary,
+                borderColor: colors.borderSubtle,
+              },
+            ]}
+            onPress={() => router.push( '/(tabs)/stats' )}
             activeOpacity={0.7}
+            accessibilityRole="button"
+            accessibilityLabel={`${ currentStreak } day focus streak (10+ min/day)`}
           >
             <Text style={styles.streakEmoji}>🔥</Text>
-            <Text style={[styles.streakNumber, { color: colors.text }]}>
+            <Text style={[ styles.streakNumber, { color: colors.text } ]}>
               {currentStreak}
             </Text>
-            <Text style={[styles.streakDays, { color: colors.textSecondary }]}>
+            <Text style={[ styles.streakDays, { color: colors.textSecondary } ]}>
               {currentStreak === 1 ? 'day' : 'days'}
             </Text>
           </TouchableOpacity>
@@ -159,24 +196,44 @@ export default function HomeDashboard() {
         <Card style={styles.heroCard} variant="elevated">
           <View style={styles.heroContent}>
             <View style={styles.heroLeft}>
-              <Text style={[styles.heroLabel, { color: colors.textSecondary }]}>
+              <Text style={[ styles.heroLabel, { color: colors.textSecondary } ]}>
                 TODAY&apos;S FOCUS
               </Text>
-              <Text style={[styles.heroTime, { color: colors.text }]}>
-                {formatDuration(todayTotalSeconds)}
+              <Text style={[ styles.heroTime, { color: colors.text } ]}>
+                {formatDuration( todayTotalSeconds )}
               </Text>
-              <Text style={[styles.heroGoal, { color: colors.textSecondary }]}>
-                Goal: {formatMinutes(dailyGoalMinutes)} ({Math.round(progressRatio * 100)}%)
+              <Text style={[ styles.heroGoal, { color: colors.textSecondary } ]}>
+                Goal: {formatMinutes( dailyGoalMinutes )} ({Math.round( progressRatio * 100 )}%)
               </Text>
 
-              <Button
-                title={status === 'running' ? 'Resume Focus' : 'Start Focus'}
-                onPress={() => router.push('/(tabs)/timer')}
-                variant="primary"
-                size="md"
-                style={styles.heroBtn}
-                icon={<Ionicons name="play" size={16} color="#FFFFFF" />}
-              />
+              <View style={styles.actionRow}>
+                <Button
+                  title={status === 'running' ? 'Resume Focus' : 'Start Focus'}
+                  onPress={handleStartFocus}
+                  variant="primary"
+                  size="md"
+                  style={styles.heroBtn}
+                  icon={
+                    <Ionicons
+                      name={status === 'running' ? 'pause' : 'play'}
+                      size={15}
+                      color="#FFFFFF"
+                    />
+                  }
+                />
+              </View>
+
+              {/* Preset subtitle with Change link */}
+              <TouchableOpacity
+                onPress={() => router.push( '/(tabs)/timer' )}
+                style={styles.presetLink}
+                activeOpacity={0.7}
+              >
+                <Text style={[ styles.presetText, { color: colors.textSecondary } ]}>
+                  {modeDisplayName} {activeSubject ? `· ${ activeSubject.name }` : ''}
+                </Text>
+                <Text style={[ styles.changeText, { color: colors.accent } ]}>Change</Text>
+              </TouchableOpacity>
             </View>
 
             <View style={styles.heroRight}>
@@ -187,10 +244,10 @@ export default function HomeDashboard() {
                 color={colors.accent}
                 backgroundColor={colors.surfaceSecondary}
               >
-                <Text style={[styles.ringPercent, { color: colors.text }]}>
-                  {Math.round(progressRatio * 100)}%
+                <Text style={[ styles.ringPercent, { color: colors.text } ]}>
+                  {Math.round( progressRatio * 100 )}%
                 </Text>
-                <Text style={[styles.ringLabel, { color: colors.textTertiary }]}>
+                <Text style={[ styles.ringLabel, { color: colors.textTertiary } ]}>
                   of goal
                 </Text>
               </ProgressRing>
@@ -198,35 +255,69 @@ export default function HomeDashboard() {
           </View>
         </Card>
 
+        {/* Smart Today Task Recommendation */}
         <View style={styles.sectionHeader}>
-          <Text style={[styles.sectionTitle, { color: colors.text }]}>Smart Today</Text>
-          <TouchableOpacity onPress={() => router.push('/(tabs)/subjects')}>
-            <Text style={[styles.seeAllText, { color: colors.accent }]}>Open Learn</Text>
+          <View style={styles.sectionTitleRow}>
+            <Ionicons name="sparkles" size={16} color={colors.accent} />
+            <Text style={[ styles.sectionTitle, { color: colors.text } ]}>Smart Today</Text>
+          </View>
+          <TouchableOpacity
+            onPress={() => router.push( '/(tabs)/subjects' )}
+            style={styles.sectionAction}
+            accessibilityRole="button"
+          >
+            <Text style={[ styles.seeAllText, { color: colors.accent } ]}>Open Learn</Text>
           </TouchableOpacity>
         </View>
+
         {nextTask ? (
           <Card variant="outlined" style={styles.recommendationCard}>
             <View style={styles.recommendationHeader}>
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.heroLabel, { color: colors.accent }]}>RECOMMENDED NEXT</Text>
-                <Text style={[styles.sectionTitle, { color: colors.text }]}>{nextTask.title}</Text>
-                <Text style={[styles.emptySubtitle, { color: colors.textSecondary }]}>
+              <TouchableOpacity
+                onPress={() => handleCompleteTask( nextTask )}
+                style={[
+                  styles.checkbox,
+                  { borderColor: colors.borderSubtle, backgroundColor: colors.surfaceSecondary },
+                ]}
+                activeOpacity={0.7}
+              >
+                <Ionicons
+                  name={completingTaskId === nextTask.id ? 'checkmark' : 'ellipse-outline'}
+                  size={18}
+                  color={colors.accent}
+                />
+              </TouchableOpacity>
+
+              <View style={{ flex: 1, marginLeft: 12 }}>
+                <Text style={[ styles.recommendationTag, { color: colors.accent } ]}>
+                  RECOMMENDED NEXT
+                </Text>
+                <Text style={[ styles.recommendationTitle, { color: colors.text } ]}>
+                  {nextTask.title}
+                </Text>
+                <Text style={[ styles.emptySubtitle, { color: colors.textSecondary } ]}>
                   {nextTask.estimated_minutes} min · Priority {nextTask.priority}
-                  {nextTask.due_at ? ` · Due ${nextTask.due_at.slice(0, 10)}` : ''}
+                  {nextTask.due_at ? ` · Due ${ nextTask.due_at.slice( 0, 10 ) }` : ''}
                 </Text>
               </View>
-              <Ionicons name="arrow-forward-circle-outline" size={26} color={colors.accent} />
+
+              <TouchableOpacity
+                onPress={() => router.push( '/(tabs)/timer' )}
+                style={[ styles.playTaskBtn, { backgroundColor: colors.accentLight } ]}
+              >
+                <Ionicons name="play" size={16} color={colors.accent} />
+              </TouchableOpacity>
             </View>
           </Card>
         ) : (
           <Card variant="flat" style={styles.recommendationCard}>
-            <Text style={[styles.emptyTitle, { color: colors.text }]}>No study tasks yet</Text>
-            <Text style={[styles.emptySubtitle, { color: colors.textSecondary }]}>
-              Add a task in Learn and Smart Today will recommend one using its priority and deadline.
+            <Text style={[ styles.emptyTitle, { color: colors.text } ]}>No study tasks scheduled</Text>
+            <Text style={[ styles.emptySubtitle, { color: colors.textSecondary } ]}>
+              Add tasks in Learn and Smart Today will prioritize them based on your goals and deadlines.
             </Text>
             <Button
-              title="Plan a task"
-              onPress={() => router.push('/(tabs)/subjects')}
+              title="Add a task"
+              onPress={() => router.push( '/(tabs)/subjects' )}
               variant="outline"
               size="sm"
               style={styles.retryButton}
@@ -234,11 +325,15 @@ export default function HomeDashboard() {
           </Card>
         )}
 
-        {/* Quick Subjects Access */}
+        {/* Subjects Horizontal Carousel (with right padding & snap) */}
         <View style={styles.sectionHeader}>
-          <Text style={[styles.sectionTitle, { color: colors.text }]}>Subjects</Text>
-          <TouchableOpacity onPress={() => router.push('/(tabs)/subjects')}>
-            <Text style={[styles.seeAllText, { color: colors.accent }]}>Manage</Text>
+          <Text style={[ styles.sectionTitle, { color: colors.text } ]}>Subjects</Text>
+          <TouchableOpacity
+            onPress={() => router.push( '/(tabs)/subjects' )}
+            style={styles.sectionAction}
+            accessibilityRole="button"
+          >
+            <Text style={[ styles.seeAllText, { color: colors.accent } ]}>Manage</Text>
           </TouchableOpacity>
         </View>
 
@@ -246,69 +341,92 @@ export default function HomeDashboard() {
           horizontal
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.subjectsRow}
+          decelerationRate="fast"
+          snapToAlignment="start"
         >
-          {subjects.slice(0, 6).map((sub) => (
+          {subjects.map( ( sub ) => (
             <TouchableOpacity
               key={sub.id}
               activeOpacity={0.7}
-              onPress={() => handleQuickStart(sub.id)}
+              onPress={() => handleQuickSubjectSelect( sub.id )}
+              accessibilityRole="button"
+              accessibilityLabel={`Start focus for ${ sub.name }`}
               style={[
                 styles.subjectChip,
                 {
                   backgroundColor: colors.surface,
-                  borderColor: colors.border,
+                  borderColor: colors.borderSubtle,
                 },
               ]}
             >
               <View
-                style={[styles.subjectIconCircle, { backgroundColor: `${sub.color}20` }]}
+                style={[
+                  styles.subjectIconCircle,
+                  { backgroundColor: `${ sub.color }20` },
+                ]}
               >
                 <Text style={styles.chipEmoji}>{sub.icon || '📚'}</Text>
               </View>
-              <View>
-                <Text style={[styles.chipName, { color: colors.text }]} numberOfLines={1}>
+              <View style={{ flex: 1 }}>
+                <Text style={[ styles.chipName, { color: colors.text } ]} numberOfLines={1}>
                   {sub.name}
                 </Text>
-                <Text style={[styles.chipDuration, { color: colors.textSecondary }]}>
-                  {formatDuration(sub.total_seconds)}
+                <Text style={[ styles.chipDuration, { color: colors.textSecondary } ]}>
+                  {formatDuration( sub.total_seconds )}
                 </Text>
               </View>
             </TouchableOpacity>
-          ))}
+          ) )}
+
+          {subjects.length === 0 && (
+            <TouchableOpacity
+              onPress={() => router.push( '/(tabs)/subjects' )}
+              style={[
+                styles.subjectChip,
+                styles.addSubjectChip,
+                { borderColor: colors.borderSubtle, backgroundColor: colors.surfaceSecondary },
+              ]}
+            >
+              <Ionicons name="add-circle-outline" size={24} color={colors.accent} />
+              <Text style={[ styles.chipName, { color: colors.accent, marginLeft: 8 } ]}>
+                Create Subject
+              </Text>
+            </TouchableOpacity>
+          )}
         </ScrollView>
 
-        {/* Weekly Productivity Summary */}
+        {/* Weekly Activity Summary */}
         <View style={styles.sectionHeader}>
-          <Text style={[styles.sectionTitle, { color: colors.text }]}>Weekly Activity</Text>
-          <TouchableOpacity onPress={() => router.push('/(tabs)/stats')}>
-            <Text style={[styles.seeAllText, { color: colors.accent }]}>Details</Text>
+          <Text style={[ styles.sectionTitle, { color: colors.text } ]}>Weekly Activity</Text>
+          <TouchableOpacity
+            onPress={() => router.push( '/(tabs)/stats' )}
+            style={styles.sectionAction}
+            accessibilityRole="button"
+          >
+            <Text style={[ styles.seeAllText, { color: colors.accent } ]}>Details</Text>
           </TouchableOpacity>
         </View>
 
         <Card variant="outlined" style={styles.chartCard}>
-          {analytics?.weeklyData && analytics.weeklyData.some((day) => day.minutes > 0) ? (
+          {analytics?.weeklyData && analytics.weeklyData.some( ( day ) => day.minutes > 0 ) ? (
             <WeeklyBarChart
               data={analytics.weeklyData}
               targetMinutesPerDay={dailyGoalMinutes}
             />
-          ) : isLoading ? (
-            <View style={styles.loadingBox}>
-              <Text style={{ color: colors.textSecondary }}>Loading activity...</Text>
-            </View>
           ) : (
             <EmptyState
               icon="📊"
               title="Your week starts here"
-              description="Complete a focus session to see your weekly study activity."
+              description="Complete a focus session of at least 1 minute to start building your chart."
               actionLabel="Start focusing"
-              onAction={() => router.push('/(tabs)/timer')}
+              onAction={handleStartFocus}
             />
           )}
         </Card>
 
         {/* Today's Completed Sessions */}
         <View style={styles.sectionHeader}>
-          <Text style={[styles.sectionTitle, { color: colors.text }]}>
+          <Text style={[ styles.sectionTitle, { color: colors.text } ]}>
             Today&apos;s Sessions ({todaySessions.length})
           </Text>
         </View>
@@ -316,18 +434,18 @@ export default function HomeDashboard() {
         {todaySessions.length === 0 ? (
           <Card variant="flat" style={styles.emptySessionsCard}>
             <Text style={styles.emptyIcon}>☕</Text>
-            <Text style={[styles.emptyTitle, { color: colors.text }]}>
-              No sessions completed yet today
+            <Text style={[ styles.emptyTitle, { color: colors.text } ]}>
+              No focus sessions yet today
             </Text>
-            <Text style={[styles.emptySubtitle, { color: colors.textSecondary }]}>
-              Start a 25-minute Pomodoro or 90-minute Deep Work session to kickstart your day.
+            <Text style={[ styles.emptySubtitle, { color: colors.textSecondary } ]}>
+              Start a 25-minute Pomodoro or 90-minute Deep Work session to build momentum.
             </Text>
           </Card>
         ) : (
           <View style={styles.sessionsList}>
-            {todaySessions.map((ses) => {
-              const matchedSub = subjects.find((s) => s.id === ses.subject_id);
-              const sessionMinutes = Math.round((ses.duration_seconds || 0) / 60);
+            {todaySessions.map( ( ses ) => {
+              const matchedSub = subjects.find( ( s ) => s.id === ses.subject_id );
+              const sessionMinutes = Math.round( ( ses.duration_seconds || 0 ) / 60 );
 
               return (
                 <Card key={ses.id} variant="outlined" style={styles.sessionItem}>
@@ -338,29 +456,35 @@ export default function HomeDashboard() {
                         { backgroundColor: matchedSub?.color || colors.accent },
                       ]}
                     />
-                    <View>
-                      <Text style={[styles.sessionSubject, { color: colors.text }]}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={[ styles.sessionSubject, { color: colors.text } ]} numberOfLines={1}>
                         {matchedSub?.name || 'Focused Study'}
                       </Text>
-                      <Text style={[styles.sessionMode, { color: colors.textSecondary }]}>
-                        {ses.focus_mode.toUpperCase()} · {new Date(ses.start_time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                      <Text style={[ styles.sessionMode, { color: colors.textSecondary } ]}>
+                        {ses.focus_mode.toUpperCase()} ·{' '}
+                        {new Date( ses.start_time ).toLocaleTimeString( [], {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        } )}
                       </Text>
                     </View>
                   </View>
 
                   <View style={styles.sessionItemRight}>
-                    <Text style={[styles.sessionDuration, { color: colors.text }]}>
+                    <Text style={[ styles.sessionDuration, { color: colors.text } ]}>
                       {sessionMinutes}m
                     </Text>
                     {ses.productivity_rating ? (
-                      <Text style={styles.sessionRating}>
-                        {'★'.repeat(ses.productivity_rating)}
-                      </Text>
+                      <View style={[ styles.ratingBadge, { backgroundColor: colors.surfaceSecondary } ]}>
+                        <Text style={styles.ratingText}>
+                          {'⭐'.repeat( Math.min( 5, ses.productivity_rating ) )}
+                        </Text>
+                      </View>
                     ) : null}
                   </View>
                 </Card>
               );
-            })}
+            } )}
           </View>
         )}
       </ScrollView>
@@ -368,20 +492,20 @@ export default function HomeDashboard() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = StyleSheet.create( {
   container: {
     flex: 1,
   },
   scrollContent: {
-    paddingHorizontal: Spacing.lg,
-    paddingTop: Spacing.lg,
-    paddingBottom: Spacing['3xl'],
+    paddingHorizontal: Spacing.base,
+    paddingTop: Spacing.base,
+    paddingBottom: Spacing[ '4xl' ],
   },
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    marginBottom: Spacing.xl,
+    alignItems: 'center',
+    marginBottom: Spacing.lg,
   },
   greeting: {
     fontSize: Typography.fontSize.sm,
@@ -390,12 +514,13 @@ const styles = StyleSheet.create({
   },
   dateText: {
     fontSize: Typography.fontSize.xl,
-    fontWeight: '700',
+    fontWeight: '800',
+    letterSpacing: -0.5,
   },
   streakBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: Spacing.md,
+    paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: BorderRadius.full,
     borderWidth: 1,
@@ -406,88 +531,158 @@ const styles = StyleSheet.create({
   },
   streakNumber: {
     fontSize: Typography.fontSize.sm,
-    fontWeight: '700',
+    fontWeight: '800',
   },
   streakDays: {
     fontSize: Typography.fontSize.xs,
+    fontWeight: '500',
   },
   heroCard: {
+    padding: Spacing.lg,
+    borderRadius: BorderRadius.xl,
     marginBottom: Spacing.xl,
-    padding: Spacing.xl,
   },
   heroContent: {
     flexDirection: 'row',
-    alignItems: 'center',
     justifyContent: 'space-between',
+    alignItems: 'center',
   },
   heroLeft: {
     flex: 1,
     paddingRight: Spacing.md,
   },
-  heroLabel: {
-    fontSize: Typography.fontSize.xs,
-    fontWeight: '700',
-    letterSpacing: Typography.letterSpacing.widest,
-    marginBottom: 4,
-  },
-  heroTime: {
-    fontSize: Typography.fontSize['3xl'],
-    fontWeight: '700',
-    marginBottom: 2,
-  },
-  heroGoal: {
-    fontSize: Typography.fontSize.xs,
-    marginBottom: Spacing.md,
-  },
-  heroBtn: {
-    alignSelf: 'flex-start',
-    paddingHorizontal: Spacing.lg,
-    height: 40,
-  },
   heroRight: {
     alignItems: 'center',
     justifyContent: 'center',
   },
-  ringPercent: {
-    fontSize: Typography.fontSize.md,
+  heroLabel: {
+    fontSize: Typography.fontSize.xs,
+    fontWeight: '700',
+    letterSpacing: 0.8,
+    textTransform: 'uppercase',
+  },
+  heroTime: {
+    fontSize: 34,
+    fontWeight: '800',
+    letterSpacing: -1,
+    marginVertical: 4,
+  },
+  heroGoal: {
+    fontSize: Typography.fontSize.xs,
+    fontWeight: '500',
+    marginBottom: Spacing.md,
+  },
+  actionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  heroBtn: {
+    minWidth: 140,
+    borderRadius: BorderRadius.lg,
+  },
+  presetLink: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 8,
+    gap: 6,
+  },
+  presetText: {
+    fontSize: Typography.fontSize.xs,
+    fontWeight: '500',
+  },
+  changeText: {
+    fontSize: Typography.fontSize.xs,
     fontWeight: '700',
   },
+  ringPercent: {
+    fontSize: Typography.fontSize.lg,
+    fontWeight: '800',
+  },
   ringLabel: {
-    fontSize: 10,
+    fontSize: Typography.fontSize.xs,
   },
   sectionHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: Spacing.md,
-    marginTop: Spacing.sm,
+    marginTop: Spacing.lg,
+    marginBottom: Spacing.sm,
+  },
+  sectionTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
   },
   sectionTitle: {
-    fontSize: Typography.fontSize.md,
-    fontWeight: '600',
+    fontSize: Typography.fontSize.base,
+    fontWeight: '700',
+    letterSpacing: -0.2,
+  },
+  sectionAction: {
+    paddingVertical: 4,
+    paddingHorizontal: 8,
   },
   seeAllText: {
-    fontSize: Typography.fontSize.sm,
-    fontWeight: '600',
+    fontSize: Typography.fontSize.xs,
+    fontWeight: '700',
+  },
+  recommendationCard: {
+    padding: Spacing.base,
+    borderRadius: BorderRadius.lg,
+  },
+  recommendationHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  checkbox: {
+    width: 28,
+    height: 28,
+    borderRadius: BorderRadius.full,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  recommendationTag: {
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.6,
+  },
+  recommendationTitle: {
+    fontSize: Typography.fontSize.base,
+    fontWeight: '700',
+    marginVertical: 2,
+  },
+  playTaskBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: BorderRadius.full,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginLeft: 8,
   },
   subjectsRow: {
-    gap: Spacing.md,
-    paddingBottom: Spacing.lg,
+    paddingVertical: Spacing.xs,
+    gap: Spacing.sm,
+    paddingRight: Spacing.xl,
   },
   subjectChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: Spacing.md,
-    paddingVertical: Spacing.sm,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
     borderRadius: BorderRadius.lg,
     borderWidth: 1,
-    gap: Spacing.sm,
-    minWidth: 130,
+    minWidth: 140,
+    gap: 10,
+  },
+  addSubjectChip: {
+    justifyContent: 'center',
+    borderStyle: 'dashed',
   },
   subjectIconCircle: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+    width: 32,
+    height: 32,
+    borderRadius: BorderRadius.md,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -496,93 +691,100 @@ const styles = StyleSheet.create({
   },
   chipName: {
     fontSize: Typography.fontSize.sm,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   chipDuration: {
-    fontSize: Typography.fontSize.xs,
+    fontSize: 11,
+    fontWeight: '500',
   },
   chartCard: {
-    marginBottom: Spacing.xl,
     padding: Spacing.base,
+    borderRadius: BorderRadius.xl,
   },
   loadingBox: {
-    height: 120,
+    height: 160,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  loadErrorCard: {
-    alignItems: 'center',
-    padding: Spacing.lg,
-    marginBottom: Spacing.lg,
+  sessionsList: {
+    gap: Spacing.xs,
   },
-  retryButton: {
-    marginTop: Spacing.md,
-  },
-  recommendationCard: {
-    padding: Spacing.md,
-    marginBottom: Spacing.md,
-  },
-  recommendationHeader: {
+  sessionItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: Spacing.md,
+    justifyContent: 'space-between',
+    paddingVertical: Spacing.md,
+    paddingHorizontal: Spacing.base,
+    borderRadius: BorderRadius.lg,
+  },
+  sessionItemLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+    gap: 12,
+  },
+  sessionDot: {
+    width: 10,
+    height: 10,
+    borderRadius: BorderRadius.full,
+  },
+  sessionSubject: {
+    fontSize: Typography.fontSize.sm,
+    fontWeight: '700',
+  },
+  sessionMode: {
+    fontSize: Typography.fontSize.xs,
+    fontWeight: '500',
+    marginTop: 1,
+  },
+  sessionItemRight: {
+    alignItems: 'flex-end',
+    gap: 2,
+  },
+  sessionDuration: {
+    fontSize: Typography.fontSize.sm,
+    fontWeight: '800',
+  },
+  ratingBadge: {
+    paddingHorizontal: 4,
+    paddingVertical: 1,
+    borderRadius: BorderRadius.sm,
+  },
+  ratingText: {
+    fontSize: 10,
   },
   emptySessionsCard: {
     padding: Spacing.xl,
     alignItems: 'center',
+    borderRadius: BorderRadius.lg,
   },
   emptyIcon: {
     fontSize: 32,
-    marginBottom: Spacing.sm,
+    marginBottom: Spacing.xs,
   },
   emptyTitle: {
     fontSize: Typography.fontSize.base,
-    fontWeight: '600',
+    fontWeight: '700',
     marginBottom: 4,
-    textAlign: 'center',
   },
   emptySubtitle: {
     fontSize: Typography.fontSize.xs,
     textAlign: 'center',
     lineHeight: 18,
   },
-  sessionsList: {
-    gap: Spacing.sm,
+  loadErrorCard: {
+    padding: Spacing.base,
+    marginBottom: Spacing.base,
+    borderRadius: BorderRadius.lg,
   },
-  sessionItem: {
+  errorRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    padding: Spacing.md,
+    gap: 8,
+    marginBottom: 4,
   },
-  sessionItemLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.md,
+  retryButton: {
+    marginTop: Spacing.sm,
+    alignSelf: 'flex-start',
   },
-  sessionDot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-  },
-  sessionSubject: {
-    fontSize: Typography.fontSize.sm,
-    fontWeight: '600',
-  },
-  sessionMode: {
-    fontSize: Typography.fontSize.xs,
-    marginTop: 2,
-  },
-  sessionItemRight: {
-    alignItems: 'flex-end',
-  },
-  sessionDuration: {
-    fontSize: Typography.fontSize.sm,
-    fontWeight: '700',
-  },
-  sessionRating: {
-    fontSize: 10,
-    color: '#F59E0B',
-    marginTop: 2,
-  },
-});
+} );

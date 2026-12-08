@@ -271,7 +271,7 @@ export const wellbeingRepository = {
 				app.label,
 				app.category,
 				app.is_active ? 1 : 0,
-				app.daily_limit_minutes,
+				(app.daily_limit_minutes ?? null),
 				app.temporary_until,
 				0,
 				app.created_at,
@@ -575,8 +575,8 @@ export const wellbeingRepository = {
 				session.completed ? 1 : 0,
 				session.started_at,
 				session.ended_at,
-				session.created_at,
-				session.updated_at,
+				(session.created_at ?? timestamp),
+				(session.updated_at ?? timestamp),
 			],
 		);
 

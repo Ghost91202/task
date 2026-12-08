@@ -8,6 +8,7 @@ import { FOCUS_MODES } from '../constants/focusModes';
 import type { FocusMode, FocusSession, TimerState } from '../types';
 import { sessionRepository } from '../repositories/sessionRepository';
 import { useAuthStore } from './authStore';
+import { useStudyStore } from './studyStore';
 import { calculateElapsedSeconds } from '../utils/timeUtils';
 import { setBlockingRules, setStrictFocusUntil } from '../modules/digital-wellbeing';
 
@@ -49,6 +50,7 @@ let sessionCompletionInFlight = false;
 let resetInFlight = false;
 let interruptionRecordedForBackground = false;
 let activeSessionPersistence: Promise<void> = Promise.resolve();
+const MIN_SESSION_SECONDS = 60;
 
 async function scheduleSessionNotification( seconds: number, isBreak = false ): Promise<string | null> {
   if ( Platform.OS === 'web' ) return null;
@@ -450,7 +452,7 @@ export const useTimerStore = create<TimerStoreState>( ( set, get ) => ( {
       const elapsedThisRun = startTimestamp ? calculateElapsedSeconds( startTimestamp, nowMs ) : 0;
       const elapsedSeconds = accumulatedSeconds + elapsedThisRun;
 
-      if ( elapsedSeconds > 0 ) {
+      if ( elapsedSeconds >= MIN_SESSION_SECONDS ) {
         // Preserve short sessions as well as full-length sessions.
         const sessionData: FocusSession = {
           id: sessionId || Crypto.randomUUID(),
@@ -474,6 +476,7 @@ export const useTimerStore = create<TimerStoreState>( ( set, get ) => ( {
           reflectionModalVisible: true,
         } );
         await activeSessionPersistence;
+        void useStudyStore.getState().onSessionCompleted( sessionData, useAuthStore.getState().user?.daily_goal_minutes ?? 120 );
         await sessionRepository.saveCompletedSession(
           sessionData,
           useAuthStore.getState().user?.daily_goal_minutes ?? 120
@@ -498,7 +501,7 @@ export const useTimerStore = create<TimerStoreState>( ( set, get ) => ( {
       } );
 
       await storage.clearTimerState();
-      if ( elapsedSeconds === 0 && sessionId ) {
+      if ( elapsedSeconds < MIN_SESSION_SECONDS && sessionId ) {
         await sessionRepository.delete( userId, sessionId );
       }
     } finally {

@@ -34,6 +34,7 @@ import { formatDuration, formatMinutes, formatShortDate, formatTime } from '../.
 import type { AnalyticsSummary, FocusSession, DailyStatistic, FocusInterruption } from '../../types';
 import { buildProductivityReport, getLevelProgress, type ReportRange } from '../../utils/productivityReports';
 import { Typography } from '../../theme/typography';
+import { SyncStatusPill } from '../../components/ui/SyncStatusPill';
 import { BorderRadius, Spacing } from '../../theme/spacing';
 
 export default function StatisticsScreen() {
@@ -321,11 +322,14 @@ export default function StatisticsScreen() {
           </Card>
         )}
         {/* Header */}
-        <View style={styles.header}>
-          <Text style={[ styles.title, { color: colors.text } ]}>Productivity Analytics</Text>
-          <Text style={[ styles.subtitle, { color: colors.textSecondary } ]}>
-            Clear insights into your study habits and momentum
-          </Text>
+        <View style={[styles.header, { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }]}>
+          <View style={{ flex: 1 }}>
+            <Text style={[ styles.title, { color: colors.text } ]}>Productivity Analytics</Text>
+            <Text style={[ styles.subtitle, { color: colors.textSecondary } ]}>
+              Clear insights into your study habits and momentum
+            </Text>
+          </View>
+          <SyncStatusPill />
         </View>
 
         {/* Tab Navigation */}

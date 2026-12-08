@@ -1,0 +1,211 @@
+// Centralized Reactive Study & Productivity Store
+// Coordinates cross-screen data updates, midnight rollovers, and offline-first cache invalidation.
+
+import { create } from 'zustand';
+import { AppState, type AppStateStatus } from 'react-native';
+import { getCurrentLocalDate, isSameLocalDay } from '../utils/dateUtils';
+import { sessionRepository } from '../repositories/sessionRepository';
+import { statsRepository } from '../repositories/statsRepository';
+import { learningRepository } from '../repositories/learningRepository';
+import { getLocalSessionsForDate, getSyncQueueStatus } from '../database/localDb';
+import type { AnalyticsSummary, FocusSession, StudyTask, WeeklyData } from '../types';
+
+export type SyncState = 'synced' | 'syncing' | 'offline' | 'pending' | 'error';
+
+interface StudyState {
+  activeDateKey: string;
+  todayFocusSeconds: number;
+  todaySessions: FocusSession[];
+  todayCompletedCount: number;
+  todayMinutes: number;
+  progressRatio: number;
+  currentStreak: number;
+  longestStreak: number;
+  weeklyData: WeeklyData[];
+  analyticsSummary: AnalyticsSummary | null;
+  recommendedTask: StudyTask | null;
+  pendingTasksCount: number;
+  dueFlashcardsCount: number;
+  upcomingExamsCount: number;
+  lastUpdated: number;
+  syncState: SyncState;
+  pendingQueueCount: number;
+  blockedQueueCount: number;
+
+  // Actions
+  init: ( userId: string, dailyGoalMinutes?: number ) => Promise<void>;
+  refreshDashboard: ( userId: string, dailyGoalMinutes?: number ) => Promise<void>;
+  onSessionCompleted: ( session: FocusSession, dailyGoalMinutes?: number ) => Promise<void>;
+  onTaskToggled: ( taskId: string, completed: boolean, userId: string ) => Promise<void>;
+  checkDateRollover: ( userId: string, dailyGoalMinutes?: number ) => Promise<boolean>;
+  setSyncState: ( state: SyncState, pendingCount?: number, blockedCount?: number ) => void;
+}
+
+let appStateSubscription: { remove: () => void } | null = null;
+let rolloverCheckInterval: ReturnType<typeof setInterval> | null = null;
+
+export const useStudyStore = create<StudyState>( ( set, get ) => ( {
+  activeDateKey: getCurrentLocalDate(),
+  todayFocusSeconds: 0,
+  todaySessions: [],
+  todayCompletedCount: 0,
+  todayMinutes: 0,
+  progressRatio: 0,
+  currentStreak: 0,
+  longestStreak: 0,
+  weeklyData: [],
+  analyticsSummary: null,
+  recommendedTask: null,
+  pendingTasksCount: 0,
+  dueFlashcardsCount: 0,
+  upcomingExamsCount: 0,
+  lastUpdated: Date.now(),
+  syncState: 'synced',
+  pendingQueueCount: 0,
+  blockedQueueCount: 0,
+
+  setSyncState: ( syncState, pendingCount, blockedCount ) => {
+    set( ( state ) => ( {
+      syncState,
+      pendingQueueCount: pendingCount !== undefined ? pendingCount : state.pendingQueueCount,
+      blockedQueueCount: blockedCount !== undefined ? blockedCount : state.blockedQueueCount,
+    } ) );
+  },
+
+  init: async ( userId: string, dailyGoalMinutes: number = 120 ) => {
+    // 1. Initial quick load from local SQLite
+    await get().refreshDashboard( userId, dailyGoalMinutes );
+
+    // 2. Setup AppState listener to detect foregrounding and date rollover
+    if ( !appStateSubscription ) {
+      appStateSubscription = AppState.addEventListener( 'change', ( nextState: AppStateStatus ) => {
+        if ( nextState === 'active' ) {
+          void get().checkDateRollover( userId, dailyGoalMinutes );
+          void get().refreshDashboard( userId, dailyGoalMinutes );
+        }
+      } );
+    }
+
+    // 3. Periodic midnight rollover check every 60 seconds
+    if ( !rolloverCheckInterval ) {
+      rolloverCheckInterval = setInterval( () => {
+        void get().checkDateRollover( userId, dailyGoalMinutes );
+      }, 60000 );
+    }
+  },
+
+  checkDateRollover: async ( userId: string, dailyGoalMinutes: number = 120 ): Promise<boolean> => {
+    const currentToday = getCurrentLocalDate();
+    if ( currentToday !== get().activeDateKey ) {
+      console.log( `[StudyStore] Midnight rollover detected: ${ get().activeDateKey } -> ${ currentToday }` );
+      set( {
+        activeDateKey: currentToday,
+        todayFocusSeconds: 0,
+        todaySessions: [],
+        todayCompletedCount: 0,
+        todayMinutes: 0,
+        progressRatio: 0,
+      } );
+      await get().refreshDashboard( userId, dailyGoalMinutes );
+      return true;
+    }
+    return false;
+  },
+
+  refreshDashboard: async ( userId: string, dailyGoalMinutes: number = 120 ) => {
+    const todayKey = getCurrentLocalDate();
+    try {
+      // 1. Load today's sessions strictly matching local day window from SQLite (instant)
+      const todaySessions = await getLocalSessionsForDate( userId, todayKey );
+      const todayFocusSeconds = todaySessions.reduce(
+        ( sum, s ) => sum + ( s.duration_seconds || 0 ),
+        0
+      );
+      const todayMinutes = Math.round( todayFocusSeconds / 60 );
+      const progressRatio = Math.min( 1, todayMinutes / Math.max( 1, dailyGoalMinutes ) );
+
+      // 2. Load analytics and weekly stats from local repositories (instant)
+      const analyticsSummary = await statsRepository.getAnalytics( userId );
+      const recommendedTask = await learningRepository.getTodayRecommendation( userId );
+      const allTasks = await learningRepository.getTasks( userId );
+      const allCards = await learningRepository.getFlashcards( userId );
+      const allExams = await learningRepository.getExams( userId );
+      const queueStatus = await getSyncQueueStatus( userId );
+
+      const pendingTasksCount = allTasks.filter( ( t ) => !t.completed_at ).length;
+      const nowTime = Date.now();
+      const dueFlashcardsCount = allCards.filter(
+        ( c ) => !c.due_at || new Date( c.due_at ).getTime() <= nowTime
+      ).length;
+
+      set( {
+        activeDateKey: todayKey,
+        todayFocusSeconds,
+        todaySessions,
+        todayCompletedCount: todaySessions.length,
+        todayMinutes,
+        progressRatio,
+        currentStreak: analyticsSummary.currentStreakDays,
+        longestStreak: analyticsSummary.longestStreakDays,
+        weeklyData: analyticsSummary.weeklyData,
+        analyticsSummary,
+        recommendedTask,
+        pendingTasksCount,
+        dueFlashcardsCount,
+        upcomingExamsCount: allExams.length,
+        lastUpdated: Date.now(),
+        pendingQueueCount: queueStatus.pending,
+        blockedQueueCount: queueStatus.blocked,
+        syncState: queueStatus.blocked > 0 ? 'error' : queueStatus.pending > 0 ? 'pending' : 'synced',
+      } );
+    } catch ( error ) {
+      console.error( '[StudyStore] Error refreshing local dashboard:', error );
+    }
+  },
+
+  onSessionCompleted: async ( session: FocusSession, dailyGoalMinutes: number = 120 ) => {
+    const todayKey = getCurrentLocalDate();
+    const isToday = isSameLocalDay( session.start_time, new Date() );
+
+    // If session happened today, update immediately
+    if ( isToday && ( session.duration_seconds || 0 ) >= 60 ) {
+      const currentList = get().todaySessions;
+      const updatedList = [ session, ...currentList.filter( ( s ) => s.id !== session.id ) ];
+      const todayFocusSeconds = updatedList.reduce(
+        ( sum, s ) => sum + ( s.duration_seconds || 0 ),
+        0
+      );
+      const todayMinutes = Math.round( todayFocusSeconds / 60 );
+      const progressRatio = Math.min( 1, todayMinutes / Math.max( 1, dailyGoalMinutes ) );
+
+      set( {
+        activeDateKey: todayKey,
+        todaySessions: updatedList,
+        todayCompletedCount: updatedList.length,
+        todayFocusSeconds,
+        todayMinutes,
+        progressRatio,
+        lastUpdated: Date.now(),
+      } );
+    }
+
+    // Refresh full analytics in background so streaks and weekly bars update immediately
+    void get().refreshDashboard( session.user_id, dailyGoalMinutes );
+  },
+
+  onTaskToggled: async ( taskId: string, completed: boolean, userId: string ) => {
+    set( ( state ) => {
+      const wasRecommended = state.recommendedTask?.id === taskId;
+      const nextPending = Math.max( 0, state.pendingTasksCount + ( completed ? -1 : 1 ) );
+      return {
+        recommendedTask: wasRecommended && completed ? null : state.recommendedTask,
+        pendingTasksCount: nextPending,
+        lastUpdated: Date.now(),
+      };
+    } );
+    // Recalculate recommendation in background
+    learningRepository.getTodayRecommendation( userId ).then( ( rec ) => {
+      set( { recommendedTask: rec } );
+    } ).catch( () => {} );
+  },
+} ) );

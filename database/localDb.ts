@@ -1,4 +1,5 @@
 import * as SQLite from 'expo-sqlite';
+import { getLocalDayBoundsUTC, toLocalDateKey } from '../utils/dateUtils';
 import type {
   FocusSession,
   FocusInterruption,
@@ -10,6 +11,9 @@ import type {
   StudyTask,
   StudyExam,
   ExamTopic,
+  ExamQuestion,
+  ExamAttempt,
+  QuestionType,
   Flashcard,
   LearningNote,
 } from '../types';
@@ -253,6 +257,29 @@ async function initTables( db: SQLite.SQLiteDatabase ): Promise<void> {
       created_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS local_exam_questions (
+      id TEXT PRIMARY KEY,
+      exam_id TEXT NOT NULL,
+      question_text TEXT NOT NULL,
+      question_type TEXT NOT NULL,
+      options TEXT,
+      correct_answers TEXT NOT NULL,
+      explanation TEXT,
+      sort_order INTEGER DEFAULT 0
+    );
+
+    CREATE TABLE IF NOT EXISTS local_exam_attempts (
+      id TEXT PRIMARY KEY,
+      exam_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      score_percentage REAL NOT NULL,
+      total_questions INTEGER NOT NULL,
+      correct_answers_count INTEGER NOT NULL,
+      passed INTEGER NOT NULL DEFAULT 0,
+      time_spent_seconds INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS local_flashcards (
       id TEXT PRIMARY KEY,
       user_id TEXT NOT NULL,
@@ -449,8 +476,7 @@ export async function insertLocalGoal( goal: StudyGoal ): Promise<void> {
     `INSERT OR REPLACE INTO local_goals
      (id, user_id, subject_id, goal_type, target_minutes, period_start, period_end, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    [ goal.id, goal.user_id, goal.subject_id, goal.goal_type, goal.target_minutes,
-    goal.period_start, goal.period_end, goal.created_at ]
+    [ goal.id, goal.user_id, goal.subject_id ?? null, goal.goal_type, goal.target_minutes, goal.period_start ?? null, goal.period_end ?? null, goal.created_at ]
   );
 }
 
@@ -605,6 +631,19 @@ export async function markLocalSessionSynced( userId: string, sessionId: string 
   );
 }
 
+
+export async function getLocalSessionsForDate( userId: string, dateStr: string ): Promise<FocusSession[]> {
+  const db = await getDb();
+  const { startUTC, endUTC } = getLocalDayBoundsUTC( dateStr );
+  return db.getAllAsync<FocusSession>(
+    `SELECT * FROM local_sessions
+     WHERE user_id = ? AND status = 'completed' AND duration_seconds >= 60
+       AND start_time >= ? AND start_time <= ?
+     ORDER BY start_time DESC`,
+    [ userId, startUTC, endUTC ]
+  );
+}
+
 export async function deleteLocalSession(
   userId: string,
   sessionId: string,
@@ -622,7 +661,7 @@ export async function deleteLocalSession(
   );
   if ( session.status !== 'completed' ) return session;
 
-  const statDate = session.start_time.slice( 0, 10 );
+  const statDate = toLocalDateKey( session.start_time );
   await recalculateLocalDailyStat( session.user_id, statDate, dailyGoalMinutes );
 
   if ( session.subject_id ) {
@@ -658,14 +697,16 @@ async function recalculateLocalDailyStat(
   dailyGoalMinutes: number
 ): Promise<void> {
   const db = await getDb();
+  const { startUTC, endUTC } = getLocalDayBoundsUTC( date );
   const aggregate = await db.getFirstAsync<{
     total_seconds: number;
     sessions_completed: number;
   }>(
     `SELECT COALESCE(SUM(duration_seconds), 0) AS total_seconds, COUNT(*) AS sessions_completed
      FROM local_sessions
-     WHERE user_id = ? AND status = 'completed' AND substr(start_time, 1, 10) = ?`,
-    [ userId, date ]
+     WHERE user_id = ? AND status = 'completed' AND duration_seconds >= 60
+       AND start_time >= ? AND start_time <= ?`,
+    [ userId, startUTC, endUTC ]
   );
   const existing = await db.getFirstAsync<{ id: string }>(
     'SELECT id FROM local_daily_stats WHERE user_id = ? AND stat_date = ?',
@@ -957,4 +998,89 @@ export async function getSyncQueueStatus( userId: string ): Promise<SyncQueueSta
     blocked: row?.blocked ?? 0,
     nextRetryAt: row?.next_retry_at ?? null,
   };
+}
+
+export async function getLocalExamQuestions( examId: string ): Promise<ExamQuestion[]> {
+  const db = await getDb();
+  const rows = await db.getAllAsync<{
+    id: string;
+    exam_id: string;
+    question_text: string;
+    question_type: QuestionType;
+    options: string | null;
+    correct_answers: string;
+    explanation: string | null;
+    sort_order: number;
+  }>(
+    'SELECT * FROM local_exam_questions WHERE exam_id = ? ORDER BY sort_order ASC, id ASC',
+    [ examId ]
+  );
+  return rows.map( ( row ) => ({
+    ...row,
+    options: row.options ? JSON.parse( row.options ) : [],
+    correct_answers: row.correct_answers ? JSON.parse( row.correct_answers ) : [],
+  }) );
+}
+
+export async function saveLocalExamQuestion( question: ExamQuestion ): Promise<void> {
+  const db = await getDb();
+  await db.runAsync(
+    'INSERT OR REPLACE INTO local_exam_questions (id, exam_id, question_text, question_type, options, correct_answers, explanation, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    [
+      question.id,
+      question.exam_id,
+      question.question_text,
+      question.question_type,
+      question.options ? JSON.stringify( question.options ) : null,
+      JSON.stringify( question.correct_answers ),
+      question.explanation || null,
+      question.sort_order || 0,
+    ]
+  );
+}
+
+export async function deleteLocalExamQuestion( questionId: string ): Promise<void> {
+  const db = await getDb();
+  await db.runAsync( 'DELETE FROM local_exam_questions WHERE id = ?', [ questionId ] );
+}
+
+export async function saveLocalExamAttempt( attempt: ExamAttempt ): Promise<void> {
+  const db = await getDb();
+  await db.runAsync(
+    'INSERT OR REPLACE INTO local_exam_attempts (id, exam_id, user_id, score_percentage, total_questions, correct_answers_count, passed, time_spent_seconds, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    [
+      attempt.id,
+      attempt.exam_id,
+      attempt.user_id,
+      attempt.score_percentage,
+      attempt.total_questions,
+      attempt.correct_answers_count,
+      attempt.passed ? 1 : 0,
+      attempt.time_spent_seconds,
+      attempt.created_at,
+    ]
+  );
+}
+
+export async function getLocalExamAttempts( userId: string, examId?: string ): Promise<ExamAttempt[]> {
+  const db = await getDb();
+  const query = examId
+    ? 'SELECT * FROM local_exam_attempts WHERE user_id = ? AND exam_id = ? ORDER BY created_at DESC'
+    : 'SELECT * FROM local_exam_attempts WHERE user_id = ? ORDER BY created_at DESC';
+  const params = examId ? [ userId, examId ] : [ userId ];
+  const rows = await db.getAllAsync<{
+    id: string;
+    exam_id: string;
+    user_id: string;
+    score_percentage: number;
+    total_questions: number;
+    correct_answers_count: number;
+    passed: number;
+    time_spent_seconds: number;
+    created_at: string;
+  }>( query, params );
+  return rows.map( ( row ) => ({
+    ...row,
+    passed: Boolean( row.passed ),
+  }) );
 }

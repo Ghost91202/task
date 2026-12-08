@@ -98,7 +98,7 @@ export interface TimerState {
   subjectId: string | null;
   selectedTaskId: string | null;
   isBreak: boolean;
-  breakDurationSeconds: number;
+  breakDurationSeconds?: number;
 }
 
 export interface FocusModeConfig {
@@ -116,12 +116,15 @@ export type GoalType = 'daily' | 'weekly' | 'monthly' | 'subject';
 export interface StudyGoal {
   id: string;
   user_id: UserId;
-  subject_id: SubjectId | null;
+  subject_id?: SubjectId | null;
   goal_type: GoalType;
   target_minutes: number;
-  period_start: string | null;
-  period_end: string | null;
+  period_start?: string | null;
+  period_end?: string | null;
+  start_date?: string;
+  end_date?: string | null;
   created_at: string;
+  updated_at?: string;
 }
 
 // ─── Analytics ───────────────────────────────────────────────────────────────
@@ -130,16 +133,25 @@ export interface DailyStatistic {
   user_id: UserId;
   stat_date: string;
   total_seconds: number;
-  sessions_completed: number;
+  sessions_completed?: number;
+  completed_sessions?: number;
   goal_achieved: boolean;
   created_at: string;
+  updated_at?: string;
 }
 
 export interface WeeklyData {
-  day: string;        // 'Mon', 'Tue', etc.
-  date: string;       // ISO date
+  day: string;
+  date: string;
   minutes: number;
   sessions: number;
+}
+
+export interface SubjectAnalytics {
+  subject: Subject;
+  totalSeconds: number;
+  sessions: number;
+  percentage: number;
 }
 
 export interface AnalyticsSummary {
@@ -155,14 +167,7 @@ export interface AnalyticsSummary {
   goalCompletionRate: number;
 }
 
-export interface SubjectAnalytics {
-  subject: Subject;
-  totalSeconds: number;
-  sessions: number;
-  percentage: number;
-}
-
-// ─── Achievements ─────────────────────────────────────────────────────────────
+// ─── Achievements ────────────────────────────────────────────────────────────
 export interface Achievement {
   id: string;
   title: string;
@@ -170,6 +175,9 @@ export interface Achievement {
   icon: string;
   threshold: number;
   achievement_type: 'sessions' | 'hours' | 'streak' | 'days' | 'deep_work' | 'daily_goal' | 'weekly_goal';
+  category?: 'sessions' | 'hours' | 'streak' | 'habits' | 'special';
+  requirement_value?: number;
+  created_at?: string;
 }
 
 export interface UserAchievement {
@@ -180,7 +188,7 @@ export interface UserAchievement {
   achievement?: Achievement;
 }
 
-// ─── Settings / Preferences ───────────────────────────────────────────────────
+// ─── Preferences ─────────────────────────────────────────────────────────────
 export type ThemePreference = 'light' | 'dark' | 'system';
 export type SoundTrack = 'rain' | 'forest' | 'white_noise' | 'brown_noise' | 'fireplace' | 'ocean';
 
@@ -196,18 +204,31 @@ export interface UserPreferences {
   updated_at: string;
 }
 
-export type AppCategory = 'social' | 'games' | 'entertainment' | 'custom';
+// ─── Focus Lock / Digital Wellbeing ──────────────────────────────────────────
+export interface DistractionRule {
+  id: string;
+  user_id: UserId;
+  package_name: string;
+  app_name?: string;
+  label?: string;
+  is_blocked: boolean;
+  created_at: string;
+}
+
+export type AppCategory = 'social' | 'games' | 'entertainment' | 'video' | 'browsing' | 'custom';
 
 export interface AppBlockEntry {
   id: string;
   user_id: UserId;
   package_name: string;
   label: string;
+  app_name?: string;
   category: AppCategory;
   is_active: boolean;
-  daily_limit_minutes: number | null;
+  daily_limit_minutes?: number | null;
   temporary_until: number | null;
-  is_deleted: boolean;
+  temporary_unblock_until?: string | null;
+  is_deleted?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -219,10 +240,12 @@ export interface AppRestrictionSchedule {
   start_time: string;
   end_time: string;
   days: number[];
+  days_of_week?: number[];
   package_names: string[];
   enabled: boolean;
-  is_deleted: boolean;
+  is_active?: boolean;
   timezone: string;
+  is_deleted?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -247,8 +270,8 @@ export interface DetoxSession {
   completed: boolean;
   started_at: string;
   ended_at: string | null;
-  created_at: string;
-  updated_at: string;
+  created_at?: string;
+  updated_at?: string;
 }
 
 export interface WellbeingSummary {
@@ -258,6 +281,7 @@ export interface WellbeingSummary {
   completedDetox: number;
 }
 
+// ─── Planning & Learning ─────────────────────────────────────────────────────
 export type StudyPriority = 1 | 2 | 3 | 4;
 export type StudyPlanStatus = 'active' | 'completed' | 'archived';
 
@@ -288,12 +312,74 @@ export interface StudyTask {
   updated_at: string;
 }
 
+// ─── Flashcards ──────────────────────────────────────────────────────────────
+export interface FlashcardDeck {
+  id: string;
+  user_id: UserId;
+  subject_id: SubjectId | null;
+  title: string;
+  description?: string | null;
+  color?: string;
+  card_count?: number;
+  due_count?: number;
+  created_at: string;
+  updated_at?: string;
+}
+
+export interface Flashcard {
+  id: string;
+  user_id: UserId;
+  deck_id?: string | null;
+  subject_id: SubjectId | null;
+  topic: string | null;
+  question: string;
+  answer: string;
+  due_at: string;
+  interval_days: number;
+  ease_factor?: number;
+  repetitions?: number;
+  correct_count: number;
+  incorrect_count: number;
+  is_difficult: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+// ─── Exams ───────────────────────────────────────────────────────────────────
+export type QuestionType = 'multiple_choice' | 'multiple_select' | 'true_false' | 'short_answer';
+
+export interface ExamQuestion {
+  id: string;
+  exam_id: string;
+  question_text: string;
+  question_type: QuestionType;
+  options?: string[];
+  correct_answers: string[];
+  explanation?: string | null;
+  sort_order: number;
+}
+
+export interface ExamAttempt {
+  id: string;
+  exam_id: string;
+  user_id: UserId;
+  score_percentage: number;
+  total_questions: number;
+  correct_answers_count: number;
+  passed: boolean;
+  time_spent_seconds: number;
+  created_at: string;
+}
+
 export interface StudyExam {
   id: string;
   user_id: UserId;
   subject_id: SubjectId | null;
   title: string;
   exam_date: string;
+  duration_minutes?: number;
+  passing_score?: number;
+  questions?: ExamQuestion[];
   created_at: string;
   updated_at: string;
 }
@@ -307,18 +393,18 @@ export interface ExamTopic {
   created_at: string;
 }
 
-export interface Flashcard {
+// ─── Journal & Notes ─────────────────────────────────────────────────────────
+export type JournalMood = 'focused' | 'productive' | 'calm' | 'tired' | 'stressed' | 'neutral';
+
+export interface JournalEntry {
   id: string;
   user_id: UserId;
   subject_id: SubjectId | null;
-  topic: string | null;
-  question: string;
-  answer: string;
-  due_at: string;
-  interval_days: number;
-  correct_count: number;
-  incorrect_count: number;
-  is_difficult: boolean;
+  title: string;
+  content: string;
+  mood?: JournalMood;
+  tags?: string[];
+  entry_date: string;
   created_at: string;
   updated_at: string;
 }

@@ -10,8 +10,11 @@ import { sessionRepository } from './sessionRepository';
 import { subjectRepository } from './subjectRepository';
 import type { AnalyticsSummary, DailyStatistic, WeeklyData, SubjectAnalytics } from '../types';
 import type { FocusInterruption } from '../types';
-import { getLast7Days, toISODateString, getDayName } from '../utils/timeUtils';
+import { getLastNDaysLocal, getCurrentLocalDate, getYesterdayLocalDate, toLocalDateKey } from '../utils/dateUtils';
 import { isPublicSchemaMissing, reportPublicSchemaError } from '../services/supabase/schemaStatus';
+
+export const MIN_SESSION_SECONDS = 60;
+export const STREAK_MIN_SECONDS = 600; // 10 minutes
 
 export interface ChallengeProgressSummary {
   id: string;
@@ -102,17 +105,17 @@ export const statsRepository = {
         .range(offset, offset + 499);
       if (error) {
         if (!reportPublicSchemaError(error)) {
-          console.error('[Analytics] Could not load focus interruptions:', error.message);
+          console.error('[Analytics] Cloud interruptions load failed:', error.message);
         }
         return localRows;
       }
-      remoteRows.push(...(data ?? []) as FocusInterruption[]);
+      remoteRows.push(...((data ?? []) as FocusInterruption[]));
       if (!data || data.length < 500) break;
     }
-    const byId = new Map(remoteRows.map((row) => [row.id, row]));
-    for (const row of localRows) byId.set(row.id, row);
-    return Array.from(byId.values()).sort(
-      (first, second) => second.interrupted_at.localeCompare(first.interrupted_at)
+    const localMap = new Map(localRows.map((item) => [item.id, item]));
+    remoteRows.forEach((item) => localMap.set(item.id, item));
+    return Array.from(localMap.values()).sort(
+      (a, b) => new Date(b.interrupted_at).getTime() - new Date(a.interrupted_at).getTime()
     );
   },
 
@@ -123,7 +126,10 @@ export const statsRepository = {
       subjectRepository.getAll( userId ),
     ] );
 
-    const completedSessions = sessions.filter( ( s ) => s.status === 'completed' );
+    // Filter sessions to only those >= MIN_SESSION_SECONDS (60 seconds)
+    const completedSessions = sessions.filter(
+      ( s ) => s.status === 'completed' && ( s.duration_seconds || 0 ) >= MIN_SESSION_SECONDS
+    );
 
     // 1. Total seconds & counts
     const totalFocusSeconds = completedSessions.reduce(
@@ -133,14 +139,15 @@ export const statsRepository = {
     const totalSessions = completedSessions.length;
     const avgSessionSeconds = totalSessions > 0 ? Math.round( totalFocusSeconds / totalSessions ) : 0;
 
-    // 2. Weekly Bar Chart Data (last 7 days)
-    const last7Days = getLast7Days();
-    const weeklyData: WeeklyData[] = last7Days.map( ( dateObj ) => {
-      const dateStr = toISODateString( dateObj );
-      const daySessions = completedSessions.filter( ( s ) => s.start_time.startsWith( dateStr ) );
+    // 2. Weekly Bar Chart Data (last 7 local days)
+    const last7Dates = getLastNDaysLocal( 7 );
+    const weeklyData: WeeklyData[] = last7Dates.map( ( dateStr ) => {
+      const daySessions = completedSessions.filter( ( s ) => toLocalDateKey( s.start_time ) === dateStr );
       const daySeconds = daySessions.reduce( ( acc, s ) => acc + ( s.duration_seconds || 0 ), 0 );
+      const [ y, m, d ] = dateStr.split( '-' ).map( Number );
+      const dateObj = new Date( Date.UTC( y, m - 1, d ) );
       return {
-        day: getDayName( dateObj ),
+        day: dateObj.toLocaleDateString( 'en-US', { weekday: 'short', timeZone: 'UTC' } ),
         date: dateStr,
         minutes: Math.round( daySeconds / 60 ),
         sessions: daySessions.length,
@@ -169,8 +176,11 @@ export const statsRepository = {
       };
     } );
 
-    // 4. Streaks
-    const streakDays = this.calculateStreak( stats.map( ( s ) => s.stat_date ) );
+    // 4. Streaks: Count days where focus >= STREAK_MIN_SECONDS (10 minutes)
+    const qualifyingStreakDates = stats
+      .filter( ( s ) => ( s.total_seconds || 0 ) >= STREAK_MIN_SECONDS )
+      .map( ( s ) => s.stat_date );
+    const streakDays = this.calculateStreak( qualifyingStreakDates );
 
     // 5. Most productive day & hour
     let mostProductiveDay: string | null = null;
@@ -197,9 +207,10 @@ export const statsRepository = {
     } );
 
     // 6. Goal completion rate
+    const recordedDaysCount = stats.length;
     const goalsAchievedCount = stats.filter( ( s ) => s.goal_achieved ).length;
     const goalCompletionRate =
-      stats.length > 0 ? Math.round( ( goalsAchievedCount / stats.length ) * 100 ) : 0;
+      recordedDaysCount > 0 ? Math.round( ( goalsAchievedCount / recordedDaysCount ) * 100 ) : 0;
 
     return {
       totalFocusSeconds,
@@ -215,7 +226,11 @@ export const statsRepository = {
     };
   },
 
-  async getDailyStatistics( userId: string ): Promise<DailyStatistic[]> {
+  async getDailyStatistics( userId: string, forceCloudSync: boolean = false ): Promise<DailyStatistic[]> {
+    const localStats = await getLocalDailyStats( userId );
+    if ( localStats.length > 0 && !forceCloudSync ) {
+      return localStats;
+    }
     if ( isSupabaseConfigured && isUuid( userId ) && !isPublicSchemaMissing() ) {
       const statistics: DailyStatistic[] = [];
       const pageSize = 500;
@@ -244,34 +259,39 @@ export const statsRepository = {
         const localByDate = new Map( localStats.map( ( statistic ) => [ statistic.stat_date, statistic ] ) );
         const pendingDates = new Set(
           ( await getUnsyncedLocalSessions( userId ) )
-            .filter( ( session ) => session.status === 'completed' )
+            .filter( ( session ) => session.status === 'completed' && ( session.duration_seconds || 0 ) >= MIN_SESSION_SECONDS )
             .map( ( session ) => session.start_time.slice( 0, 10 ) )
         );
         for ( const queued of await getQueuedRecordActions( 'focus_sessions', userId ) ) {
-          if ( queued.action === 'delete' && queued.statDate ) pendingDates.add( queued.statDate );
+          if ( queued.statDate ) {
+            pendingDates.add( queued.statDate );
+          }
         }
-        const merged = new Map( statistics.map( ( statistic ) => [ statistic.stat_date, statistic ] ) );
-        for ( const date of pendingDates ) {
-          const local = localByDate.get( date );
-          if ( local ) merged.set( date, local );
-          else merged.delete( date );
+        const merged = statistics.map( ( remoteStat ) => {
+          if ( !pendingDates.has( remoteStat.stat_date ) ) {
+            return remoteStat;
+          }
+          const localMatch = localByDate.get( remoteStat.stat_date );
+          return localMatch ? { ...remoteStat, ...localMatch } : remoteStat;
+        } );
+        for ( const localStat of localStats ) {
+          if ( pendingDates.has( localStat.stat_date ) && !merged.some( ( stat ) => stat.stat_date === localStat.stat_date ) ) {
+            merged.push( localStat );
+          }
         }
-        return Array.from( merged.values() ).sort(
-          ( first, second ) => second.stat_date.localeCompare( first.stat_date )
-        );
+        return merged.sort( ( a, b ) => b.stat_date.localeCompare( a.stat_date ) );
       }
     }
-    return getLocalDailyStats( userId );
+
+    return await getLocalDailyStats( userId );
   },
 
   calculateStreak( dates: string[] ): { current: number; longest: number } {
     if ( dates.length === 0 ) return { current: 0, longest: 0 };
 
     const uniqueSorted = Array.from( new Set( dates ) ).sort().reverse();
-    const today = toISODateString( new Date() );
-    const yesterdayDate = new Date();
-    yesterdayDate.setDate( yesterdayDate.getDate() - 1 );
-    const yesterday = toISODateString( yesterdayDate );
+    const today = getCurrentLocalDate();
+    const yesterday = getYesterdayLocalDate();
 
     let current = 0;
     let longest = 0;
@@ -282,13 +302,14 @@ export const statsRepository = {
     const hasYesterday = uniqueSorted.includes( yesterday );
 
     if ( hasToday || hasYesterday ) {
-      let checkDate = new Date( hasToday ? today : yesterday );
+      let checkDateStr = hasToday ? today : yesterday;
       for ( const d of uniqueSorted ) {
-        const expected = toISODateString( checkDate );
-        if ( d === expected ) {
+        if ( d === checkDateStr ) {
           current++;
-          checkDate.setDate( checkDate.getDate() - 1 );
-        } else if ( d < expected ) {
+          const [ y, m, dayNum ] = checkDateStr.split( '-' ).map( Number );
+          const prev = new Date( Date.UTC( y, m - 1, dayNum - 1 ) );
+          checkDateStr = prev.toISOString().slice( 0, 10 );
+        } else if ( d < checkDateStr ) {
           break;
         }
       }

@@ -14,8 +14,16 @@ import { isUuid } from '../utils/idUtils';
 import { isPublicSchemaMissing, reportPublicSchemaError } from '../services/supabase/schemaStatus';
 
 export const subjectRepository = {
-  async getAll( userId: string ): Promise<Subject[]> {
+  async getAll( userId: string, forceCloudSync: boolean = false ): Promise<Subject[]> {
     const local = await getLocalSubjects( userId );
+
+    // Local-first: Return immediately if local subjects exist
+    if ( local.length > 0 && !forceCloudSync ) {
+      if ( isSupabaseConfigured && isUuid( userId ) && !isPublicSchemaMissing() ) {
+        void this.fetchAndCacheRemote( userId ).catch( () => {} );
+      }
+      return local;
+    }
 
     if ( isSupabaseConfigured && isUuid( userId ) && !isPublicSchemaMissing() ) {
       const remote = await this.fetchAndCacheRemote( userId );
@@ -31,11 +39,6 @@ export const subjectRepository = {
         if ( queued.action === 'delete' ) merged.delete( queued.recordId );
       }
       return Array.from( merged.values() );
-    }
-
-    // Try local SQLite first for instant 60fps load
-    if ( local.length > 0 ) {
-      return local;
     }
 
     if ( isUuid( userId ) ) return local;

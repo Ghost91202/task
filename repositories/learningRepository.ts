@@ -8,6 +8,7 @@ import {
   cancelLearningReminder,
   scheduleLearningReminder,
 } from '../utils/learningNotifications';
+import { calculateSM2, type SM2Rating } from '../utils/spacedRepetition';
 import type {
   ExamTopic,
   Flashcard,
@@ -479,6 +480,41 @@ export const learningRepository = {
     );
     await queueCloudChange( 'insert', 'flashcards', card );
     return card;
+  },
+
+  async reviewFlashcardWithRating( userId: string, cardId: string, rating: SM2Rating ): Promise<void> {
+    const db = await getDb();
+    const card = await db.getFirstAsync<Flashcard>(
+      'SELECT * FROM local_flashcards WHERE id = ? AND user_id = ?',
+      [ cardId, userId ]
+    );
+    if ( !card ) throw new Error( 'Flashcard not found.' );
+    const sm2Result = calculateSM2( {
+      rating,
+      repetitions: card.correct_count ?? 0,
+      intervalDays: card.interval_days || 1,
+      easeFactor: card.is_difficult ? 1.7 : 2.5,
+    } );
+    const isSuccess = rating === 'good' || rating === 'easy';
+    await db.runAsync(
+      `UPDATE local_flashcards SET interval_days = ?, due_at = ?,
+       correct_count = correct_count + ?, incorrect_count = incorrect_count + ?,
+       is_difficult = ?, updated_at = ? WHERE id = ? AND user_id = ?`,
+      [
+        sm2Result.intervalDays, sm2Result.nextReviewAt, isSuccess ? 1 : 0, isSuccess ? 0 : 1,
+        rating === 'again' || rating === 'hard' ? 1 : 0, now(), cardId, userId,
+      ]
+    );
+    const updatedCard = await db.getFirstAsync<Omit<Flashcard, 'is_difficult'> & { is_difficult: number }>(
+      'SELECT * FROM local_flashcards WHERE id = ? AND user_id = ?',
+      [ cardId, userId ]
+    );
+    if ( updatedCard ) {
+      await queueCloudChange( 'update', 'flashcards', {
+        ...updatedCard,
+        is_difficult: Boolean( updatedCard.is_difficult ),
+      } );
+    }
   },
 
   async reviewFlashcard( userId: string, cardId: string, correct: boolean ): Promise<void> {
