@@ -1,8 +1,8 @@
+import {AppText as Text} from '../ui/AppText';
 import React, { useState } from 'react';
 import {
   Modal,
   View,
-  Text,
   TextInput,
   TouchableOpacity,
   StyleSheet,
@@ -28,6 +28,7 @@ export const ReflectionModal: React.FC<ReflectionModalProps> = ({
   onSubmit,
   sessionDurationSeconds,
 }) => {
+  const reducedMotion = useSettingsStore(state => state.reducedMotion);
   const { colors } = useSettingsStore();
   const [rating, setRating] = useState<number>(5);
   const [accomplishment, setAccomplishment] = useState('');
@@ -42,19 +43,26 @@ export const ReflectionModal: React.FC<ReflectionModalProps> = ({
     setRating(5);
   };
 
+  const handleDismiss = () => {
+    setAccomplishment('');
+    setDistractions('');
+    setRating(5);
+    onDismiss();
+  };
+
   return (
     <Modal
       visible={visible}
       transparent
-      animationType="fade"
-      onRequestClose={onDismiss}
+      animationType={reducedMotion ? "none" : "fade"}
+      onRequestClose={handleDismiss}
     >
       <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={[styles.overlay, { backgroundColor: colors.overlay }]}
       >
         <View style={[styles.container, { backgroundColor: colors.surface }]}>
-          <ScrollView showsVerticalScrollIndicator={false}>
+          <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
             {/* Header */}
             <View style={styles.header}>
               <Text style={styles.icon}>🎯</Text>
@@ -88,7 +96,7 @@ export const ReflectionModal: React.FC<ReflectionModalProps> = ({
                     <Text
                       style={[
                         styles.ratingText,
-                        { color: isSelected ? '#FFFFFF' : colors.text },
+                        { color: isSelected ? colors.onAccent : colors.text },
                       ]}
                     >
                       {val === 1 ? '😴' : val === 2 ? '😐' : val === 3 ? '🙂' : val === 4 ? '😊' : '🔥'}
@@ -96,7 +104,7 @@ export const ReflectionModal: React.FC<ReflectionModalProps> = ({
                     <Text
                       style={[
                         styles.ratingNumber,
-                        { color: isSelected ? '#FFFFFF' : colors.textSecondary },
+                        { color: isSelected ? colors.onAccent : colors.textSecondary },
                       ]}
                     >
                       {val}
@@ -157,7 +165,7 @@ export const ReflectionModal: React.FC<ReflectionModalProps> = ({
               />
               <Button
                 title="Skip"
-                onPress={onDismiss}
+                onPress={handleDismiss}
                 variant="ghost"
                 size="sm"
                 style={styles.skipBtn}

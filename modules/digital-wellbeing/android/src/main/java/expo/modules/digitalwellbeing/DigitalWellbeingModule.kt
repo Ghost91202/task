@@ -2,10 +2,14 @@ package expo.modules.digitalwellbeing
 
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.AppOpsManager
+import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.PowerManager
 import android.os.Process
 import android.provider.Settings
 import android.view.accessibility.AccessibilityManager
@@ -18,52 +22,24 @@ class DigitalWellbeingModule : Module() {
     Name("DigitalWellbeing")
 
     Function("hasAccessibilityAccess") {
-      val context = requireContext()
-      val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
-      val enabledServices = am?.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK).orEmpty()
-      val targetPackage = context.packageName
-      val targetClass = FocusRestrictionAccessibilityService::class.java.name
-
-      val isEnabledViaManager = enabledServices.any {
-        val info = it.resolveInfo?.serviceInfo ?: return@any false
-        info.packageName == targetPackage && (info.name == targetClass || info.name.endsWith("FocusRestrictionAccessibilityService"))
-      }
-
-      if (isEnabledViaManager) {
-        context.getSharedPreferences(preferencesName(), Context.MODE_PRIVATE)
-          .edit()
-          .putBoolean("accessibility_consent", true)
-          .apply()
-        return@Function true
-      }
-
-      // Fallback check via Settings.Secure
-      val componentName = ComponentName(context, FocusRestrictionAccessibilityService::class.java).flattenToString()
-      val shortComponentName = ComponentName(context, FocusRestrictionAccessibilityService::class.java).flattenToShortString()
-      val settingString = Settings.Secure.getString(
-        context.contentResolver,
-        Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-      ).orEmpty()
-
-      val isEnabledViaSettings = settingString.split(':').any {
-        it.equals(componentName, ignoreCase = true) ||
-        it.equals(shortComponentName, ignoreCase = true) ||
-        it.contains("FocusRestrictionAccessibilityService", ignoreCase = true)
-      }
-
-      if (isEnabledViaSettings) {
-        context.getSharedPreferences(preferencesName(), Context.MODE_PRIVATE)
-          .edit()
-          .putBoolean("accessibility_consent", true)
-          .apply()
-        return@Function true
-      }
-
-      return@Function false
+      hasAccessibilityEnabled(requireContext())
     }
 
     Function("hasUsageAccess") {
       hasUsageAccess(requireContext())
+    }
+
+    Function("isIgnoringBatteryOptimizations") {
+      isIgnoringBatteryOptimizations(requireContext())
+    }
+
+    Function("getPermissionHealth") {
+      val context = requireContext()
+      mapOf(
+        "accessibilityEnabled" to hasAccessibilityEnabled(context),
+        "usageAccessEnabled" to hasUsageAccess(context),
+        "ignoringBatteryOptimizations" to isIgnoringBatteryOptimizations(context)
+      )
     }
 
     Function("setAccessibilityConsent") { consented: Boolean ->
@@ -88,6 +64,16 @@ class DigitalWellbeingModule : Module() {
       )
     }
 
+    Function("openBatteryOptimizationSettings") {
+      val context = requireContext()
+      val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+      } else {
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+      }
+      context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
     Function("setBlockingRules") { blockedPackages: List<String>, schedulesJson: String, dailyLimitsJson: String, temporaryBlocksJson: String ->
       requireContext()
         .getSharedPreferences(preferencesName(), Context.MODE_PRIVATE)
@@ -105,6 +91,19 @@ class DigitalWellbeingModule : Module() {
         .edit()
         .putLong("strict_focus_until", untilTimestamp.toLong())
         .apply()
+    }
+
+    Function("setDetoxUntil") { untilTimestamp: Double ->
+      requireContext()
+        .getSharedPreferences(preferencesName(), Context.MODE_PRIVATE)
+        .edit()
+        .putLong("detox_until", untilTimestamp.toLong())
+        .apply()
+    }
+
+    Function("getBlockedAttemptsCount") {
+      val prefs = requireContext().getSharedPreferences(preferencesName(), Context.MODE_PRIVATE)
+      prefs.getInt("blocked_attempts_today", 0)
     }
 
     AsyncFunction("getInstalledApps") {
@@ -139,29 +138,99 @@ class DigitalWellbeingModule : Module() {
       val startOfDay = calendar.timeInMillis
       val endOfDay = System.currentTimeMillis()
       val requestedPackages = packageNames.toSet()
-      val totals = requestedPackages.associateWith { 0L }.toMutableMap()
-      val usageManager = context.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
+      val usageMap = computeTodayUsageFromEvents(context, requestedPackages, startOfDay, endOfDay)
 
-      usageManager.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, startOfDay, endOfDay)
-        .orEmpty()
-        .filter { it.packageName in requestedPackages }
-        .forEach { usage ->
-          totals[usage.packageName] = (totals[usage.packageName] ?: 0L) + usage.totalTimeInForeground
-        }
-
-      totals.map { (packageName, foregroundMillis) ->
+      requestedPackages.map { pkg ->
+        val stats = usageMap[pkg]
         mapOf(
-          "packageName" to packageName,
-          "foregroundMillis" to foregroundMillis,
-          "launches" to 0
+          "packageName" to pkg,
+          "foregroundMillis" to (stats?.foregroundMillis ?: 0L),
+          "launches" to (stats?.launches ?: 0)
         )
       }
     }
   }
 
+  private data class PackageUsageAccumulator(
+    var foregroundMillis: Long = 0L,
+    var launches: Int = 0,
+    var activeStartMillis: Long? = null
+  )
+
+  private fun computeTodayUsageFromEvents(
+    context: Context,
+    requestedPackages: Set<String>,
+    startOfDay: Long,
+    endOfDay: Long
+  ): Map<String, PackageUsageAccumulator> {
+    val usageManager = context.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
+    val events = usageManager.queryEvents(startOfDay, endOfDay)
+    val accumulators = requestedPackages.associateWith { PackageUsageAccumulator() }.toMutableMap()
+    val event = UsageEvents.Event()
+
+    while (events.hasNextEvent()) {
+      events.getNextEvent(event)
+      val pkg = event.packageName ?: continue
+      if (pkg !in requestedPackages) continue
+      val acc = accumulators[pkg] ?: continue
+
+      when (event.eventType) {
+        UsageEvents.Event.ACTIVITY_RESUMED -> {
+          acc.launches += 1
+          if (acc.activeStartMillis == null) {
+            acc.activeStartMillis = event.timeStamp
+          }
+        }
+        UsageEvents.Event.ACTIVITY_PAUSED, UsageEvents.Event.ACTIVITY_STOPPED -> {
+          val started = acc.activeStartMillis
+          if (started != null && event.timeStamp >= started) {
+            acc.foregroundMillis += (event.timeStamp - started)
+          }
+          acc.activeStartMillis = null
+        }
+      }
+    }
+
+    // Close any still-foregrounded session at endOfDay
+    for (acc in accumulators.values) {
+      val started = acc.activeStartMillis
+      if (started != null && endOfDay >= started) {
+        acc.foregroundMillis += (endOfDay - started)
+      }
+      acc.activeStartMillis = null
+    }
+    return accumulators
+  }
+
   private fun requireContext(): Context = requireNotNull(appContext.reactContext)
 
   private fun preferencesName(): String = "${requireContext().packageName}.digital_wellbeing"
+
+  private fun hasAccessibilityEnabled(context: Context): Boolean {
+    val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
+    val enabledServices = am?.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK).orEmpty()
+    val targetPackage = context.packageName
+    val targetClass = FocusRestrictionAccessibilityService::class.java.name
+
+    val isEnabledViaManager = enabledServices.any {
+      val info = it.resolveInfo?.serviceInfo ?: return@any false
+      info.packageName == targetPackage && (info.name == targetClass || info.name.endsWith("FocusRestrictionAccessibilityService"))
+    }
+    if (isEnabledViaManager) return true
+
+    val componentName = ComponentName(context, FocusRestrictionAccessibilityService::class.java).flattenToString()
+    val shortComponentName = ComponentName(context, FocusRestrictionAccessibilityService::class.java).flattenToShortString()
+    val settingString = Settings.Secure.getString(
+      context.contentResolver,
+      Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+    ).orEmpty()
+
+    return settingString.split(':').any {
+      it.equals(componentName, ignoreCase = true) ||
+      it.equals(shortComponentName, ignoreCase = true) ||
+      it.contains("FocusRestrictionAccessibilityService", ignoreCase = true)
+    }
+  }
 
   private fun hasUsageAccess(context: Context): Boolean {
     val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
@@ -170,5 +239,11 @@ class DigitalWellbeingModule : Module() {
       Process.myUid(),
       context.packageName
     ) == AppOpsManager.MODE_ALLOWED
+  }
+
+  private fun isIgnoringBatteryOptimizations(context: Context): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
+    val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
+    return pm.isIgnoringBatteryOptimizations(context.packageName)
   }
 }

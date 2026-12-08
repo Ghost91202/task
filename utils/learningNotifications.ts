@@ -1,14 +1,11 @@
+import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 export type LearningReminderKind = 'task' | 'exam';
-export type LearningReminderLabel = '1-day reminder' | 'due date';
-
-export interface LearningReminderOccurrence {
-	label: LearningReminderLabel;
-	date: Date;
-}
+import { adjustForQuietHours, buildReminderSchedule, type LearningReminderLabel } from './reminderSchedule';
 
 interface StoredReminder {
+	userId?: string;
 	kind: LearningReminderKind;
 	entityId: string;
 	label: LearningReminderLabel;
@@ -37,140 +34,87 @@ async function writeRegistry( registry: Record<string, StoredReminder> ): Promis
 	await AsyncStorage.setItem( STORAGE_KEY, JSON.stringify( registry ) );
 }
 
-export function buildReminderSchedule( dueDate: Date ): LearningReminderOccurrence[] {
-	if ( !dueDate || Number.isNaN( dueDate.getTime() ) ) return [];
+let pending = Promise.resolve();
 
-	const occurrences: LearningReminderOccurrence[] = [];
-	const dueTime = new Date( dueDate );
-	const oneDayBefore = new Date( dueTime.getTime() - 24 * 60 * 60 * 1000 );
-
-	if ( oneDayBefore.getTime() > Date.now() ) {
-		occurrences.push( { label: '1-day reminder', date: oneDayBefore } );
-	}
-
-	if ( dueTime.getTime() > Date.now() ) {
-		occurrences.push( { label: 'due date', date: dueTime } );
-	}
-
-	return occurrences;
+function serialize(work: () => Promise<void>) {
+  pending = pending.catch(() => {}).then(work);
+  return pending;
 }
 
-export async function cancelLearningReminder( kind: LearningReminderKind, entityId: string ): Promise<void> {
-	const registry = await readRegistry();
-	const keys = Object.entries( registry )
-		.filter( ( [ key ] ) => key.startsWith( `${ kind }:${ entityId }:` ) )
-		.map( ( [ key, value ] ) => ( { key, id: value.scheduledId } ) );
-
-	try {
-		const Notifications = await import( 'expo-notifications' );
-		for ( const { key, id } of keys ) {
-			try {
-				if ( id ) {
-					await Notifications.cancelScheduledNotificationAsync( id );
-				}
-			} catch {
-				// Ignore cancelled or already-expired notifications.
-			} finally {
-				delete registry[ key ];
-			}
-		}
-	} catch {
-		for ( const { key } of keys ) {
-			delete registry[ key ];
-		}
-	}
-
-	await writeRegistry( registry );
+async function cancelMatching(match: (item: StoredReminder) => boolean) {
+  if (Platform.OS === 'web') return;
+  const registry = await readRegistry();
+  const notifications = await import('expo-notifications');
+  for (const [key, entry] of Object.entries(registry)) {
+    if (!match(entry)) continue;
+    try {
+      await notifications.cancelScheduledNotificationAsync(entry.scheduledId);
+    } catch { /* ignore stale/already-cancelled notification */ }
+    delete registry[key];
+  }
+  await writeRegistry(registry);
 }
 
-export async function scheduleLearningReminder(
-	kind: LearningReminderKind,
-	entityId: string,
-	userId: string,
-	title: string,
-	dueDate: string | null,
-): Promise<void> {
-	if ( !dueDate || !title.trim() ) {
-		await cancelLearningReminder( kind, entityId );
-		return;
-	}
+export function cancelOtherLearningReminders(owner: string | null) {
+  return serialize(() => cancelMatching(item => item.userId !== owner));
+}
 
-	const { preferenceRepository } = await import( '../repositories/preferenceRepository' );
-	const settings = await preferenceRepository.get( userId ).catch( () => null );
-	if ( !settings?.notifications_enabled ) {
-		await cancelLearningReminder( kind, entityId );
-		return;
-	}
+export function cancelLearningReminder(kind: LearningReminderKind, entityId: string) {
+  return serialize(() => cancelMatching(item => item.entityId === entityId && item.kind === kind));
+}
 
-	let Notifications: typeof import( 'expo-notifications' ) | null = null;
-	try {
-		Notifications = await import( 'expo-notifications' );
-	} catch {
-		return;
-	}
+export function scheduleLearningReminder(
+  kind: LearningReminderKind, entityId: string, userId: string, title: string, dueDate: string | null,
+) {
+  return serialize(async () => {
+    if (Platform.OS === 'web') return;
+    const {useAuthStore} = await import('../stores/authStore');
+    if (useAuthStore.getState().user?.id !== userId) return;
+    await cancelMatching(item => item.entityId === entityId && item.kind === kind);
+    if (!dueDate || !title.trim()) return;
+    const {useSettingsStore} = await import('../stores/settingsStore');
+    const settings = useSettingsStore.getState();
+    if (!settings.notificationsEnabled) return;
+    const categoryKey = kind === 'exam' ? 'exams' : 'tasks';
+    if (!settings.notificationCategories[categoryKey]) return;
+    const notifications = await import('expo-notifications');
+    if (!(await notifications.getPermissionsAsync()).granted) return;
+    const localDateKey = dueDate.slice(0, 10);
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(dueDate)
+      ? new Date(`${dueDate}T09:00:00`)
+      : /^\d{4}-\d{2}-\d{2}T/.test(dueDate)
+        ? new Date(`${localDateKey}T09:00:00`)
+        : new Date(dueDate);
+    const registry = await readRegistry();
+    for (const occurrence of buildReminderSchedule(date)) {
+      const fireDate = adjustForQuietHours(
+        occurrence.date,
+        settings.quietHoursEnabled,
+        settings.quietHoursStart,
+        settings.quietHoursEnd
+      );
+      if (fireDate.getTime() <= Date.now()) continue;
+      const key = registryKey(kind, entityId, occurrence.label);
+      const scheduledId = await notifications.scheduleNotificationAsync({
+        identifier: key,
+        content: {
+          title: kind === 'exam' ? 'Exam reminder' : 'Study task reminder',
+          body: `${title} · ${occurrence.label === 'due date' ? 'due today' : 'due tomorrow'}`,
+          sound: true, data: {kind, userId},
+        },
+        trigger: {type: notifications.SchedulableTriggerInputTypes.DATE, date: fireDate, channelId: 'default'},
+      });
+      registry[key] = {kind, userId, entityId, label: occurrence.label, scheduledId, scheduledFor: fireDate.toISOString()};
+    }
+    await writeRegistry(registry);
+  });
+}
 
-	const permission = await Notifications.getPermissionsAsync().catch( () => ( { status: 'denied' as const } ) );
-	if ( permission.status !== 'granted' ) {
-		await cancelLearningReminder( kind, entityId );
-		return;
-	}
-
-	const targetDate = new Date( dueDate );
-	const occurrences = buildReminderSchedule( targetDate );
-	if ( occurrences.length === 0 ) {
-		await cancelLearningReminder( kind, entityId );
-		return;
-	}
-
-	const registry = await readRegistry();
-	const staleKeys = Object.entries( registry )
-		.filter( ( [ key, value ] ) => value.kind === kind && value.entityId === entityId )
-		.map( ( [ key ] ) => key );
-	for ( const key of staleKeys ) {
-		const scheduledId = registry[ key ]?.scheduledId;
-		if ( scheduledId ) {
-			try {
-				await Notifications.cancelScheduledNotificationAsync( scheduledId );
-			} catch {
-				// ignore
-			}
-		}
-		delete registry[ key ];
-	}
-
-	for ( const occurrence of occurrences ) {
-		const key = registryKey( kind, entityId, occurrence.label );
-		const existing = registry[ key ];
-		if ( existing?.scheduledId ) {
-			try {
-				await Notifications.cancelScheduledNotificationAsync( existing.scheduledId );
-			} catch {
-				// ignore
-			}
-		}
-
-		const scheduledId = await Notifications.scheduleNotificationAsync( {
-			content: {
-				title: occurrence.label === 'due date' ? `Task due today: ${ title }` : `${ title } is due soon`,
-				body: occurrence.label === 'due date'
-					? 'Your study deadline is today. Take the next step and finish the task.'
-					: 'A deadline is approaching. Review your study plan before it slips.',
-				sound: true,
-			},
-			trigger: {
-				type: Notifications.SchedulableTriggerInputTypes.DATE,
-				date: occurrence.date,
-			},
-		} );
-
-		registry[ key ] = {
-			kind,
-			entityId,
-			label: occurrence.label,
-			scheduledId,
-			scheduledFor: occurrence.date.toISOString(),
-		};
-	}
-
-	await writeRegistry( registry );
+export async function refreshLearningReminders(userId: string) {
+  const {learningRepository} = await import('../repositories/learningRepository');
+  const [tasks, exams] = await Promise.all([learningRepository.getTasks(userId), learningRepository.getExams(userId)]);
+  const activeIds = new Set([...tasks.filter(t => !t.completed_at && t.due_at).map(t => t.id), ...exams.map(e => e.id)]);
+  await serialize(() => cancelMatching(item => item.userId === userId && !activeIds.has(item.entityId)));
+  for (const task of tasks) if (!task.completed_at && task.due_at) await scheduleLearningReminder('task', task.id, userId, task.title, task.due_at);
+  for (const exam of exams) await scheduleLearningReminder('exam', exam.id, userId, exam.title, exam.exam_date);
 }

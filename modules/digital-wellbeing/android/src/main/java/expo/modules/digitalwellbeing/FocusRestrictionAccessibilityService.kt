@@ -5,6 +5,7 @@ import android.app.AppOpsManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.accessibilityservice.AccessibilityService
 import android.content.Context
@@ -32,7 +33,7 @@ class FocusRestrictionAccessibilityService : AccessibilityService() {
       val preferences = restrictionPreferences()
 
       if (shouldBlock(packageName, preferences)) {
-        performBlock(packageName)
+        performBlock(packageName, preferences)
         foregroundPackageName = null
         return
       }
@@ -46,19 +47,24 @@ class FocusRestrictionAccessibilityService : AccessibilityService() {
   override fun onAccessibilityEvent(event: AccessibilityEvent?) {
     val packageName = event?.packageName?.toString() ?: return
 
-    // Never block system core or ourselves
+    // Never block system core, Android settings, or ourselves
     if (isSystemPackage(packageName)) {
       foregroundPackageName = null
+      return
+    }
+
+    val preferences = restrictionPreferences()
+    if (!preferences.getBoolean("accessibility_consent", true)) {
+      foregroundPackageName = null
+      enforcementHandler.removeCallbacks(enforcementRecheck)
       return
     }
 
     foregroundPackageName = packageName
     enforcementHandler.removeCallbacks(enforcementRecheck)
 
-    val preferences = restrictionPreferences()
-
     if (shouldBlock(packageName, preferences)) {
-      performBlock(packageName)
+      performBlock(packageName, preferences)
       foregroundPackageName = null
       return
     }
@@ -84,11 +90,20 @@ class FocusRestrictionAccessibilityService : AccessibilityService() {
     Context.MODE_PRIVATE
   )
 
-  private fun performBlock(packageName: String) {
-    // 1. Immediately press HOME to minimize the distracting app
+  private fun performBlock(packageName: String, preferences: android.content.SharedPreferences) {
+    // Increment daily blocked attempt counter
+    val todayKey = currentDateKey()
+    val storedDate = preferences.getString("blocked_attempts_date", "")
+    val currentCount = if (storedDate == todayKey) preferences.getInt("blocked_attempts_today", 0) else 0
+    preferences.edit()
+      .putString("blocked_attempts_date", todayKey)
+      .putInt("blocked_attempts_today", currentCount + 1)
+      .apply()
+
+    // 1. Return to Home screen
     performGlobalAction(GLOBAL_ACTION_HOME)
 
-    // 2. Bring the Focus application back to the foreground
+    // 2. Bring Focus app back to the foreground with blocked_package extra
     try {
       val launchIntent = packageManager.getLaunchIntentForPackage(applicationContext.packageName)?.apply {
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -99,7 +114,7 @@ class FocusRestrictionAccessibilityService : AccessibilityService() {
       }
     } catch (_: Exception) {}
 
-    // 3. Display user-friendly Toast notification (debounced to avoid spam)
+    // 3. Display debounced toast
     val now = System.currentTimeMillis()
     if (now - lastBlockToastTime > 2500L) {
       lastBlockToastTime = now
@@ -112,7 +127,7 @@ class FocusRestrictionAccessibilityService : AccessibilityService() {
         Handler(Looper.getMainLooper()).post {
           Toast.makeText(
             applicationContext,
-            "Focus session active: $appLabel is restricted",
+            "Focus restriction active: $appLabel is paused",
             Toast.LENGTH_SHORT
           ).show()
         }
@@ -135,26 +150,43 @@ class FocusRestrictionAccessibilityService : AccessibilityService() {
     preferences: android.content.SharedPreferences
   ): Boolean {
     if (isSystemPackage(packageName)) return false
+    if (!preferences.getBoolean("accessibility_consent", true)) return false
 
+    val now = System.currentTimeMillis()
     val blockedPackages = preferences.getStringSet("blocked_packages", emptySet()).orEmpty()
     val isExplicitlyBlocked = packageName in blockedPackages
 
-    val strictFocusActive = preferences.getLong("strict_focus_until", 0L) > System.currentTimeMillis()
-    val scheduledRestrictionActive = isRestrictionWindowActive(
-      preferences.getString("schedules_json", "[]"),
-      packageName
-    )
-    val temporaryBlockActive = getTemporaryBlockUntil(packageName, preferences) > System.currentTimeMillis()
-    val dailyLimitReached = isDailyLimitReached(packageName, preferences)
-    if (dailyLimitReached) notifyDailyLimitReached(packageName, preferences)
+    val strictFocusActive = preferences.getLong("strict_focus_until", 0L) > now
+    val detoxActive = preferences.getLong("detox_until", 0L) > now
+    val temporaryBlockActive = getTemporaryBlockUntil(packageName, preferences) > now
 
-    // If app is explicitly blocked by user selection
-    if (isExplicitlyBlocked) {
-      return strictFocusActive || scheduledRestrictionActive || temporaryBlockActive || dailyLimitReached
+    val schedulesJson = preferences.getString("schedules_json", "[]")
+    val matchingSchedules = matchingSchedulesForPackage(schedulesJson, packageName)
+    val hasSchedules = matchingSchedules.isNotEmpty()
+    val scheduledRestrictionActive = matchingSchedules.any {
+      it.optBoolean("enabled", false) && isScheduleActive(it)
     }
 
-    // If strict focus is active and user has not configured custom apps, block common distractions
-    if (strictFocusActive && blockedPackages.isEmpty() && isCommonDistractionPackage(packageName)) {
+    val limitMinutes = getDailyLimitMinutes(packageName, preferences)
+    val hasDailyLimit = limitMinutes > 0
+    val dailyLimitReached = hasDailyLimit && isDailyLimitReached(packageName, limitMinutes)
+    if (dailyLimitReached) notifyDailyLimitReached(packageName, preferences)
+
+    if (isExplicitlyBlocked) {
+      val alwaysBlocked = !hasSchedules && !hasDailyLimit
+      return strictFocusActive ||
+        detoxActive ||
+        temporaryBlockActive ||
+        scheduledRestrictionActive ||
+        dailyLimitReached ||
+        alwaysBlocked
+    }
+
+    if (dailyLimitReached || temporaryBlockActive || scheduledRestrictionActive) {
+      return true
+    }
+
+    if ((strictFocusActive || detoxActive) && blockedPackages.isEmpty() && isCommonDistractionPackage(packageName)) {
       return true
     }
 
@@ -179,15 +211,19 @@ class FocusRestrictionAccessibilityService : AccessibilityService() {
     packageName: String,
     preferences: android.content.SharedPreferences
   ): Boolean {
-    if (packageName !in preferences.getStringSet("blocked_packages", emptySet()).orEmpty()) return false
-    val hasDailyLimit = try {
-      JSONObject(preferences.getString("daily_limits_json", "{}") ?: "{}").optInt(packageName, 0) > 0
-    } catch (_: Exception) {
-      false
-    }
+    val hasDailyLimit = getDailyLimitMinutes(packageName, preferences) > 0
     val temporaryBlockActive = getTemporaryBlockUntil(packageName, preferences) > System.currentTimeMillis()
     return hasDailyLimit || temporaryBlockActive ||
       hasEnabledSchedules(preferences.getString("schedules_json", "[]"), packageName)
+  }
+
+  private fun getDailyLimitMinutes(
+    packageName: String,
+    preferences: android.content.SharedPreferences
+  ): Int = try {
+    JSONObject(preferences.getString("daily_limits_json", "{}") ?: "{}").optInt(packageName, 0)
+  } catch (_: Exception) {
+    0
   }
 
   private fun getTemporaryBlockUntil(
@@ -201,28 +237,16 @@ class FocusRestrictionAccessibilityService : AccessibilityService() {
   }
 
   private fun hasEnabledSchedules(schedulesJson: String?, packageName: String): Boolean {
-    val schedules = try {
-      JSONArray(schedulesJson ?: "[]")
-    } catch (_: Exception) {
-      return false
-    }
-    return (0 until schedules.length()).any { index ->
-      val schedule = schedules.optJSONObject(index) ?: return@any false
-      schedule.optBoolean("enabled", false) && scheduleAppliesToPackage(schedule, packageName)
+    return matchingSchedulesForPackage(schedulesJson, packageName).any {
+      it.optBoolean("enabled", false)
     }
   }
 
   private fun isDailyLimitReached(
     packageName: String,
-    preferences: android.content.SharedPreferences
+    limitMinutes: Int
   ): Boolean {
-    if (!hasUsageAccess()) return false
-    val limitMinutes = try {
-      JSONObject(preferences.getString("daily_limits_json", "{}") ?: "{}").optInt(packageName, 0)
-    } catch (_: Exception) {
-      0
-    }
-    if (limitMinutes <= 0) return false
+    if (limitMinutes <= 0 || !hasUsageAccess()) return false
     return getTodayUsageMillis(packageName) >= limitMinutes * 60_000L
   }
 
@@ -242,14 +266,44 @@ class FocusRestrictionAccessibilityService : AccessibilityService() {
       set(Calendar.SECOND, 0)
       set(Calendar.MILLISECOND, 0)
     }
+    val startOfDay = calendar.timeInMillis
+    val endOfDay = System.currentTimeMillis()
     val usageManager = getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
-    return usageManager.queryUsageStats(
-      UsageStatsManager.INTERVAL_DAILY,
-      calendar.timeInMillis,
-      System.currentTimeMillis()
-    ).orEmpty()
-      .filter { it.packageName == packageName }
-      .sumOf { it.totalTimeInForeground }
+    val events = usageManager.queryEvents(startOfDay, endOfDay)
+    val event = UsageEvents.Event()
+    var totalMillis = 0L
+    var activeStart: Long? = null
+
+    while (events.hasNextEvent()) {
+      events.getNextEvent(event)
+      if (event.packageName != packageName) continue
+      when (event.eventType) {
+        UsageEvents.Event.ACTIVITY_RESUMED -> {
+          if (activeStart == null) activeStart = event.timeStamp
+        }
+        UsageEvents.Event.ACTIVITY_PAUSED, UsageEvents.Event.ACTIVITY_STOPPED -> {
+          val started = activeStart
+          if (started != null && event.timeStamp >= started) {
+            totalMillis += (event.timeStamp - started)
+          }
+          activeStart = null
+        }
+      }
+    }
+
+    val remaining = activeStart
+    if (remaining != null && endOfDay >= remaining) {
+      totalMillis += (endOfDay - remaining)
+    }
+    return totalMillis
+  }
+
+  private fun currentDateKey(): String = Calendar.getInstance().let { calendar ->
+    "%04d-%02d-%02d".format(
+      calendar.get(Calendar.YEAR),
+      calendar.get(Calendar.MONTH) + 1,
+      calendar.get(Calendar.DAY_OF_MONTH)
+    )
   }
 
   private fun notifyDailyLimitReached(
@@ -260,13 +314,7 @@ class FocusRestrictionAccessibilityService : AccessibilityService() {
       checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
     ) return
 
-    val dateKey = Calendar.getInstance().let { calendar ->
-      "%04d-%02d-%02d".format(
-        calendar.get(Calendar.YEAR),
-        calendar.get(Calendar.MONTH) + 1,
-        calendar.get(Calendar.DAY_OF_MONTH)
-      )
-    }
+    val dateKey = currentDateKey()
     val notificationKey = "limit_notified_${packageName}_$dateKey"
     if (preferences.getBoolean(notificationKey, false)) return
 
@@ -290,34 +338,36 @@ class FocusRestrictionAccessibilityService : AccessibilityService() {
       } else {
         Notification.Builder(this)
       }
+      val smallIcon = if (applicationInfo.icon != 0) applicationInfo.icon else android.R.drawable.ic_lock_idle_alarm
       val notification = builder
-        .setSmallIcon(applicationInfo.icon)
+        .setSmallIcon(smallIcon)
         .setContentTitle("Daily app limit reached")
         .setContentText("Your limit for $appLabel has been reached.")
         .setAutoCancel(true)
         .build()
       notificationManager.notify(packageName.hashCode() and 0x7fffffff, notification)
-      preferences.edit().putBoolean(notificationKey, true).apply()
+
+      val editor = preferences.edit().putBoolean(notificationKey, true)
+      for (existingKey in preferences.all.keys) {
+        if (existingKey.startsWith("limit_notified_") && !existingKey.endsWith("_$dateKey")) {
+          editor.remove(existingKey)
+        }
+      }
+      editor.apply()
     } catch (_: Exception) {
       return
     }
   }
 
-  private fun isRestrictionWindowActive(schedulesJson: String?, packageName: String): Boolean {
+  private fun matchingSchedulesForPackage(schedulesJson: String?, packageName: String): List<JSONObject> {
     val schedules = try {
       JSONArray(schedulesJson ?: "[]")
     } catch (_: Exception) {
-      return false
+      return emptyList()
     }
-
-    val matchingSchedules = (0 until schedules.length())
+    return (0 until schedules.length())
       .mapNotNull { schedules.optJSONObject(it) }
       .filter { scheduleAppliesToPackage(it, packageName) }
-    if (matchingSchedules.isEmpty()) return true
-
-    return matchingSchedules.any { schedule ->
-      schedule.optBoolean("enabled", false) && isScheduleActive(schedule)
-    }
   }
 
   private fun scheduleAppliesToPackage(schedule: JSONObject, packageName: String): Boolean {
@@ -342,10 +392,16 @@ class FocusRestrictionAccessibilityService : AccessibilityService() {
     val endMinutes = parseMinutes(schedule.optString("end_time")) ?: return false
     val days = schedule.optJSONArray("days") ?: return false
     val activeDays = (0 until days.length())
-      .map { (days.optInt(it, -1) + 6) % 7 }
+      .mapNotNull { idx ->
+        val day = days.optInt(idx, -1)
+        if (day in 0..6) (day + 6) % 7 else null
+      }
       .toSet()
 
-    if (startMinutes <= endMinutes) {
+    if (startMinutes == endMinutes) {
+      return currentDay in activeDays
+    }
+    if (startMinutes < endMinutes) {
       return currentDay in activeDays && currentMinutes >= startMinutes && currentMinutes < endMinutes
     }
 

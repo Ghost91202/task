@@ -32,7 +32,7 @@ export const DEFAULT_APP_SUGGESTIONS = [
 
 export function detectAppCategory( packageName: string ): AppCategory {
 	const normalized = packageName.toLowerCase();
-	if ( /(instagram|facebook|twitter|x.com|reddit|discord|telegram|whatsapp|snapchat|tiktok|linkedin)/.test( normalized ) ) return 'social';
+	if ( /(instagram|facebook|twitter|x\.com|reddit|discord|telegram|whatsapp|snapchat|tiktok|linkedin)/.test( normalized ) ) return 'social';
 	if ( /(pubg|minecraft|fortnite|clash|roblox|steam|among_us|game|battle)/.test( normalized ) ) return 'games';
 	if ( /(youtube|netflix|spotify|hulu|prime|disney|stream|video|music)/.test( normalized ) ) return 'entertainment';
 	return 'custom';
@@ -56,6 +56,7 @@ function getTimePartsForZone( date: Date, timeZone?: string ): { day: number; ho
 			hour: '2-digit',
 			minute: '2-digit',
 			hour12: false,
+			hourCycle: 'h23',
 		} ).formatToParts( date );
 
 		const partMap = Object.fromEntries(
@@ -66,7 +67,7 @@ function getTimePartsForZone( date: Date, timeZone?: string ): { day: number; ho
 
 		const weekday = partMap.weekday as string | undefined;
 		const weekdayIndex = weekday ? [ 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat' ].indexOf( weekday ) : -1;
-		const hours = Number( partMap.hour ?? 0 );
+		const hours = Number( partMap.hour ?? 0 ) % 24;
 		const minutes = Number( partMap.minute ?? 0 );
 
 		if ( weekdayIndex >= 0 ) {
@@ -82,7 +83,7 @@ function getTimePartsForZone( date: Date, timeZone?: string ): { day: number; ho
 }
 
 export function isRestrictionActiveAt(
-	schedule: Pick<RestrictionScheduleLike, 'enabled' | 'start_time' | 'end_time' | 'days' | 'package_names'>,
+	schedule: Pick<RestrictionScheduleLike, 'enabled' | 'start_time' | 'end_time' | 'days' | 'package_names'> & { timezone?: string },
 	now: Date = new Date(),
 	packageName?: string,
 ): boolean {

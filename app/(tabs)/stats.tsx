@@ -1,7 +1,8 @@
+import {AppText as Text} from '../../components/ui/AppText';
+import {shareText} from '../../utils/shareText';
 import React, { useState, useCallback, useMemo } from 'react';
 import {
   View,
-  Text,
   StyleSheet,
   ScrollView,
   TouchableOpacity,
@@ -9,8 +10,6 @@ import {
   Modal,
   TextInput,
   Alert,
-  Platform,
-  Share,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from 'expo-router';
@@ -21,17 +20,29 @@ import { useSubjectStore } from '../../stores/subjectStore';
 import { statsRepository, type EngagementRewards } from '../../repositories/statsRepository';
 import { sessionRepository } from '../../repositories/sessionRepository';
 import { achievementRepository } from '../../repositories/achievementRepository';
-import * as Print from 'expo-print';
-import * as Sharing from 'expo-sharing';
+import { learningRepository } from '../../repositories/learningRepository';
+import { habitRepository } from '../../repositories/habitRepository';
 import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
+import { useToastStore } from '../../components/ui/Toast';
 import { WeeklyBarChart } from '../../components/charts/WeeklyBarChart';
 import { HeatmapChart } from '../../components/charts/HeatmapChart';
 import { SubjectPieChart } from '../../components/charts/SubjectPieChart';
 import { ACHIEVEMENTS } from '../../constants/achievements';
 import { getFocusInsights } from '../../utils/focusInsights';
+import { computeProductivityScore } from '../../utils/productivityScore';
+import { exportProductivityReport, type ReportExportFormat } from '../../utils/reportExport';
+import { toLocalDateKey } from '../../utils/dateUtils';
 import { formatDuration, formatMinutes, formatShortDate, formatTime } from '../../utils/timeUtils';
-import type { AnalyticsSummary, FocusSession, DailyStatistic, FocusInterruption } from '../../types';
+import type {
+  AnalyticsSummary,
+  FocusSession,
+  DailyStatistic,
+  FocusInterruption,
+  StudyTask,
+  Habit,
+  HabitCompletion,
+} from '../../types';
 import { buildProductivityReport, getLevelProgress, type ReportRange } from '../../utils/productivityReports';
 import { Typography } from '../../theme/typography';
 import { SyncStatusPill } from '../../components/ui/SyncStatusPill';
@@ -39,7 +50,8 @@ import { BorderRadius, Spacing } from '../../theme/spacing';
 
 export default function StatisticsScreen() {
   const { user } = useAuthStore();
-  const { colors } = useSettingsStore();
+  const reducedMotion = useSettingsStore(state => state.reducedMotion);
+  const { colors, hideProductivityScore } = useSettingsStore();
   const { subjects } = useSubjectStore();
 
   const [ refreshing, setRefreshing ] = useState( false );
@@ -47,6 +59,9 @@ export default function StatisticsScreen() {
   const [ sessions, setSessions ] = useState<FocusSession[]>( [] );
   const [ dailyStats, setDailyStats ] = useState<DailyStatistic[]>( [] );
   const [ interruptions, setInterruptions ] = useState<FocusInterruption[]>( [] );
+  const [ tasks, setTasks ] = useState<StudyTask[]>( [] );
+  const [ habits, setHabits ] = useState<Habit[]>( [] );
+  const [ habitCompletions, setHabitCompletions ] = useState<HabitCompletion[]>( [] );
   const [ achievementCatalog, setAchievementCatalog ] = useState( ACHIEVEMENTS );
   const [ earnedAchievementIds, setEarnedAchievementIds ] = useState<Set<string>>( new Set() );
   const [ loadError, setLoadError ] = useState<string | null>( null );
@@ -56,7 +71,7 @@ export default function StatisticsScreen() {
   const [ activeTab, setActiveTab ] = useState<'analytics' | 'history' | 'achievements'>( 'analytics' );
   const [reportRange, setReportRange] = useState<ReportRange>(7);
   const [exportingReport, setExportingReport] = useState(false);
-  const [currentTime, setCurrentTime] = useState<number | null>(null);
+  const [currentTime, setCurrentTime] = useState<number>(() => Date.now());
 
   // Edit notes state
   const [ editingSession, setEditingSession ] = useState<FocusSession | null>( null );
@@ -75,7 +90,7 @@ export default function StatisticsScreen() {
       setEngagementError( error instanceof Error ? error.message : 'Unable to load XP and challenges.' );
     } );
     try {
-      const [ analyticsData, allSessions, rawDailyStats, catalog, earned, rawInterruptions ] = await Promise.all( [
+      const [ analyticsData, allSessions, rawDailyStats, catalog, earned, rawInterruptions, loadedTasks, loadedHabits, loadedCompletions ] = await Promise.all( [
         statsRepository.getAnalytics( userId ),
         sessionRepository.getAll( userId ),
         statsRepository.getDailyStatistics( userId ),
@@ -88,6 +103,9 @@ export default function StatisticsScreen() {
           return [];
         } ),
         statsRepository.getFocusInterruptions(userId),
+        learningRepository.getTasks( userId ).catch( () => [] ),
+        habitRepository.getHabits( userId ).catch( () => [] ),
+        habitRepository.getCompletions( userId ).catch( () => [] ),
       ] );
       setCurrentTime(Date.now());
       setLoadError( achievementError );
@@ -95,6 +113,9 @@ export default function StatisticsScreen() {
       setSessions( allSessions );
       setDailyStats( rawDailyStats );
       setInterruptions(rawInterruptions);
+      setTasks( loadedTasks );
+      setHabits( loadedHabits );
+      setHabitCompletions( loadedCompletions );
       setAchievementCatalog( catalog );
       setEarnedAchievementIds( new Set( earned.map( ( item ) => item.achievement_id ) ) );
       await rewardsPromise;
@@ -125,13 +146,16 @@ export default function StatisticsScreen() {
   const completedFocusSessions = sessions.filter(
     (session) => session.status === 'completed' && session.session_type !== 'break'
   );
-  const focusInsights = useMemo( () => getFocusInsights( sessions ), [ sessions ] );
-  const levelProgress = engagementRewards ? getLevelProgress(engagementRewards.totalXp) : null;
-  const reportRangeDays = typeof reportRange === 'number' ? reportRange : null;
   const reportNow = useMemo(
-    () => currentTime === null ? new Date(0) : new Date(currentTime),
+    () => new Date(currentTime),
     [currentTime]
   );
+  const focusInsights = useMemo(
+    () => getFocusInsights( sessions, reportNow, { subjects, interruptions } ),
+    [ sessions, reportNow, subjects, interruptions ]
+  );
+  const levelProgress = engagementRewards?.level ?? (engagementRewards ? getLevelProgress(engagementRewards.totalXp) : null);
+  const reportRangeDays = typeof reportRange === 'number' ? reportRange : null;
   const reportStartTime = reportRange === 'all'
     ? Number.NEGATIVE_INFINITY
     : (() => {
@@ -148,6 +172,35 @@ export default function StatisticsScreen() {
     () => buildProductivityReport(sessions, dailyStats, subjects, reportInterruptions.length, reportRange, reportNow),
     [dailyStats, reportInterruptions.length, reportNow, reportRange, sessions, subjects]
   );
+  const dailyGoalMinutes = user?.daily_goal_minutes ?? 120;
+  const weeklyGoalMinutes = user?.weekly_goal_minutes ?? 600;
+  const productivityScore = useMemo(
+    () => computeProductivityScore({
+      report,
+      dailyGoalMinutes,
+      tasks,
+      habits,
+      habitCompletions,
+      now: reportNow,
+    }),
+    [report, dailyGoalMinutes, tasks, habits, habitCompletions, reportNow]
+  );
+  const maxWeeklyFocusSeconds = useMemo(() => {
+    const byWeek = new Map<string, number>();
+    for (const ses of completedFocusSessions) {
+      const localKey = toLocalDateKey(ses.start_time);
+      const d = new Date(`${localKey}T12:00:00Z`);
+      const monday = new Date(d);
+      monday.setUTCDate(monday.getUTCDate() - ((monday.getUTCDay() + 6) % 7));
+      const weekKey = monday.toISOString().slice(0, 10);
+      byWeek.set(weekKey, (byWeek.get(weekKey) ?? 0) + Math.max(0, ses.duration_seconds ?? 0));
+    }
+    let maxVal = 0;
+    for (const secs of byWeek.values()) {
+      if (secs > maxVal) maxVal = secs;
+    }
+    return maxVal;
+  }, [completedFocusSessions]);
   const exportSessions = useMemo(() => {
     const reportStart = reportRange === 'all' ? null : new Date(reportNow);
     if (reportStart) {
@@ -216,61 +269,20 @@ export default function StatisticsScreen() {
     }));
   }, [report.dailyFocusSeconds, reportNow, reportRange]);
 
-  const handleExportReport = async (format: 'json' | 'pdf') => {
+  const handleExportReport = async (format: ReportExportFormat) => {
     setExportingReport(true);
     try {
-      const payload = {
-        exportedAt: new Date().toISOString(),
-        user: user?.display_name ?? 'Study report',
-        range: reportRange === 'all' ? 'all time' : `last ${reportRange} days`,
+      const result = await exportProductivityReport(format, {
+        range: reportRange,
+        generatedAt: new Date(),
         report,
-        sessions: exportSessions.map((session) => ({
-          id: session.id,
-          subject_id: session.subject_id,
-          task_id: session.task_id ?? null,
-          start_time: session.start_time,
-          end_time: session.end_time,
-          duration_seconds: session.duration_seconds,
-          status: session.status,
-          session_type: session.session_type,
-          focus_mode: session.focus_mode,
-        })),
-        interruptions: reportInterruptions.map((interruption) => ({
-          interrupted_at: interruption.interrupted_at,
-          reason: interruption.reason,
-        })),
-      };
-      if (format === 'json') {
-        await Share.share({
-          title: 'Focus study report',
-          message: JSON.stringify(payload, null, 2),
-        });
-        return;
-      }
-      const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (character) => ({
-        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-      })[character] ?? character);
-      const subjectRows = report.subjectSeconds.map((item) =>
-        `<tr><td>${escapeHtml(item.name)}</td><td>${item.sessions}</td><td>${formatDuration(item.seconds)}</td></tr>`
-      ).join('');
-      const html = `<html><head><meta name="viewport" content="width=device-width, initial-scale=1" />
-        <style>body{font-family:Arial,sans-serif;color:#17221d;padding:32px}h1{color:#16845b}
-        .grid{display:flex;gap:12px;flex-wrap:wrap}.metric{padding:14px;background:#f1f6f3;border-radius:12px}
-        table{width:100%;border-collapse:collapse;margin-top:20px}td,th{text-align:left;padding:9px;border-bottom:1px solid #dfe8e2}</style>
-        </head><body><h1>Focus Study Report</h1><p>${escapeHtml(payload.range)} · Generated ${escapeHtml(new Date().toLocaleDateString())}</p>
-        <div class="grid"><div class="metric"><b>Focus time</b><br/>${formatDuration(report.focusSeconds)}</div>
-        <div class="metric"><b>Sessions</b><br/>${report.completedSessions}</div>
-        <div class="metric"><b>Study consistency</b><br/>${report.consistencyPercent}%</div>
-        <div class="metric"><b>Interruptions</b><br/>${report.interruptionCount}</div></div>
-        <h2>Subject report</h2><table><thead><tr><th>Subject</th><th>Sessions</th><th>Focus time</th></tr></thead><tbody>${subjectRows}</tbody></table>
-        <h2>Session duration distribution</h2><p>${report.durationBuckets.map((bucket) => `${escapeHtml(bucket.label)}: ${bucket.count}`).join(' · ')}</p>
-        </body></html>`;
-      if (Platform.OS === 'web') {
-        await Print.printAsync({html});
-      } else {
-        const {uri} = await Print.printToFileAsync({html});
-        await Sharing.shareAsync(uri, {mimeType: 'application/pdf', UTI: '.pdf'});
-      }
+        focusInsights,
+        productivityScore,
+        subjects,
+        sessions: exportSessions,
+        interruptionCount: reportInterruptions.length,
+      });
+      useToastStore.getState().show(result.message, 'success');
     } catch (error) {
       console.error('[Statistics] Report export failed:', error);
       Alert.alert('Export failed', error instanceof Error ? error.message : 'Unable to export this report.');
@@ -412,29 +424,66 @@ export default function StatisticsScreen() {
                 <Text style={[styles.chartTitle, { color: colors.text }]}>
                   {reportRange === 7 ? 'Weekly productivity' : reportRange === 30 ? 'Monthly productivity' : `${reportRange === 'all' ? 'All-time' : '90-day'} report`}
                 </Text>
-                <Text style={[styles.emptySubtitle, { color: colors.textSecondary }]}>
+                <Text style={[styles.cardSubtitle, { color: colors.textSecondary }]}>
                   {reportRange === 'all' ? 'Based on all recorded activity' : `Based on the last ${reportRange} days`}
                 </Text>
               </View>
-              <TouchableOpacity
-                accessibilityRole="button"
-                accessibilityLabel="Share JSON study report"
-                onPress={() => void handleExportReport('json')}
-                disabled={exportingReport}
-                style={styles.exportAction}
-              >
-                <Ionicons name="share-outline" size={20} color={colors.accent} />
-              </TouchableOpacity>
-              <TouchableOpacity
-                accessibilityRole="button"
-                accessibilityLabel="Export PDF study report"
-                onPress={() => void handleExportReport('pdf')}
-                disabled={exportingReport}
-                style={styles.exportAction}
-              >
-                <Ionicons name="document-text-outline" size={20} color={colors.accent} />
-              </TouchableOpacity>
+              <View style={styles.exportRow}>
+                {(['csv', 'json', 'pdf'] as const).map((fmt) => (
+                  <TouchableOpacity
+                    key={fmt}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Export ${fmt.toUpperCase()} study report`}
+                    onPress={() => void handleExportReport(fmt)}
+                    disabled={exportingReport}
+                    style={[
+                      styles.exportPill,
+                      { backgroundColor: colors.surfaceSecondary, borderColor: colors.border },
+                    ]}
+                  >
+                    <Text style={[styles.exportPillText, { color: colors.accent }]}>{fmt.toUpperCase()}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
             </View>
+
+            {!hideProductivityScore && (
+              <Card variant="outlined" style={styles.reportCard}>
+                <View style={styles.scoreHeaderRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.chartTitle, { color: colors.text, marginTop: 0 }]}>Productivity Score</Text>
+                    <Text style={[styles.cardSubtitle, { color: colors.textSecondary }]}>
+                      {productivityScore.summary}
+                    </Text>
+                  </View>
+                  <View style={[styles.scoreBadge, { backgroundColor: colors.accentLight }]}>
+                    <Text style={[styles.scoreBadgeValue, { color: colors.accent }]}>
+                      {productivityScore.score === null ? '—' : productivityScore.score}
+                    </Text>
+                    <Text style={[styles.scoreBadgeTier, { color: colors.accent }]}>
+                      {productivityScore.tier}
+                    </Text>
+                  </View>
+                </View>
+                <View style={styles.scoreFactorsList}>
+                  {productivityScore.factors.map((factor) => (
+                    <View key={factor.key} style={styles.scoreFactorRow}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={[styles.challengeTitle, { color: colors.text }]}>
+                          {factor.label} · {factor.weight}%
+                        </Text>
+                        <Text style={[styles.cardSubtitle, { color: colors.textSecondary }]}>
+                          {factor.detail}
+                        </Text>
+                      </View>
+                      <Text style={[styles.challengePercent, { color: factor.score !== null ? colors.accent : colors.textTertiary }]}>
+                        {factor.score !== null ? `${factor.score}%` : '—'}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              </Card>
+            )}
             {/* Top Stat Summary Grid */}
             <View style={styles.statGrid}>
               <Card variant="outlined" style={styles.statBox}>
@@ -502,7 +551,7 @@ export default function StatisticsScreen() {
                   <Text style={[styles.statSub, { color: colors.textSecondary }]}>Recorded interruptions</Text>
                 </View>
               </View>
-              <Text style={[styles.emptySubtitle, { color: colors.textSecondary }]}>
+              <Text style={[styles.cardSubtitle, { color: colors.textSecondary }]}>
                 {report.terminalSessions} ended session(s) · {report.activeDays} active study day(s)
               </Text>
             </Card>
@@ -519,7 +568,7 @@ export default function StatisticsScreen() {
                   </Text>
                 </View>
 
-                <View style={styles.infoDivider} />
+                <View style={[ styles.infoDivider, { backgroundColor: colors.border } ]} />
 
                 <View style={styles.infoHighlightCol}>
                   <Text style={[ styles.infoHighlightLabel, { color: colors.textSecondary } ]}>
@@ -536,13 +585,13 @@ export default function StatisticsScreen() {
 
             <Card variant="outlined" style={styles.focusDnaCard}>
               <View style={styles.focusDnaHeading}>
-                <View style={styles.focusDnaIcon}>
+                <View style={[styles.focusDnaIcon, { backgroundColor: colors.accentLight }]}>
                   <Ionicons name="finger-print-outline" size={20} color={colors.accent} />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={[styles.chartTitle, { color: colors.text }]}>Focus DNA</Text>
-                  <Text style={[styles.emptySubtitle, { color: colors.textSecondary }]}>
-                    Based on your last 30 days of completed focus sessions
+                  <Text style={[styles.chartTitle, { color: colors.text, marginTop: 0 }]}>Focus DNA</Text>
+                  <Text style={[styles.cardSubtitle, { color: colors.textSecondary }]}>
+                    Based on your last 30 days of focus activity
                   </Text>
                 </View>
               </View>
@@ -568,37 +617,49 @@ export default function StatisticsScreen() {
               </View>
               {focusInsights.hasEnoughEvidence ? (
                 <View style={styles.focusDnaFindings}>
-                  <Text style={[styles.emptySubtitle, { color: colors.textSecondary }]}>
+                  <Text style={[styles.cardSubtitle, { color: colors.textSecondary }]}>
                     {focusInsights.bestStartWindow
-                      ? `Most recorded sessions started ${focusInsights.bestStartWindow}.`
-                      : 'Your session start times are spread across the day.'}
+                      ? `Peak window: ${focusInsights.bestStartWindow}${focusInsights.bestWeekday ? ` · strongest day: ${focusInsights.bestWeekday}` : ''}.`
+                      : 'Your session start times are balanced across the day.'}
                   </Text>
+                  {focusInsights.topSubjectName ? (
+                    <Text style={[styles.cardSubtitle, { color: colors.textSecondary }]}>
+                      Top subject: {focusInsights.topSubjectName}
+                      {focusInsights.completionRatePercent !== null ? ` · ${focusInsights.completionRatePercent}% completion rate` : ''}.
+                    </Text>
+                  ) : null}
                   {focusInsights.averageRating !== null ? (
-                    <Text style={[styles.emptySubtitle, { color: colors.textSecondary }]}>
-                      Average self-rating: {focusInsights.averageRating}/5 from rated sessions.
+                    <Text style={[styles.cardSubtitle, { color: colors.textSecondary }]}>
+                      Average self-rating: {focusInsights.averageRating}/5
+                      {focusInsights.avgInterruptionsPerSession !== null ? ` · ${focusInsights.avgInterruptionsPerSession} avg interruptions/session` : ''}.
+                    </Text>
+                  ) : null}
+                  {focusInsights.shortSessionObservation ? (
+                    <Text style={[styles.cardSubtitle, { color: colors.accent }]}>
+                      {focusInsights.shortSessionObservation}
                     </Text>
                   ) : null}
                 </View>
               ) : (
-                <Text style={[styles.emptySubtitle, { color: colors.textSecondary }]}>
+                <Text style={[styles.cardSubtitle, { color: colors.textSecondary }]}>
                   Not enough data for a reliable pattern yet. Log {focusInsights.sessionsNeeded} more session(s)
-                  {focusInsights.minutesNeeded > 0 ? ` and ${focusInsights.minutesNeeded} more focus minute(s)` : ''}.
+                  {focusInsights.minutesNeeded > 0 ? ` and ${focusInsights.minutesNeeded} more focus minute(s)` : ''} to unlock Focus DNA.
                 </Text>
               )}
               <View style={[styles.historicalComparison, { borderTopColor: colors.border }]}>
                 <Text style={[styles.rewardSectionLabel, { color: colors.textSecondary }]}>
                   PERIOD COMPARISON
                 </Text>
-                <Text style={[styles.emptySubtitle, { color: colors.textSecondary }]}>
+                <Text style={[styles.cardSubtitle, { color: colors.textSecondary }]}>
                   {previousPeriodFocusSeconds === null
-                    ? 'There is not enough prior-period focus data to compare.'
+                    ? 'There is not enough prior-period focus data to compare yet.'
                     : `This period: ${formatDuration(report.focusSeconds)} · previous period: ${formatDuration(previousPeriodFocusSeconds)}.`}
                 </Text>
               </View>
             </Card>
 
             <Card variant="outlined" style={styles.reportCard}>
-              <Text style={[styles.chartTitle, { color: colors.text }]}>Session duration distribution</Text>
+              <Text style={[styles.chartTitle, { color: colors.text, marginTop: 0 }]}>Session duration distribution</Text>
               {report.completedSessions ? report.durationBuckets.map((bucket) => {
                 const share = bucket.count / report.completedSessions;
                 return (
@@ -611,24 +672,24 @@ export default function StatisticsScreen() {
                   </View>
                 );
               }) : (
-                <Text style={[styles.emptySubtitle, { color: colors.textSecondary }]}>
+                <Text style={[styles.cardSubtitle, { color: colors.textSecondary }]}>
                   Complete a focus session to see duration patterns.
                 </Text>
               )}
             </Card>
 
             <Card variant="outlined" style={styles.reportCard}>
-              <Text style={[styles.chartTitle, { color: colors.text }]}>Subject-wise study time</Text>
+              <Text style={[styles.chartTitle, { color: colors.text, marginTop: 0 }]}>Subject-wise study time</Text>
               {report.subjectSeconds.length ? report.subjectSeconds.map((subject) => (
                 <View key={subject.id ?? 'unassigned'} style={styles.subjectReportRow}>
                   <View style={{ flex: 1 }}>
                     <Text style={[styles.challengeTitle, { color: colors.text }]}>{subject.name}</Text>
-                    <Text style={[styles.emptySubtitle, { color: colors.textSecondary }]}>{subject.sessions} completed session(s)</Text>
+                    <Text style={[styles.cardSubtitle, { color: colors.textSecondary }]}>{subject.sessions} completed session(s)</Text>
                   </View>
                   <Text style={[styles.challengePercent, { color: colors.accent }]}>{formatDuration(subject.seconds)}</Text>
                 </View>
               )) : (
-                <Text style={[styles.emptySubtitle, { color: colors.textSecondary }]}>No completed subject sessions in this range.</Text>
+                <Text style={[styles.cardSubtitle, { color: colors.textSecondary }]}>No completed subject sessions in this range.</Text>
               )}
             </Card>
 
@@ -638,9 +699,9 @@ export default function StatisticsScreen() {
                   <Ionicons name="trophy-outline" size={20} color={colors.accent} />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={[styles.chartTitle, { color: colors.text }]}>Rewards & challenges</Text>
-                  <Text style={[styles.emptySubtitle, { color: colors.textSecondary }]}>
-                    XP is earned from completed focus minutes; each 500 XP advances one level.
+                  <Text style={[styles.chartTitle, { color: colors.text, marginTop: 0 }]}>Rewards & challenges</Text>
+                  <Text style={[styles.cardSubtitle, { color: colors.textSecondary }]}>
+                    Earn XP from completed focus sessions, tasks, daily goals, and digital detox; 500 XP per level.
                   </Text>
                 </View>
               </View>
@@ -649,7 +710,7 @@ export default function StatisticsScreen() {
                   <View style={styles.rewardSummary}>
                     <View>
                       <Text style={[styles.rewardValue, { color: colors.text }]}>Level {levelProgress?.level ?? 1}</Text>
-                      <Text style={[styles.emptySubtitle, { color: colors.textSecondary }]}>
+                      <Text style={[styles.cardSubtitle, { color: colors.textSecondary }]}>
                         {engagementRewards.totalXp} XP total
                       </Text>
                     </View>
@@ -667,12 +728,12 @@ export default function StatisticsScreen() {
                   </View>
                   <Text style={[styles.rewardSectionLabel, { color: colors.textSecondary }]}>ACTIVE CHALLENGES</Text>
                   {engagementRewards.challenges.length ? engagementRewards.challenges.map((challenge) => {
-                    const progress = Math.min(1, challenge.progressSeconds / challenge.targetSeconds);
+                    const progress = Math.min(1, challenge.progressSeconds / Math.max(1, challenge.targetSeconds));
                     return (
                       <View key={challenge.id} style={styles.challengeRow}>
                         <View style={styles.challengeCopy}>
                           <Text style={[styles.challengeTitle, { color: colors.text }]}>{challenge.title}</Text>
-                          <Text style={[styles.emptySubtitle, { color: colors.textSecondary }]}>
+                          <Text style={[styles.cardSubtitle, { color: colors.textSecondary }]}>
                             {formatDuration(challenge.progressSeconds)} / {formatDuration(challenge.targetSeconds)}
                           </Text>
                         </View>
@@ -682,25 +743,25 @@ export default function StatisticsScreen() {
                       </View>
                     );
                   }) : (
-                    <Text style={[styles.emptySubtitle, { color: colors.textSecondary }]}>
+                    <Text style={[styles.cardSubtitle, { color: colors.textSecondary }]}>
                       No active challenges are configured right now.
                     </Text>
                   )}
                   <Text style={[styles.rewardSectionLabel, { color: colors.textSecondary, marginTop: Spacing.sm }]}>RECENT XP</Text>
                   {engagementRewards.history.length ? engagementRewards.history.slice(0, 5).map((event) => (
                     <View key={event.id} style={styles.xpHistoryRow}>
-                      <Text style={[styles.body, { color: colors.text }]}>{event.reason.replace(/_/g, ' ')}</Text>
+                      <Text style={[styles.body, { color: colors.text, flex: 1 }]}>{event.reason.replace(/_/g, ' ')}</Text>
                       <Text style={[styles.challengePercent, { color: colors.accent }]}>+{event.amount} XP</Text>
                     </View>
                   )) : (
-                    <Text style={[styles.emptySubtitle, { color: colors.textSecondary }]}>No XP events recorded yet.</Text>
+                    <Text style={[styles.cardSubtitle, { color: colors.textSecondary }]}>Complete a focus block or task to earn your first XP.</Text>
                   )}
                 </>
               ) : (
-                <Text style={[styles.emptySubtitle, { color: colors.textSecondary }]}>
+                <Text style={[styles.cardSubtitle, { color: colors.textSecondary }]}>
                   {engagementError
                     ? 'Rewards are temporarily unavailable. Pull to refresh and try again.'
-                    : 'Sign in and apply the engagement migration to view your cloud rewards.'}
+                    : 'Pull to refresh to compute your local XP and active challenges.'}
                 </Text>
               )}
             </Card>
@@ -713,7 +774,7 @@ export default function StatisticsScreen() {
               {reportChartData.some( ( day ) => day.minutes > 0 ) ? (
                 <WeeklyBarChart data={reportChartData} />
               ) : (
-                <Text style={[ styles.emptySubtitle, { color: colors.textSecondary } ]}>
+                <Text style={[ styles.cardSubtitle, { color: colors.textSecondary } ]}>
                   Complete a focus session to see your weekly pattern.
                 </Text>
               )}
@@ -727,7 +788,7 @@ export default function StatisticsScreen() {
               {analytics?.subjectData.some( ( subject ) => subject.totalSeconds > 0 ) ? (
                 <SubjectPieChart data={analytics.subjectData} />
               ) : (
-                <Text style={[ styles.emptySubtitle, { color: colors.textSecondary } ]}>
+                <Text style={[ styles.cardSubtitle, { color: colors.textSecondary } ]}>
                   Subject breakdown will appear after you complete a session.
                 </Text>
               )}
@@ -761,10 +822,10 @@ export default function StatisticsScreen() {
                   },
                 ]}
               >
-                <Text
+                  <Text
                   style={[
                     styles.filterChipText,
-                    { color: !filterSubjectId ? '#FFFFFF' : colors.text },
+                    { color: !filterSubjectId ? colors.onAccent : colors.text },
                   ]}
                 >
                   All Subjects
@@ -787,7 +848,7 @@ export default function StatisticsScreen() {
                     <Text
                       style={[
                         styles.filterChipText,
-                        { color: isSelected ? '#FFFFFF' : colors.text },
+                        { color: isSelected ? colors.onAccent : colors.text },
                       ]}
                     >
                       {s.icon} {s.name}
@@ -880,6 +941,8 @@ export default function StatisticsScreen() {
               {achievementCatalog.map( ( ach ) => {
                 const totalHours = ( analytics?.totalFocusSeconds || 0 ) / 3600;
                 const totalSessions = analytics?.totalSessions || 0;
+                const deepWorkSessions = completedFocusSessions.filter( ( s ) => s.focus_mode === 'deep_work' ).length;
+                const dailyGoalsAchieved = dailyStats.filter( ( stat ) => stat.goal_achieved ).length;
                 const streak = analytics?.currentStreakDays || 0;
                 const studiedDays = dailyStats.filter( ( stat ) => stat.total_seconds > 0 ).length;
 
@@ -887,16 +950,26 @@ export default function StatisticsScreen() {
                 let isEarned = earnedAchievementIds.has( ach.id );
 
                 if ( ach.achievement_type === 'hours' ) {
-                  progress = Math.min( 1, totalHours / ach.threshold );
+                  progress = Math.min( 1, totalHours / Math.max( 1, ach.threshold ) );
                   isEarned = isEarned || totalHours >= ach.threshold;
                 } else if ( ach.achievement_type === 'sessions' ) {
-                  progress = Math.min( 1, totalSessions / ach.threshold );
+                  progress = Math.min( 1, totalSessions / Math.max( 1, ach.threshold ) );
                   isEarned = isEarned || totalSessions >= ach.threshold;
                 } else if ( ach.achievement_type === 'streak' ) {
-                  progress = Math.min( 1, streak / ach.threshold );
+                  progress = Math.min( 1, streak / Math.max( 1, ach.threshold ) );
                   isEarned = isEarned || streak >= ach.threshold;
+                } else if ( ach.achievement_type === 'deep_work' ) {
+                  progress = Math.min( 1, deepWorkSessions / Math.max( 1, ach.threshold ) );
+                  isEarned = isEarned || deepWorkSessions >= ach.threshold;
+                } else if ( ach.achievement_type === 'daily_goal' ) {
+                  progress = Math.min( 1, dailyGoalsAchieved / Math.max( 1, ach.threshold ) );
+                  isEarned = isEarned || dailyGoalsAchieved >= ach.threshold;
+                } else if ( ach.achievement_type === 'weekly_goal' ) {
+                  const weeklyTargetSecs = Math.max( 60, weeklyGoalMinutes * 60 );
+                  progress = Math.min( 1, maxWeeklyFocusSeconds / ( weeklyTargetSecs * Math.max( 1, ach.threshold ) ) );
+                  isEarned = isEarned || progress >= 1;
                 } else {
-                  progress = Math.min( 1, studiedDays / ach.threshold );
+                  progress = Math.min( 1, studiedDays / Math.max( 1, ach.threshold ) );
                   isEarned = isEarned || studiedDays >= ach.threshold;
                 }
 
@@ -933,8 +1006,12 @@ export default function StatisticsScreen() {
                         { color: isEarned ? colors.accent : colors.textTertiary },
                       ]}
                     >
-                      {Math.round( progress * 100 )}%
+                      {isEarned ? 100 : Math.round( progress * 100 )}%
                     </Text>
+                    {isEarned && <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Share ${ach.title}`}
+                      hitSlop={8} onPress={() => void shareText(ach.title, `I earned ${ach.icon} ${ach.title} in Focus! ${ach.description}`)}>
+                      <Ionicons name="share-outline" size={22} color={colors.accent} />
+                    </TouchableOpacity>}
                   </Card>
                 );
               } )}
@@ -947,7 +1024,7 @@ export default function StatisticsScreen() {
       <Modal
         visible={Boolean( editingSession )}
         transparent
-        animationType="fade"
+        animationType={reducedMotion ? "none" : "fade"}
         onRequestClose={() => setEditingSession( null )}
       >
         <SafeAreaView style={[ styles.modalOverlay, { backgroundColor: colors.overlay } ]}>
@@ -1038,13 +1115,53 @@ const styles = StyleSheet.create( {
     alignItems: 'center',
     gap: Spacing.xs,
   },
-  exportAction: {
-    width: 40,
-    height: 40,
+  exportRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  exportPill: {
+    minHeight: 40,
+    minWidth: 48,
+    paddingHorizontal: Spacing.sm,
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: BorderRadius.md,
-    backgroundColor: 'rgba(255,255,255,0.04)',
+    borderWidth: 1,
+  },
+  exportPillText: {
+    fontSize: Typography.fontSize.xs,
+    fontWeight: '700',
+    letterSpacing: 0.4,
+  },
+  scoreHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.md,
+  },
+  scoreBadge: {
+    minWidth: 72,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.sm,
+    borderRadius: BorderRadius.lg,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  scoreBadgeValue: {
+    fontSize: Typography.fontSize.xl,
+    fontWeight: '700',
+  },
+  scoreBadgeTier: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  scoreFactorsList: {
+    gap: Spacing.sm,
+  },
+  scoreFactorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
   },
   reportCard: {
     padding: Spacing.base,
@@ -1064,10 +1181,11 @@ const styles = StyleSheet.create( {
     fontWeight: '700',
   },
   historicalComparison: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: 'column',
+    alignItems: 'flex-start',
     gap: Spacing.xs,
-    paddingVertical: Spacing.sm,
+    paddingTop: Spacing.sm,
+    borderTopWidth: 1,
   },
   distributionRow: {
     flexDirection: 'row',
@@ -1213,7 +1331,6 @@ const styles = StyleSheet.create( {
     width: 40,
     height: 40,
     borderRadius: BorderRadius.full,
-    backgroundColor: '#E8EAFE',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1242,7 +1359,6 @@ const styles = StyleSheet.create( {
   infoDivider: {
     width: 1,
     height: 36,
-    backgroundColor: '#E5E5E0',
   },
   infoHighlightLabel: {
     fontSize: Typography.fontSize.xs,
@@ -1285,6 +1401,10 @@ const styles = StyleSheet.create( {
     fontSize: Typography.fontSize.base,
     fontWeight: '600',
     marginBottom: 4,
+  },
+  cardSubtitle: {
+    fontSize: Typography.fontSize.xs,
+    textAlign: 'left',
   },
   emptySubtitle: {
     fontSize: Typography.fontSize.xs,

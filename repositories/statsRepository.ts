@@ -1,4 +1,6 @@
+import * as Crypto from 'expo-crypto';
 import {
+  getDb,
   getLocalFocusInterruptions,
   getLocalDailyStats,
   getQueuedRecordActions,
@@ -12,6 +14,7 @@ import type { AnalyticsSummary, DailyStatistic, WeeklyData, SubjectAnalytics } f
 import type { FocusInterruption } from '../types';
 import { getLastNDaysLocal, getCurrentLocalDate, getYesterdayLocalDate, toLocalDateKey } from '../utils/dateUtils';
 import { isPublicSchemaMissing, reportPublicSchemaError } from '../services/supabase/schemaStatus';
+import { getLevelProgress } from '../utils/productivityReports';
 
 export const MIN_SESSION_SECONDS = 60;
 export const STREAK_MIN_SECONDS = 600; // 10 minutes
@@ -26,59 +29,197 @@ export interface ChallengeProgressSummary {
 
 export interface EngagementRewards {
   totalXp: number;
+  level: ReturnType<typeof getLevelProgress>;
   history: Array<{ id: string; amount: number; reason: string; created_at: string }>;
   challenges: ChallengeProgressSummary[];
 }
 
+interface LocalXpRow {
+  id: string;
+  source_key: string;
+  amount: number;
+  reason: string;
+  created_at: string;
+}
+
+async function computeLocalEngagementRewards( userId: string ): Promise<EngagementRewards> {
+  const db = await getDb();
+
+  const [ sessions, tasks, dailyStats, detoxSessions ] = await Promise.all( [
+    db.getAllAsync<{ id: string; duration_seconds: number | null; start_time: string; end_time: string | null }>(
+      `SELECT id, duration_seconds, start_time, end_time FROM local_sessions
+       WHERE user_id = ? AND status = 'completed' AND session_type != 'break' AND COALESCE(duration_seconds, 0) >= ?`,
+      [ userId, MIN_SESSION_SECONDS ]
+    ),
+    db.getAllAsync<{ id: string; title: string; completed_at: string }>(
+      `SELECT id, title, completed_at FROM local_study_tasks WHERE user_id = ? AND completed_at IS NOT NULL`,
+      [ userId ]
+    ),
+    db.getAllAsync<{ stat_date: string; created_at: string | null }>(
+      `SELECT stat_date, created_at FROM local_daily_stats WHERE user_id = ? AND goal_achieved = 1`,
+      [ userId ]
+    ),
+    db.getAllAsync<{ id: string; started_at: string; ended_at: string | null }>(
+      `SELECT id, started_at, ended_at FROM local_detox_sessions WHERE user_id = ? AND completed = 1`,
+      [ userId ]
+    ),
+  ] );
+
+  const seedEvents: Array<{ source_key: string; amount: number; reason: string; created_at: string }> = [
+    ...sessions.map( ( s ) => ( {
+      source_key: `session:${ s.id }`,
+      amount: 10,
+      reason: 'Completed focus session',
+      created_at: s.end_time || s.start_time,
+    } ) ),
+    ...tasks.map( ( t ) => ( {
+      source_key: `task:${ t.id }`,
+      amount: 5,
+      reason: `Completed task: ${ t.title }`,
+      created_at: t.completed_at,
+    } ) ),
+    ...dailyStats.map( ( d ) => ( {
+      source_key: `daily_goal:${ d.stat_date }`,
+      amount: 20,
+      reason: `Met daily focus goal (${ d.stat_date })`,
+      created_at: d.created_at || `${ d.stat_date }T23:59:00.000Z`,
+    } ) ),
+    ...detoxSessions.map( ( x ) => ( {
+      source_key: `detox:${ x.id }`,
+      amount: 25,
+      reason: 'Completed digital detox',
+      created_at: x.ended_at || x.started_at,
+    } ) ),
+  ];
+
+  for ( const evt of seedEvents ) {
+    await db.runAsync(
+      `INSERT OR IGNORE INTO local_xp_events (id, user_id, source_key, amount, reason, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [ Crypto.randomUUID(), userId, evt.source_key, evt.amount, evt.reason, evt.created_at ]
+    );
+  }
+
+  const localXpRows = await db.getAllAsync<LocalXpRow>(
+    `SELECT id, source_key, amount, reason, created_at FROM local_xp_events
+     WHERE user_id = ? ORDER BY created_at DESC`,
+    [ userId ]
+  );
+
+  const todayKey = getCurrentLocalDate();
+  const weekDates = new Set( getLastNDaysLocal( 7 ) );
+  let todayFocusSeconds = 0;
+  let weekFocusSeconds = 0;
+  for ( const session of sessions ) {
+    const secs = session.duration_seconds ?? 0;
+    const localDate = toLocalDateKey( session.start_time );
+    if ( localDate === todayKey ) todayFocusSeconds += secs;
+    if ( weekDates.has( localDate ) ) weekFocusSeconds += secs;
+  }
+
+  const totalXp = localXpRows.reduce( ( sum, row ) => sum + Math.max( 0, row.amount ), 0 );
+  const localChallenges: ChallengeProgressSummary[] = [
+    {
+      id: 'local-daily-30m',
+      title: 'Daily Focus Sprint (30 min)',
+      progressSeconds: todayFocusSeconds,
+      targetSeconds: 30 * 60,
+      completed: todayFocusSeconds >= 30 * 60,
+    },
+    {
+      id: 'local-weekly-3h',
+      title: 'Weekly Study Momentum (3 hrs)',
+      progressSeconds: weekFocusSeconds,
+      targetSeconds: 180 * 60,
+      completed: weekFocusSeconds >= 180 * 60,
+    },
+    {
+      id: 'local-weekly-5h',
+      title: 'Deep Work Marathon (5 hrs)',
+      progressSeconds: weekFocusSeconds,
+      targetSeconds: 300 * 60,
+      completed: weekFocusSeconds >= 300 * 60,
+    },
+  ];
+
+  return {
+    totalXp,
+    level: getLevelProgress( totalXp ),
+    history: localXpRows.slice( 0, 10 ).map( ( r ) => ( {
+      id: r.id,
+      amount: r.amount,
+      reason: r.reason,
+      created_at: r.created_at,
+    } ) ),
+    challenges: localChallenges,
+  };
+}
+
 export const statsRepository = {
-  async getEngagementRewards( userId: string ): Promise<EngagementRewards | null> {
-    if ( !isSupabaseConfigured || !isUuid( userId ) || isPublicSchemaMissing() ) return null;
-    const [ progressResult, challengeResult ] = await Promise.all( [
-      supabase.from( 'challenge_progress' ).select( 'challenge_id, progress_seconds, completed_at' ).eq( 'user_id', userId ),
-      supabase.from( 'challenges' )
-        .select( 'id, title, target_seconds, starts_at, ends_at' )
-        .gte( 'ends_at', new Date().toISOString() )
-        .order( 'ends_at', { ascending: true } ),
-    ] );
-    const failedResult = [ progressResult, challengeResult ].find( ( result ) => result.error );
-    if ( failedResult?.error ) {
-      reportPublicSchemaError( failedResult.error );
-      throw new Error( `Could not load rewards and challenges: ${ failedResult.error.message }` );
+  async recordLocalXpEvent(
+    userId: string,
+    sourceKey: string,
+    amount: number,
+    reason: string
+  ): Promise<void> {
+    const db = await getDb();
+    await db.runAsync(
+      `INSERT OR IGNORE INTO local_xp_events (id, user_id, source_key, amount, reason, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [ Crypto.randomUUID(), userId, sourceKey, Math.max( 0, Math.round( amount ) ), reason, new Date().toISOString() ]
+    );
+  },
+
+  async getEngagementRewards( userId: string ): Promise<EngagementRewards> {
+    const localRewards = await computeLocalEngagementRewards( userId );
+    if ( !isSupabaseConfigured || !isUuid( userId ) || isPublicSchemaMissing() ) {
+      return localRewards;
     }
 
-    const xpRows: { id: string; amount: number; reason: string; created_at: string }[] = [];
-    for ( let offset = 0; ; offset += 500 ) {
-      const { data, error } = await supabase.from( 'xp_events' )
-        .select( 'id, amount, reason, created_at' )
-        .eq( 'user_id', userId )
-        .order( 'created_at', { ascending: false } )
-        .range( offset, offset + 499 );
-      if ( error ) {
-        reportPublicSchemaError( error );
-        throw new Error( `Could not load XP history: ${ error.message }` );
+    try {
+      const [ progressResult, challengeResult ] = await Promise.all( [
+        supabase.from( 'challenge_progress' ).select( 'challenge_id, progress_seconds, completed_at' ).eq( 'user_id', userId ),
+        supabase.from( 'challenges' )
+          .select( 'id, title, target_seconds, starts_at, ends_at' )
+          .gte( 'ends_at', new Date().toISOString() )
+          .order( 'ends_at', { ascending: true } ),
+      ] );
+      const failedResult = [ progressResult, challengeResult ].find( ( result ) => result.error );
+      if ( failedResult?.error ) {
+        reportPublicSchemaError( failedResult.error );
+        return localRewards;
       }
-      xpRows.push( ...( data ?? [] ) );
-      if ( !data || data.length < 500 ) break;
-    }
-    const progressRows = ( progressResult.data ?? [] ) as {
-      challenge_id: string;
-      progress_seconds: number;
-      completed_at: string | null;
-    }[];
-    const challengeRows = ( challengeResult.data ?? [] ) as {
-      id: string;
-      title: string;
-      target_seconds: number;
-      starts_at: string;
-      ends_at: string;
-    }[];
-    const progressByChallenge = new Map( progressRows.map( ( row ) => [ row.challenge_id, row ] ) );
-    const currentTime = Date.now();
 
-    return {
-      totalXp: xpRows.reduce( ( total, row ) => total + Math.max( 0, row.amount ), 0 ),
-      history: xpRows.slice( 0, 10 ),
-      challenges: challengeRows
+      const xpRows: { id: string; amount: number; reason: string; created_at: string }[] = [];
+      for ( let offset = 0; ; offset += 500 ) {
+        const { data, error } = await supabase.from( 'xp_events' )
+          .select( 'id, amount, reason, created_at' )
+          .eq( 'user_id', userId )
+          .order( 'created_at', { ascending: false } )
+          .range( offset, offset + 499 );
+        if ( error ) {
+          reportPublicSchemaError( error );
+          return localRewards;
+        }
+        xpRows.push( ...( data ?? [] ) );
+        if ( !data || data.length < 500 ) break;
+      }
+
+      const progressRows = ( progressResult.data ?? [] ) as {
+        challenge_id: string;
+        progress_seconds: number;
+        completed_at: string | null;
+      }[];
+      const challengeRows = ( challengeResult.data ?? [] ) as {
+        id: string;
+        title: string;
+        target_seconds: number;
+        starts_at: string;
+        ends_at: string;
+      }[];
+      const progressByChallenge = new Map( progressRows.map( ( row ) => [ row.challenge_id, row ] ) );
+      const currentTime = Date.now();
+      const cloudChallenges = challengeRows
         .filter( ( challenge ) => new Date( challenge.starts_at ).getTime() <= currentTime )
         .map( ( challenge ) => {
           const progress = progressByChallenge.get( challenge.id );
@@ -89,8 +230,21 @@ export const statsRepository = {
             targetSeconds: challenge.target_seconds,
             completed: Boolean( progress?.completed_at ),
           };
-        } ),
-    };
+        } );
+
+      const cloudTotalXp = xpRows.reduce( ( total, row ) => total + Math.max( 0, row.amount ), 0 );
+      const useCloudXp = xpRows.length > 0 && cloudTotalXp >= localRewards.totalXp;
+      const totalXp = useCloudXp ? cloudTotalXp : localRewards.totalXp;
+
+      return {
+        totalXp,
+        level: getLevelProgress( totalXp ),
+        history: ( useCloudXp ? xpRows : localRewards.history ).slice( 0, 10 ),
+        challenges: cloudChallenges.length > 0 ? cloudChallenges : localRewards.challenges,
+      };
+    } catch {
+      return localRewards;
+    }
   },
 
   async getFocusInterruptions(userId: string): Promise<FocusInterruption[]> {

@@ -3,6 +3,7 @@ import * as Crypto from 'expo-crypto';
 import { AppState, Platform, type AppStateStatus } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
+import { useSettingsStore } from './settingsStore';
 import { storage } from '../utils/storage';
 import { FOCUS_MODES } from '../constants/focusModes';
 import type { FocusMode, FocusSession, TimerState } from '../types';
@@ -21,6 +22,9 @@ type PersistedTimerState = TimerState & {
 };
 
 interface TimerStoreState extends PersistedTimerState {
+  elapsedSeconds: number;
+  completedCycles: number;
+  recommendedBreakMinutes: number;
   reflectionModalVisible: boolean;
   completedSessionData: FocusSession | null;
 
@@ -34,6 +38,7 @@ interface TimerStoreState extends PersistedTimerState {
   startTimer: ( userId: string ) => Promise<void>;
   pauseTimer: () => Promise<void>;
   resumeTimer: () => Promise<void>;
+  extendSession: ( extraMinutes?: number ) => Promise<void>;
   resetTimer: () => Promise<void>;
   endSessionEarly: ( userId: string ) => Promise<void>;
   startBreak: ( durationMinutes: number ) => Promise<void>;
@@ -48,12 +53,11 @@ let intervalRef: ReturnType<typeof setInterval> | null = null;
 let notificationId: string | null = null;
 let sessionCompletionInFlight = false;
 let resetInFlight = false;
-let interruptionRecordedForBackground = false;
 let activeSessionPersistence: Promise<void> = Promise.resolve();
-const MIN_SESSION_SECONDS = 60;
+const MIN_SESSION_SAVE_SECONDS = 1;
 
 async function scheduleSessionNotification( seconds: number, isBreak = false ): Promise<string | null> {
-  if ( Platform.OS === 'web' ) return null;
+  if ( Platform.OS === 'web' || !useSettingsStore.getState().notificationsEnabled ) return null;
 
   try {
     const Notifications = await import( 'expo-notifications' );
@@ -107,6 +111,9 @@ export const useTimerStore = create<TimerStoreState>( ( set, get ) => ( {
   selectedTaskId: null,
   isBreak: false,
   breakDurationSeconds: 5 * 60,
+  elapsedSeconds: 0,
+  completedCycles: 0,
+  recommendedBreakMinutes: 5,
   keepAwakeEnabled: true,
   hapticsEnabled: true,
   notes: '',
@@ -157,10 +164,24 @@ export const useTimerStore = create<TimerStoreState>( ( set, get ) => ( {
 
       if ( saved ) {
         if ( ( restored.status === 'running' || restored.status === 'break' ) && restored.startTimestamp ) {
-          // Re-calculate remaining from true system clock
+          const isStopwatch = restored.mode === 'stopwatch' && !restored.isBreak;
           const elapsed = calculateElapsedSeconds( restored.startTimestamp );
-          const trueRemaining = Math.max( 0, restored.durationSeconds - elapsed );
+          const totalElapsed = restored.accumulatedSeconds + elapsed;
 
+          if ( isStopwatch ) {
+            setStrictFocusUntil( strictFocusEnabled ? Date.now() + 2 * 60 * 60 * 1000 : 0 );
+            set( {
+              ...restored,
+              strictFocusEnabled,
+              elapsedSeconds: totalElapsed,
+              remainingSeconds: 0,
+              status: 'running',
+            } );
+            startHeartbeat();
+            return;
+          }
+
+          const trueRemaining = Math.max( 0, restored.durationSeconds - elapsed );
           if ( trueRemaining === 0 ) {
             setStrictFocusUntil( 0 );
             set( {
@@ -178,15 +199,16 @@ export const useTimerStore = create<TimerStoreState>( ( set, get ) => ( {
               ...restored,
               strictFocusEnabled,
               remainingSeconds: trueRemaining,
-              status: 'running',
+              elapsedSeconds: totalElapsed,
+              status: restored.isBreak ? 'break' : 'running',
             } );
-            // Resume heartbeat interval
             startHeartbeat();
           }
         } else {
           setStrictFocusUntil( 0 );
           set( {
             ...restored,
+            elapsedSeconds: restored.accumulatedSeconds ?? 0,
             strictFocusEnabled,
           } );
         }
@@ -198,16 +220,25 @@ export const useTimerStore = create<TimerStoreState>( ( set, get ) => ( {
 
   selectMode: ( mode: FocusMode, customDurationMinutes?: number ) => {
     if ( get().status === 'running' ) return;
+    const settings = useSettingsStore.getState();
     const cfg = FOCUS_MODES.find( ( m ) => m.id === mode );
-    const duration = customDurationMinutes
-      ? customDurationMinutes * 60
-      : ( cfg?.durationMinutes || 25 ) * 60;
-    const breakDuration = ( cfg?.breakMinutes || 5 ) * 60;
+    const baseMinutes = mode === 'pomodoro'
+      ? settings.defaultFocusMinutes
+      : ( cfg?.durationMinutes ?? 25 );
+    const duration = mode === 'stopwatch'
+      ? 0
+      : customDurationMinutes
+        ? customDurationMinutes * 60
+        : baseMinutes * 60;
+    const breakDuration = ( mode === 'pomodoro'
+      ? settings.defaultShortBreakMinutes
+      : ( cfg?.breakMinutes || settings.defaultShortBreakMinutes ) ) * 60;
 
     set( {
       mode,
       durationSeconds: duration,
       remainingSeconds: duration,
+      elapsedSeconds: 0,
       breakDurationSeconds: breakDuration,
       status: 'idle',
       isBreak: false,
@@ -246,14 +277,12 @@ export const useTimerStore = create<TimerStoreState>( ( set, get ) => ( {
 
     const sessionId = Crypto.randomUUID();
     const nowMs = Date.now();
-    setStrictFocusUntil( strictFocusEnabled ? nowMs + durationSeconds * 1000 : 0 );
+    const isStopwatch = mode === 'stopwatch';
+    setStrictFocusUntil( strictFocusEnabled
+      ? ( isStopwatch ? nowMs + 2 * 60 * 60 * 1000 : nowMs + durationSeconds * 1000 )
+      : 0 );
     if ( strictFocusEnabled && Platform.OS === 'android' ) {
-      import( '../repositories/wellbeingRepository' ).then( ({ wellbeingRepository }) => {
-        wellbeingRepository.getBlockedApps( userId ).then( ( blocked ) => {
-          const activePackages = blocked.filter( ( a ) => a.is_active ).map( ( a ) => a.package_name );
-          setBlockingRules( activePackages, [] );
-        } ).catch( () => {} );
-      } ).catch( () => {} );
+      void syncAndroidBlockingRules( userId );
     }
 
     const newState: TimerState = {
@@ -271,23 +300,27 @@ export const useTimerStore = create<TimerStoreState>( ( set, get ) => ( {
       selectedTaskId,
       isBreak: false,
       breakDurationSeconds: get().breakDurationSeconds,
+      completedCycles: get().completedCycles,
     };
 
     set( {
       ...newState,
+      elapsedSeconds: 0,
     } );
     startHeartbeat();
-    void scheduleSessionNotification( durationSeconds ).then( ( scheduledId ) => {
-      if ( get().sessionId === sessionId && get().status === 'running' ) {
-        notificationId = scheduledId;
-      } else if ( scheduledId ) {
-        import( 'expo-notifications' ).then( ( Notifications ) =>
-          Notifications.cancelScheduledNotificationAsync( scheduledId )
-        ).catch( ( error: unknown ) => {
-          console.warn( '[Timer] Could not cancel stale notification:', error );
-        } );
-      }
-    } );
+    if ( !isStopwatch && durationSeconds > 0 ) {
+      void scheduleSessionNotification( durationSeconds ).then( ( scheduledId ) => {
+        if ( get().sessionId === sessionId && get().status === 'running' ) {
+          notificationId = scheduledId;
+        } else if ( scheduledId ) {
+          import( 'expo-notifications' ).then( ( Notifications ) =>
+            Notifications.cancelScheduledNotificationAsync( scheduledId )
+          ).catch( ( error: unknown ) => {
+            console.warn( '[Timer] Could not cancel stale notification:', error );
+          } );
+        }
+      } );
+    }
     activeSessionPersistence = ( async () => {
       try {
       await storage.saveTimerState( {
@@ -326,7 +359,7 @@ export const useTimerStore = create<TimerStoreState>( ( set, get ) => ( {
   },
 
   pauseTimer: async () => {
-    const { status, hapticsEnabled, startTimestamp, durationSeconds, accumulatedSeconds } = get();
+    const { status, hapticsEnabled, startTimestamp, durationSeconds, accumulatedSeconds, userId, sessionId } = get();
     if ( status !== 'running' ) return;
 
     if ( hapticsEnabled ) {
@@ -336,16 +369,22 @@ export const useTimerStore = create<TimerStoreState>( ( set, get ) => ( {
     stopHeartbeat();
     cancelSessionNotification();
     setStrictFocusUntil( 0 );
+    if ( userId && sessionId ) {
+      void sessionRepository.recordInterruption( userId, sessionId, 'paused_session' ).catch( () => {} );
+    }
 
     const nowMs = Date.now();
     const elapsedSoFar = startTimestamp ? calculateElapsedSeconds( startTimestamp, nowMs ) : 0;
-    const newRemaining = Math.max( 0, durationSeconds - elapsedSoFar );
+    const isStopwatch = get().mode === 'stopwatch' && !get().isBreak;
+    const newRemaining = isStopwatch ? 0 : Math.max( 0, durationSeconds - elapsedSoFar );
+    const totalElapsed = accumulatedSeconds + elapsedSoFar;
 
     set( {
       status: 'paused',
       remainingSeconds: newRemaining,
-      durationSeconds: newRemaining, // Adjusted duration for resume
-      accumulatedSeconds: accumulatedSeconds + elapsedSoFar,
+      durationSeconds: isStopwatch ? 0 : newRemaining,
+      accumulatedSeconds: totalElapsed,
+      elapsedSeconds: totalElapsed,
       startTimestamp: null,
       pausedAt: nowMs,
     } );
@@ -354,7 +393,7 @@ export const useTimerStore = create<TimerStoreState>( ( set, get ) => ( {
   },
 
   resumeTimer: async () => {
-    const { remainingSeconds, hapticsEnabled, strictFocusEnabled } = get();
+    const { remainingSeconds, hapticsEnabled, strictFocusEnabled, mode, isBreak } = get();
     if ( get().status !== 'paused' ) return;
 
     if ( hapticsEnabled ) {
@@ -362,28 +401,60 @@ export const useTimerStore = create<TimerStoreState>( ( set, get ) => ( {
     }
 
     const nowMs = Date.now();
-    setStrictFocusUntil( strictFocusEnabled ? nowMs + remainingSeconds * 1000 : 0 );
+    const isStopwatch = mode === 'stopwatch' && !isBreak;
+    const effectiveUserId = get().userId;
+    setStrictFocusUntil( strictFocusEnabled
+      ? ( isStopwatch ? nowMs + 2 * 60 * 60 * 1000 : nowMs + remainingSeconds * 1000 )
+      : 0 );
+    if ( strictFocusEnabled && effectiveUserId && Platform.OS === 'android' ) {
+      void syncAndroidBlockingRules( effectiveUserId );
+    }
 
     set( {
       status: 'running',
       startTimestamp: nowMs,
       pausedAt: null,
-      durationSeconds: remainingSeconds,
+      durationSeconds: isStopwatch ? 0 : remainingSeconds,
     } );
 
     await storage.saveTimerState( get() );
-    void scheduleSessionNotification( remainingSeconds ).then( ( scheduledId ) => {
-      if ( get().status === 'running' && get().startTimestamp === nowMs ) {
-        notificationId = scheduledId;
-      } else if ( scheduledId ) {
-        import( 'expo-notifications' ).then( ( Notifications ) =>
-          Notifications.cancelScheduledNotificationAsync( scheduledId )
-        ).catch( ( error: unknown ) => {
-          console.warn( '[Timer] Could not cancel stale notification:', error );
-        } );
-      }
-    } );
+    if ( !isStopwatch && remainingSeconds > 0 ) {
+      void scheduleSessionNotification( remainingSeconds ).then( ( scheduledId ) => {
+        if ( get().status === 'running' && get().startTimestamp === nowMs ) {
+          notificationId = scheduledId;
+        } else if ( scheduledId ) {
+          import( 'expo-notifications' ).then( ( Notifications ) =>
+            Notifications.cancelScheduledNotificationAsync( scheduledId )
+          ).catch( ( error: unknown ) => {
+            console.warn( '[Timer] Could not cancel stale notification:', error );
+          } );
+        }
+      } );
+    }
     startHeartbeat();
+  },
+
+  extendSession: async ( extraMinutes: number = 5 ) => {
+    const { status, mode, isBreak, durationSeconds, remainingSeconds, startTimestamp, strictFocusEnabled } = get();
+    if ( ( status !== 'running' && status !== 'paused' ) || isBreak || mode === 'stopwatch' ) return;
+    const extraSecs = Math.max( 60, Math.round( extraMinutes * 60 ) );
+    const nextDuration = durationSeconds + extraSecs;
+    const nextRemaining = remainingSeconds + extraSecs;
+    set( {
+      durationSeconds: nextDuration,
+      remainingSeconds: nextRemaining,
+    } );
+    if ( status === 'running' && startTimestamp ) {
+      cancelSessionNotification();
+      const remainingFromStart = Math.max( 1, nextDuration - calculateElapsedSeconds( startTimestamp ) );
+      if ( strictFocusEnabled ) {
+        setStrictFocusUntil( startTimestamp + nextDuration * 1000 );
+      }
+      void scheduleSessionNotification( remainingFromStart ).then( ( scheduledId ) => {
+        if ( get().status === 'running' ) notificationId = scheduledId;
+      } );
+    }
+    await storage.saveTimerState( get() );
   },
 
   resetTimer: async () => {
@@ -401,13 +472,14 @@ export const useTimerStore = create<TimerStoreState>( ( set, get ) => ( {
     cancelSessionNotification();
 
     const cfg = FOCUS_MODES.find( ( m ) => m.id === mode );
-    const duration = ( cfg?.durationMinutes || 25 ) * 60;
+    const duration = mode === 'stopwatch' ? 0 : ( cfg?.durationMinutes || 25 ) * 60;
 
     set( {
       status: 'idle',
       userId: null,
       remainingSeconds: duration,
       durationSeconds: duration,
+      elapsedSeconds: 0,
       sessionStartedAt: null,
       accumulatedSeconds: 0,
       startTimestamp: null,
@@ -452,8 +524,12 @@ export const useTimerStore = create<TimerStoreState>( ( set, get ) => ( {
       const elapsedThisRun = startTimestamp ? calculateElapsedSeconds( startTimestamp, nowMs ) : 0;
       const elapsedSeconds = accumulatedSeconds + elapsedThisRun;
 
-      if ( elapsedSeconds >= MIN_SESSION_SECONDS ) {
-        // Preserve short sessions as well as full-length sessions.
+      if ( elapsedSeconds >= MIN_SESSION_SAVE_SECONDS ) {
+        if ( sessionId && mode !== 'stopwatch' ) {
+          void sessionRepository.recordInterruption( userId, sessionId, 'ended_early' ).catch( () => {} );
+        }
+        // Preserve short sessions (>= 1s) as well as full-length sessions.
+        const sessionType = mode === 'deep_work' ? 'deep_work' : mode === 'short_focus' ? 'short_focus' : 'focus';
         const sessionData: FocusSession = {
           id: sessionId || Crypto.randomUUID(),
           user_id: userId,
@@ -463,15 +539,23 @@ export const useTimerStore = create<TimerStoreState>( ( set, get ) => ( {
           end_time: new Date( nowMs ).toISOString(),
           duration_seconds: elapsedSeconds,
           status: 'completed',
-          session_type: 'focus',
+          session_type: sessionType,
           focus_mode: mode,
           productivity_rating: 4,
           notes: notes || null,
           created_at: new Date().toISOString(),
         };
 
+        const settings = useSettingsStore.getState();
+        const nextCycles = elapsedSeconds >= 60 ? get().completedCycles + 1 : get().completedCycles;
+        const nextBreakMinutes = nextCycles > 0 && nextCycles % settings.longBreakInterval === 0
+          ? settings.defaultLongBreakMinutes
+          : settings.defaultShortBreakMinutes;
+
         set( {
           userId: null,
+          completedCycles: nextCycles,
+          recommendedBreakMinutes: nextBreakMinutes,
           completedSessionData: sessionData,
           reflectionModalVisible: true,
         } );
@@ -483,15 +567,17 @@ export const useTimerStore = create<TimerStoreState>( ( set, get ) => ( {
         ).catch( ( error: unknown ) => {
           console.error( '[Timer] Could not save completed session:', error );
         } );
+        void checkAutoHabits( userId );
       }
 
       const cfg = FOCUS_MODES.find( ( m ) => m.id === mode );
-      const defaultDur = ( cfg?.durationMinutes || 25 ) * 60;
+      const defaultDur = mode === 'stopwatch' ? 0 : ( cfg?.durationMinutes || 25 ) * 60;
 
       set( {
         status: 'idle',
         remainingSeconds: defaultDur,
         durationSeconds: defaultDur,
+        elapsedSeconds: 0,
         sessionStartedAt: null,
         accumulatedSeconds: 0,
         startTimestamp: null,
@@ -501,7 +587,7 @@ export const useTimerStore = create<TimerStoreState>( ( set, get ) => ( {
       } );
 
       await storage.clearTimerState();
-      if ( elapsedSeconds < MIN_SESSION_SECONDS && sessionId ) {
+      if ( elapsedSeconds < MIN_SESSION_SAVE_SECONDS && sessionId ) {
         await sessionRepository.delete( userId, sessionId );
       }
     } finally {
@@ -562,7 +648,11 @@ export const useTimerStore = create<TimerStoreState>( ( set, get ) => ( {
   },
 
   dismissReflectionModal: () => {
-    set( { reflectionModalVisible: false, completedSessionData: null } );
+    set( ( state ) => ( {
+      reflectionModalVisible: false,
+      completedSessionData: null,
+      status: state.status === 'completed' ? 'idle' : state.status,
+    } ) );
   },
 
   submitReflection: async ( rating: number, accomplishment: string, distractions: string ) => {
@@ -577,7 +667,11 @@ export const useTimerStore = create<TimerStoreState>( ( set, get ) => ( {
         distractions
       );
     }
-    set( { reflectionModalVisible: false, completedSessionData: null } );
+    set( ( state ) => ( {
+      reflectionModalVisible: false,
+      completedSessionData: null,
+      status: state.status === 'completed' ? 'idle' : state.status,
+    } ) );
   },
 
   tick: () => {
@@ -587,6 +681,11 @@ export const useTimerStore = create<TimerStoreState>( ( set, get ) => ( {
 
     const activeElapsedSeconds = calculateElapsedSeconds( startTimestamp );
     const totalElapsedSeconds = getCurrentSessionElapsedSeconds( { accumulatedSeconds, startTimestamp } );
+    if ( mode === 'stopwatch' && !isBreak ) {
+      set( { elapsedSeconds: totalElapsedSeconds } );
+      return;
+    }
+
     const remaining = Math.max( 0, durationSeconds - activeElapsedSeconds );
 
     if ( remaining === 0 ) {
@@ -603,6 +702,7 @@ export const useTimerStore = create<TimerStoreState>( ( set, get ) => ( {
       if ( !isBreak ) {
         // Complete the focus session
         const { sessionId, selectedSubjectId, selectedTaskId, mode, notes } = get();
+        const sessionType = mode === 'deep_work' ? 'deep_work' : mode === 'short_focus' ? 'short_focus' : 'focus';
         const sessionData: FocusSession = {
           id: sessionId || Crypto.randomUUID(),
           user_id: userId || 'guest_user',
@@ -612,23 +712,47 @@ export const useTimerStore = create<TimerStoreState>( ( set, get ) => ( {
           end_time: new Date().toISOString(),
           duration_seconds: totalElapsedSeconds,
           status: 'completed',
-          session_type: 'focus',
+          session_type: sessionType,
           focus_mode: mode,
           productivity_rating: 5,
           notes: notes || null,
           created_at: new Date().toISOString(),
         };
 
+        const settings = useSettingsStore.getState();
+        const nextCycles = get().completedCycles + 1;
+        const nextBreakMinutes = nextCycles % settings.longBreakInterval === 0
+          ? settings.defaultLongBreakMinutes
+          : settings.defaultShortBreakMinutes;
+
+        const cfg = FOCUS_MODES.find( ( focusMode ) => focusMode.id === mode );
+        const nextDefaultDuration = mode === 'pomodoro'
+          ? settings.defaultFocusMinutes * 60
+          : ( cfg?.durationMinutes || 25 ) * 60;
+        const dailyGoalMinutes = useAuthStore.getState().user?.daily_goal_minutes ?? 120;
+
         set( {
-          status: 'completed',
-          remainingSeconds: 0,
+          status: 'idle',
+          remainingSeconds: nextDefaultDuration,
+          durationSeconds: nextDefaultDuration,
+          elapsedSeconds: 0,
+          sessionStartedAt: null,
+          accumulatedSeconds: 0,
+          startTimestamp: null,
+          sessionId: null,
+          isBreak: false,
+          notes: '',
+          completedCycles: nextCycles,
+          recommendedBreakMinutes: nextBreakMinutes,
           completedSessionData: sessionData,
           reflectionModalVisible: true,
         } );
+        void useStudyStore.getState().onSessionCompleted( sessionData, dailyGoalMinutes );
         void activeSessionPersistence.then( () => sessionRepository.saveCompletedSession(
           sessionData,
-          useAuthStore.getState().user?.daily_goal_minutes ?? 120
+          dailyGoalMinutes
         ) )
+          .then( () => checkAutoHabits( sessionData.user_id ) )
           .catch( ( error: unknown ) => {
             console.error( '[Timer] Could not save completed session:', error );
           } )
@@ -636,13 +760,19 @@ export const useTimerStore = create<TimerStoreState>( ( set, get ) => ( {
             sessionCompletionInFlight = false;
           } );
       } else {
+        const settings = useSettingsStore.getState();
         const cfg = FOCUS_MODES.find( ( focusMode ) => focusMode.id === mode );
-        const nextDuration = ( cfg?.durationMinutes || 25 ) * 60;
+        const nextDuration = mode === 'stopwatch'
+          ? 0
+          : mode === 'pomodoro'
+            ? settings.defaultFocusMinutes * 60
+            : ( cfg?.durationMinutes || 25 ) * 60;
         set( {
           status: 'idle',
           isBreak: false,
           remainingSeconds: nextDuration,
           durationSeconds: nextDuration,
+          elapsedSeconds: 0,
           startTimestamp: null,
         } );
       }
@@ -651,13 +781,12 @@ export const useTimerStore = create<TimerStoreState>( ( set, get ) => ( {
         console.error( '[Timer] Could not clear completed timer state:', error );
       } );
     } else {
-      set( { remainingSeconds: remaining } );
+      set( { remainingSeconds: remaining, elapsedSeconds: totalElapsedSeconds } );
     }
   },
 
   handleAppStateChange: ( nextState: AppStateStatus ) => {
     if ( nextState === 'active' ) {
-      interruptionRecordedForBackground = false;
       const { status, startTimestamp, durationSeconds } = get();
       if ( ( status === 'running' || status === 'break' ) && startTimestamp ) {
         const elapsed = calculateElapsedSeconds( startTimestamp );
@@ -670,21 +799,43 @@ export const useTimerStore = create<TimerStoreState>( ( set, get ) => ( {
       }
       return;
     }
-
-    const { status, userId, sessionId } = get();
-    if (
-      !interruptionRecordedForBackground &&
-      status === 'running' &&
-      userId &&
-      sessionId
-    ) {
-      interruptionRecordedForBackground = true;
-      void sessionRepository.recordInterruption( userId, sessionId, 'app_backgrounded' ).catch( ( error: unknown ) => {
-        console.error( '[Timer] Could not record focus interruption:', error );
-      } );
-    }
   },
 } ) );
+
+async function checkAutoHabits( userId: string ): Promise<void> {
+  try {
+    const [ { habitRepository }, { getCurrentLocalDate }, { getLocalSessionsForDate } ] = await Promise.all( [
+      import( '../repositories/habitRepository' ),
+      import( '../utils/dateUtils' ),
+      import( '../database/localDb' ),
+    ] );
+    const todaySessions = await getLocalSessionsForDate( userId, getCurrentLocalDate() );
+    const focusMinutesToday = Math.round( todaySessions.reduce( ( s, x ) => s + ( x.duration_seconds || 0 ), 0 ) / 60 );
+    await habitRepository.markCompletedIfEligible( userId, { focusMinutesToday } );
+  } catch { }
+}
+
+async function syncAndroidBlockingRules( userId: string ): Promise<void> {
+  try {
+    const { wellbeingRepository } = await import( '../repositories/wellbeingRepository' );
+    const [ blocked, schedules ] = await Promise.all( [
+      wellbeingRepository.getBlockedApps( userId ),
+      wellbeingRepository.getSchedules( userId ),
+    ] );
+    const activePackages = blocked.filter( ( a ) => a.is_active ).map( ( a ) => a.package_name );
+    const dailyLimits = Object.fromEntries(
+      blocked
+        .filter( ( a ) => a.is_active && a.daily_limit_minutes != null )
+        .map( ( a ) => [ a.package_name, a.daily_limit_minutes! ] )
+    );
+    const temporaryBlocks = Object.fromEntries(
+      blocked
+        .filter( ( a ) => a.is_active && a.temporary_until != null && a.temporary_until > Date.now() )
+        .map( ( a ) => [ a.package_name, a.temporary_until! ] )
+    );
+    setBlockingRules( activePackages, schedules, dailyLimits, temporaryBlocks );
+  } catch { }
+}
 
 function getCurrentSessionElapsedSeconds( state: Pick< TimerState, 'accumulatedSeconds' | 'startTimestamp' > ): number {
   if ( !state.startTimestamp ) return state.accumulatedSeconds;

@@ -1,7 +1,9 @@
 import { z } from 'zod';
 import {
+	getLocalSessionStatus,
 	getPendingSyncQueue,
 	markLocalSessionSynced,
+	pruneOrphanedInterruptionSyncItems,
 	recordSyncFailure,
 	removeSyncQueueItem,
 	retryBlockedSyncChanges,
@@ -36,7 +38,7 @@ const focusSessionSchema = z.object( {
 	duration_seconds: z.number().int().nonnegative().nullable(),
 	status: z.enum( [ 'active', 'completed', 'cancelled', 'interrupted' ] ),
 	session_type: z.enum( [ 'focus', 'break', 'deep_work', 'short_focus' ] ),
-	focus_mode: z.enum( [ 'pomodoro', 'deep_work', 'short_focus', 'long_focus', 'custom' ] ),
+	focus_mode: z.enum( [ 'pomodoro', 'deep_work', 'short_focus', 'long_focus', 'countdown', 'stopwatch', 'custom' ] ),
 	productivity_rating: z.number().int().min( 1 ).max( 5 ).nullable(),
 	notes: z.string().nullable(),
 	accomplishment: z.string().nullable().optional(),
@@ -130,10 +132,12 @@ const flashcardSchema = z.object( {
 	question: z.string().min( 1 ).max( 5000 ),
 	answer: z.string().min( 1 ).max( 10000 ),
 	due_at: z.string(),
-	interval_days: z.union( [ z.literal( 1 ), z.literal( 3 ), z.literal( 7 ), z.literal( 14 ), z.literal( 30 ) ] ),
+	interval_days: z.number().int().positive().max(36500),
 	correct_count: z.number().int().nonnegative(),
 	incorrect_count: z.number().int().nonnegative(),
 	is_difficult: z.boolean(),
+	repetitions: z.number().int().nonnegative().nullable().optional(),
+	ease_factor: z.number().min(1.3).nullable().optional(),
 	created_at: z.string(),
 	updated_at: z.string(),
 } );
@@ -153,10 +157,11 @@ const appRestrictionSchema = z.object( {
 	user_id: z.string().uuid(),
 	package_name: z.string().min( 1 ).max( 255 ),
 	label: z.string().min( 1 ),
-	category: z.enum( [ 'social', 'games', 'entertainment', 'custom' ] ),
+	category: z.enum( [ 'social', 'games', 'entertainment', 'video', 'browsing', 'custom' ] ),
 	is_active: z.boolean(),
 	daily_limit_minutes: z.number().int().positive().nullable(),
 	temporary_until: z.number().int().nullable(),
+	is_deleted: z.boolean().optional(),
 	created_at: z.string(),
 	updated_at: z.string(),
 } );
@@ -170,6 +175,7 @@ const restrictionScheduleSchema = z.object( {
 	days: z.array( z.number().int().min( 0 ).max( 6 ) ),
 	package_names: z.array( z.string().min( 1 ) ),
 	enabled: z.boolean(),
+	is_deleted: z.boolean().optional(),
 	timezone: z.string().min( 1 ),
 	created_at: z.string(),
 	updated_at: z.string(),
@@ -293,12 +299,18 @@ function isTransientSyncError( error: unknown ): boolean {
 	return true;
 }
 
+const syncInFlightByUser = new Map<string, Promise<void>>();
+
 export async function syncPendingChanges(
 	userId: string,
 	checkSchemaBeforeRetry = false,
 	includeDelayed = false
 ): Promise<void> {
 	if ( !isSupabaseConfigured || !isUuid( userId ) ) return;
+	const existingSync = syncInFlightByUser.get( userId );
+	if ( existingSync ) return existingSync;
+
+	const run = ( async () => {
 	if ( isPublicSchemaMissing() && !checkSchemaBeforeRetry ) return;
 
 	if ( checkSchemaBeforeRetry || isPublicSchemaMissing() ) {
@@ -312,6 +324,7 @@ export async function syncPendingChanges(
 		await retryBlockedSyncChanges( userId );
 	}
 
+	await pruneOrphanedInterruptionSyncItems( userId );
 	const queue = await getPendingSyncQueue( userId, includeDelayed );
 	for ( const change of queue ) {
 		const payload = asRecord( change.payload );
@@ -328,6 +341,14 @@ export async function syncPendingChanges(
 			change.action === 'insert' &&
 			payload.status === 'active'
 		) continue;
+		if ( change.table_name === 'focus_interruptions' && typeof payload.session_id === 'string' ) {
+			const parentStatus = await getLocalSessionStatus( userId, payload.session_id );
+			if ( parentStatus === null || parentStatus === 'cancelled' ) {
+				await removeSyncQueueItem( change.id );
+				continue;
+			}
+			if ( parentStatus === 'active' ) continue;
+		}
 
 		try {
 			let error: { message: string } | null = null;
@@ -378,7 +399,14 @@ export async function syncPendingChanges(
 					for ( const field of [ 'name', 'color', 'icon', 'goal_minutes_per_week', 'updated_at' ] as const ) {
 						if ( field in payload ) updates[ field ] = payload[ field ];
 					}
-					( { error } = await supabase.from( 'subjects' ).update( updates ).eq( 'id', id ).eq( 'user_id', userId ) );
+					const res = await supabase.from( 'subjects' ).update( updates ).eq( 'id', id ).eq( 'user_id', userId ).select( 'id' ).maybeSingle();
+					error = res.error;
+					if ( !error && !res.data ) {
+						const parsed = subjectSchema.safeParse( payload );
+						if ( parsed.success ) {
+							( { error } = await supabase.from( 'subjects' ).upsert( parsed.data, { onConflict: 'id' } ) );
+						}
+					}
 				} else {
 					throw new Error( 'Invalid queued subject operation' );
 				}
@@ -397,11 +425,17 @@ export async function syncPendingChanges(
 						'accomplishment',
 						'distractions',
 						'task_id',
-						'updated_at',
 					] as const ) {
 						if ( field in payload ) updates[ field ] = payload[ field ];
 					}
-					( { error } = await supabase.from( 'focus_sessions' ).update( updates ).eq( 'id', id ).eq( 'user_id', userId ) );
+					const res = await supabase.from( 'focus_sessions' ).update( updates ).eq( 'id', id ).eq( 'user_id', userId ).select( 'id' ).maybeSingle();
+					error = res.error;
+					if ( !error && !res.data ) {
+						const parsed = focusSessionSchema.safeParse( payload );
+						if ( parsed.success ) {
+							( { error } = await supabase.from( 'focus_sessions' ).upsert( parsed.data, { onConflict: 'id' } ) );
+						}
+					}
 				} else {
 					throw new Error( 'Invalid queued session operation' );
 				}
@@ -453,16 +487,32 @@ export async function syncPendingChanges(
 			}
 			await removeSyncQueueItem( change.id );
 		} catch ( error ) {
+			const errMsg = getErrorMessage( error );
+			if (
+				change.table_name === 'focus_interruptions' &&
+				( errMsg.includes( '23503' ) || errMsg.includes( 'focus_interruptions_user_session_fkey' ) )
+			) {
+				await removeSyncQueueItem( change.id );
+				continue;
+			}
 			const schemaUnavailable = reportPublicSchemaError( error );
 			const retryable = isTransientSyncError( error );
 			if ( !schemaUnavailable ) {
 				console.error(
 					`[Supabase Sync] ${ retryable ? 'Retryable' : 'Blocked' } queued change failed for ${ change.table_name }:`,
-					getErrorMessage( error )
+					errMsg
 				);
 			}
-			await recordSyncFailure( change.id, getErrorMessage( error ), retryable );
+			await recordSyncFailure( change.id, errMsg, retryable );
 			if ( schemaUnavailable ) return;
 		}
+	}
+	} )();
+
+	syncInFlightByUser.set( userId, run );
+	try {
+		await run;
+	} finally {
+		syncInFlightByUser.delete( userId );
 	}
 }

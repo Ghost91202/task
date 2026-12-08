@@ -39,10 +39,12 @@ interface StudyState {
   onTaskToggled: ( taskId: string, completed: boolean, userId: string ) => Promise<void>;
   checkDateRollover: ( userId: string, dailyGoalMinutes?: number ) => Promise<boolean>;
   setSyncState: ( state: SyncState, pendingCount?: number, blockedCount?: number ) => void;
+  reset: () => void;
 }
 
 let appStateSubscription: { remove: () => void } | null = null;
 let rolloverCheckInterval: ReturnType<typeof setInterval> | null = null;
+let activeInitOwner: string | null = null;
 
 export const useStudyStore = create<StudyState>( ( set, get ) => ( {
   activeDateKey: getCurrentLocalDate(),
@@ -73,6 +75,16 @@ export const useStudyStore = create<StudyState>( ( set, get ) => ( {
   },
 
   init: async ( userId: string, dailyGoalMinutes: number = 120 ) => {
+    if ( activeInitOwner !== userId ) {
+      appStateSubscription?.remove();
+      appStateSubscription = null;
+      if ( rolloverCheckInterval ) {
+        clearInterval( rolloverCheckInterval );
+        rolloverCheckInterval = null;
+      }
+      activeInitOwner = userId;
+    }
+
     // 1. Initial quick load from local SQLite
     await get().refreshDashboard( userId, dailyGoalMinutes );
 
@@ -92,6 +104,36 @@ export const useStudyStore = create<StudyState>( ( set, get ) => ( {
         void get().checkDateRollover( userId, dailyGoalMinutes );
       }, 60000 );
     }
+  },
+
+  reset: () => {
+    appStateSubscription?.remove();
+    appStateSubscription = null;
+    if ( rolloverCheckInterval ) {
+      clearInterval( rolloverCheckInterval );
+      rolloverCheckInterval = null;
+    }
+    activeInitOwner = null;
+    set( {
+      activeDateKey: getCurrentLocalDate(),
+      todayFocusSeconds: 0,
+      todaySessions: [],
+      todayCompletedCount: 0,
+      todayMinutes: 0,
+      progressRatio: 0,
+      currentStreak: 0,
+      longestStreak: 0,
+      weeklyData: [],
+      analyticsSummary: null,
+      recommendedTask: null,
+      pendingTasksCount: 0,
+      dueFlashcardsCount: 0,
+      upcomingExamsCount: 0,
+      pendingQueueCount: 0,
+      blockedQueueCount: 0,
+      syncState: 'synced',
+      lastUpdated: Date.now(),
+    } );
   },
 
   checkDateRollover: async ( userId: string, dailyGoalMinutes: number = 120 ): Promise<boolean> => {

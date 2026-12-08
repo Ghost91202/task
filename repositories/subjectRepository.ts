@@ -3,6 +3,7 @@ import { isSupabaseConfigured, supabase } from '../services/supabase/client';
 import {
   getDb,
   getLocalSubjects,
+  deduplicateLocalSubjects,
   getQueuedRecordActions,
   insertLocalSubject,
   deleteLocalSubject,
@@ -13,35 +14,47 @@ import type { Subject, CreateSubjectPayload } from '../types';
 import { isUuid } from '../utils/idUtils';
 import { isPublicSchemaMissing, reportPublicSchemaError } from '../services/supabase/schemaStatus';
 
+const getAllInFlight = new Map<string, Promise<Subject[]>>();
+
 export const subjectRepository = {
   async getAll( userId: string, forceCloudSync: boolean = false ): Promise<Subject[]> {
-    const local = await getLocalSubjects( userId );
+    const key = `${ userId }:${ forceCloudSync ? 'force' : 'local' }`;
+    const pending = getAllInFlight.get( key );
+    if ( pending ) return pending;
 
-    // Local-first: Return immediately if local subjects exist
-    if ( local.length > 0 && !forceCloudSync ) {
-      if ( isSupabaseConfigured && isUuid( userId ) && !isPublicSchemaMissing() ) {
-        void this.fetchAndCacheRemote( userId ).catch( () => {} );
-      }
-      return local;
-    }
+    const promise = ( async () => {
+      await deduplicateLocalSubjects( userId );
+      const local = await getLocalSubjects( userId );
 
-    if ( isSupabaseConfigured && isUuid( userId ) && !isPublicSchemaMissing() ) {
-      const remote = await this.fetchAndCacheRemote( userId );
-      if ( !remote ) return local;
-      const queuedActions = await getQueuedRecordActions( 'subjects', userId );
-      const merged = new Map( remote.map( ( subject ) => [ subject.id, subject ] ) );
-      for ( const subject of local ) {
-        if ( queuedActions.some( ( queued ) => queued.recordId === subject.id && queued.action !== 'delete' ) ) {
-          merged.set( subject.id, subject );
+      // Local-first: Return immediately if local subjects exist
+      if ( local.length > 0 && !forceCloudSync ) {
+        if ( isSupabaseConfigured && isUuid( userId ) && !isPublicSchemaMissing() ) {
+          void this.fetchAndCacheRemote( userId ).catch( () => {} );
         }
+        return local;
       }
-      for ( const queued of queuedActions ) {
-        if ( queued.action === 'delete' ) merged.delete( queued.recordId );
-      }
-      return Array.from( merged.values() );
-    }
 
-    if ( isUuid( userId ) ) return local;
+      if ( isSupabaseConfigured && isUuid( userId ) && !isPublicSchemaMissing() ) {
+        const remote = await this.fetchAndCacheRemote( userId );
+        if ( !remote ) return local;
+        const queuedActions = await getQueuedRecordActions( 'subjects', userId );
+        const merged = new Map( remote.map( ( subject ) => [ subject.id, subject ] ) );
+        for ( const subject of local ) {
+          if ( queuedActions.some( ( queued ) => queued.recordId === subject.id && queued.action !== 'delete' ) ) {
+            merged.set( subject.id, subject );
+          }
+        }
+        for ( const queued of queuedActions ) {
+          if ( queued.action === 'delete' ) merged.delete( queued.recordId );
+        }
+        return Array.from( merged.values() );
+      }
+
+      if ( isUuid( userId ) ) return local;
+
+      // Re-check local in case another call seeded while we waited
+      const rechecked = await getLocalSubjects( userId );
+      if ( rechecked.length > 0 ) return rechecked;
 
       // Guest profiles have no cloud trigger to create their starter subjects.
       const defaultStarter: Subject[] = [
@@ -91,10 +104,18 @@ export const subjectRepository = {
         },
       ];
 
-    for ( const s of defaultStarter ) {
-      await insertLocalSubject( s );
+      for ( const s of defaultStarter ) {
+        await insertLocalSubject( s );
+      }
+      return defaultStarter;
+    } )();
+
+    getAllInFlight.set( key, promise );
+    try {
+      return await promise;
+    } finally {
+      getAllInFlight.delete( key );
     }
-    return defaultStarter;
   },
 
   async getById( userId: string, subjectId: string ): Promise<Subject | null> {

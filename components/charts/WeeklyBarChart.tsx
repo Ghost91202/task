@@ -1,14 +1,18 @@
+import {AppText as Text} from '../ui/AppText';
 import React from 'react';
-import { View, Text, StyleSheet } from 'react-native';
+import { View, StyleSheet } from 'react-native';
 import { useSettingsStore } from '../../stores/settingsStore';
 import type { WeeklyData } from '../../types';
 import { Typography } from '../../theme/typography';
 import { BorderRadius, Spacing } from '../../theme/spacing';
 import { formatMinutes } from '../../utils/timeUtils';
 
+import { getCurrentLocalDate } from '../../utils/dateUtils';
+
 interface WeeklyBarChartProps {
   data: WeeklyData[];
   targetMinutesPerDay?: number;
+  showTargetLine?: boolean;
 }
 
 const MAX_BAR_HEIGHT = 130;
@@ -16,35 +20,39 @@ const MAX_BAR_HEIGHT = 130;
 export const WeeklyBarChart: React.FC<WeeklyBarChartProps> = ( {
   data,
   targetMinutesPerDay = 120,
+  showTargetLine = true,
 } ) => {
   const { colors } = useSettingsStore();
+  const todayKey = getCurrentLocalDate();
 
-  const maxMinutes = Math.max( ...data.map( ( d ) => d.minutes ), targetMinutesPerDay, 60 );
+  const maxMinutes = Math.max( ...data.map( ( d ) => d.minutes ), showTargetLine ? targetMinutesPerDay : 0, 60 );
 
   return (
     <View style={styles.container}>
       {/* Target reference line */}
       <View style={styles.chartArea}>
-        <View
-          style={[
-            styles.targetLine,
-            {
-              bottom: ( targetMinutesPerDay / maxMinutes ) * MAX_BAR_HEIGHT,
-              borderColor: colors.border,
-            },
-          ]}
-        >
-          <Text style={[ styles.targetLabel, { color: colors.textTertiary } ]}>
-            Goal {formatMinutes( targetMinutesPerDay )}
-          </Text>
-        </View>
+        {showTargetLine && (
+          <View
+            style={[
+              styles.targetLine,
+              {
+                bottom: ( targetMinutesPerDay / maxMinutes ) * MAX_BAR_HEIGHT,
+                borderColor: colors.border,
+              },
+            ]}
+          >
+            <Text style={[ styles.targetLabel, { color: colors.textTertiary } ]}>
+              Goal {formatMinutes( targetMinutesPerDay )}
+            </Text>
+          </View>
+        )}
 
         {/* Bars */}
         <View style={styles.barsContainer}>
-          {data.map( ( item, idx ) => {
-            const barHeight = Math.max( 4, ( item.minutes / maxMinutes ) * MAX_BAR_HEIGHT );
-            const isGoalMet = item.minutes >= targetMinutesPerDay;
-            const isToday = idx === data.length - 1;
+          {data.map( ( item ) => {
+            const barHeight = item.minutes > 0 ? Math.max( 4, ( item.minutes / maxMinutes ) * MAX_BAR_HEIGHT ) : 0;
+            const isGoalMet = showTargetLine && item.minutes >= targetMinutesPerDay;
+            const isToday = item.date === todayKey;
 
             return (
               <View key={item.date} style={styles.barColumn}>

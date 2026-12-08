@@ -1,130 +1,205 @@
-import React from 'react';
-import { View, Text, StyleSheet, Dimensions } from 'react-native';
+import { AppText as Text } from '../ui/AppText';
+import React, { useEffect } from 'react';
+import { View, StyleSheet, useWindowDimensions } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
-import { useSettingsStore } from '../../stores/settingsStore';
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  withRepeat,
+  withSequence,
+  withTiming,
+} from 'react-native-reanimated';
+import { useSettingsStore, type TimerAppearance } from '../../stores/settingsStore';
 import { formatSeconds } from '../../utils/timeUtils';
 import { Typography } from '../../theme/typography';
-import { Spacing } from '../../theme/spacing';
+import { BorderRadius, Spacing } from '../../theme/spacing';
 
 interface CircularTimerProps {
   remainingSeconds: number;
   totalDurationSeconds: number;
+  elapsedSeconds?: number;
+  isStopwatch?: boolean;
   status: 'idle' | 'running' | 'paused' | 'break' | 'completed';
   isBreak?: boolean;
   subjectName?: string;
   subjectColor?: string;
+  appearance?: TimerAppearance;
 }
 
-const { width } = Dimensions.get('window');
-const TIMER_SIZE = Math.min(width - 64, 300);
 const STROKE_WIDTH = 12;
-const RADIUS = (TIMER_SIZE - STROKE_WIDTH) / 2;
-const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 
-export const CircularTimer: React.FC<CircularTimerProps> = ({
+export const CircularTimer: React.FC<CircularTimerProps> = ( {
   remainingSeconds,
   totalDurationSeconds,
+  elapsedSeconds = 0,
+  isStopwatch = false,
   status,
   isBreak = false,
   subjectName,
   subjectColor,
-}) => {
-  const { colors } = useSettingsStore();
+  appearance,
+} ) => {
+  const { width, height } = useWindowDimensions();
+  const { colors, timerAppearance, motionProfile, reducedMotion, systemReducedMotion } = useSettingsStore();
+  const effectiveAppearance = appearance ?? timerAppearance;
 
-  const progress =
-    totalDurationSeconds > 0
-      ? (totalDurationSeconds - remainingSeconds) / totalDurationSeconds
+  const maxForHeight = height < 790 ? 196 : 264;
+  const timerSize = Math.min( Math.max( 186, width - 96 ), maxForHeight );
+  const radius = ( timerSize - STROKE_WIDTH ) / 2;
+  const circumference = 2 * Math.PI * radius;
+
+  const displaySeconds = isStopwatch ? elapsedSeconds : remainingSeconds;
+  const progress = isStopwatch
+    ? ( ( elapsedSeconds % 3600 ) / 3600 )
+    : totalDurationSeconds > 0
+      ? ( totalDurationSeconds - remainingSeconds ) / totalDurationSeconds
       : 0;
-  const strokeDashoffset = CIRCUMFERENCE - Math.min(1, Math.max(0, progress)) * CIRCUMFERENCE;
+  const clamped = Math.min( 1, Math.max( 0, progress ) );
+  const strokeDashoffset = circumference - clamped * circumference;
 
-  const ringColor = isBreak ? colors.breakRing : (subjectColor || colors.timerRing);
+  const ringColor = isBreak ? colors.breakRing : ( subjectColor || colors.timerRing );
   const ringBgColor = isBreak ? colors.breakRingBg : colors.timerRingBg;
 
+  const breatheScale = useSharedValue( 1 );
+  const shouldBreathe =
+    status === 'running' &&
+    !isBreak &&
+    !reducedMotion &&
+    !systemReducedMotion &&
+    motionProfile !== 'minimal';
+
+  useEffect( () => {
+    if ( shouldBreathe ) {
+      breatheScale.value = withRepeat(
+        withSequence(
+          withTiming( 1.02, { duration: 2400 } ),
+          withTiming( 1.0, { duration: 2400 } )
+        ),
+        -1,
+        true
+      );
+    } else {
+      breatheScale.value = withTiming( 1, { duration: 200 } );
+    }
+  }, [ breatheScale, shouldBreathe ] );
+
+  const animatedContainerStyle = useAnimatedStyle( () => ( {
+    transform: [ { scale: breatheScale.value } ],
+  } ) );
+
   const getStatusText = (): string => {
-    if (isBreak) return 'REST & RECHARGE';
-    switch (status) {
+    if ( isBreak ) return 'REST & RECHARGE';
+    switch ( status ) {
       case 'running':
-        return 'DEEP FOCUS';
+        return isStopwatch ? 'STOPWATCH ACTIVE' : 'DEEP FOCUS';
       case 'paused':
         return 'SESSION PAUSED';
       case 'completed':
         return 'SESSION COMPLETE';
       default:
-        return 'READY TO FOCUS';
+        return isStopwatch ? 'READY TO COUNT UP' : 'READY TO FOCUS';
     }
   };
 
+  const subjectChip = subjectName ? (
+    <View
+      style={[
+        styles.subjectPill,
+        { backgroundColor: colors.accentLight },
+      ]}
+    >
+      <View
+        style={[
+          styles.subjectDot,
+          { backgroundColor: subjectColor || colors.accent },
+        ]}
+      />
+      <Text
+        style={[
+          styles.subjectText,
+          { color: colors.accent },
+        ]}
+        numberOfLines={1}
+      >
+        {subjectName}
+      </Text>
+    </View>
+  ) : null;
+
+  if ( effectiveAppearance === 'minimal' ) {
+    return (
+      <View style={styles.minimalContainer}>
+        {subjectChip}
+        <Text style={[ styles.minimalDigits, { color: colors.text } ]}>
+          {formatSeconds( displaySeconds )}
+        </Text>
+        <Text style={[ styles.statusText, { color: colors.textSecondary } ]}>
+          {getStatusText()}
+        </Text>
+      </View>
+    );
+  }
+
+  if ( effectiveAppearance === 'progress_bar' ) {
+    return (
+      <View style={[ styles.barCard, { backgroundColor: colors.surface, borderColor: colors.borderSubtle } ]}>
+        {subjectChip}
+        <Text style={[ styles.minimalDigits, { color: colors.text } ]}>
+          {formatSeconds( displaySeconds )}
+        </Text>
+        <View style={[ styles.linearTrack, { backgroundColor: ringBgColor } ]}>
+          <View style={[ styles.linearFill, { width: `${ clamped * 100 }%`, backgroundColor: ringColor } ]} />
+        </View>
+        <Text style={[ styles.statusText, { color: colors.textSecondary, marginTop: Spacing.md } ]}>
+          {getStatusText()}
+        </Text>
+      </View>
+    );
+  }
+
   return (
-    <View style={styles.container}>
-      <Svg width={TIMER_SIZE} height={TIMER_SIZE}>
-        {/* Background Track */}
+    <Animated.View style={[ styles.container, animatedContainerStyle ]}>
+      <Svg width={timerSize} height={timerSize}>
         <Circle
-          cx={TIMER_SIZE / 2}
-          cy={TIMER_SIZE / 2}
-          r={RADIUS}
+          cx={timerSize / 2}
+          cy={timerSize / 2}
+          r={radius}
           stroke={ringBgColor}
           strokeWidth={STROKE_WIDTH}
           fill="none"
         />
-        {/* Animated Progress Arc */}
         <Circle
-          cx={TIMER_SIZE / 2}
-          cy={TIMER_SIZE / 2}
-          r={RADIUS}
+          cx={timerSize / 2}
+          cy={timerSize / 2}
+          r={radius}
           stroke={ringColor}
           strokeWidth={STROKE_WIDTH}
-          strokeDasharray={`${CIRCUMFERENCE} ${CIRCUMFERENCE}`}
+          strokeDasharray={`${ circumference } ${ circumference }`}
           strokeDashoffset={strokeDashoffset}
           strokeLinecap="round"
           fill="none"
-          transform={`rotate(-90 ${TIMER_SIZE / 2} ${TIMER_SIZE / 2})`}
+          transform={`rotate(-90 ${ timerSize / 2 } ${ timerSize / 2 })`}
         />
       </Svg>
 
-      {/* Center content */}
       <View style={styles.centerContainer}>
-        {subjectName ? (
-          <View
-            style={[
-              styles.subjectPill,
-              { backgroundColor: subjectColor ? `${subjectColor}20` : colors.accentLight },
-            ]}
-          >
-            <View
-              style={[
-                styles.subjectDot,
-                { backgroundColor: subjectColor || colors.accent },
-              ]}
-            />
-            <Text
-              style={[
-                styles.subjectText,
-                { color: subjectColor || colors.accent },
-              ]}
-              numberOfLines={1}
-            >
-              {subjectName}
-            </Text>
-          </View>
-        ) : null}
-
-        <Text style={[styles.timerDigits, { color: colors.text }]}>
-          {formatSeconds(remainingSeconds)}
+        {subjectChip}
+        <Text style={[ styles.timerDigits, { color: colors.text } ]}>
+          {formatSeconds( displaySeconds )}
         </Text>
-
-        <Text style={[styles.statusText, { color: colors.textSecondary }]}>
+        <Text style={[ styles.statusText, { color: colors.textSecondary } ]}>
           {getStatusText()}
         </Text>
       </View>
-    </View>
+    </Animated.View>
   );
 };
 
-const styles = StyleSheet.create({
+const styles = StyleSheet.create( {
   container: {
     alignItems: 'center',
     justifyContent: 'center',
-    marginVertical: Spacing.xl,
+    marginVertical: Spacing.lg,
   },
   centerContainer: {
     position: 'absolute',
@@ -132,10 +207,41 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: Spacing.lg,
   },
-  timerDigits: {
-    fontSize: 54,
+  minimalContainer: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: Spacing[ '2xl' ],
+  },
+  minimalDigits: {
+    fontSize: 64,
     fontWeight: '300',
-    fontVariant: ['tabular-nums'],
+    fontVariant: [ 'tabular-nums' ],
+    letterSpacing: 2,
+    marginVertical: Spacing.xs,
+  },
+  barCard: {
+    width: '100%',
+    alignItems: 'center',
+    padding: Spacing.xl,
+    borderRadius: BorderRadius.xl,
+    borderWidth: 1,
+    marginVertical: Spacing.lg,
+  },
+  linearTrack: {
+    width: '100%',
+    height: 10,
+    borderRadius: BorderRadius.full,
+    overflow: 'hidden',
+    marginTop: Spacing.md,
+  },
+  linearFill: {
+    height: '100%',
+    borderRadius: BorderRadius.full,
+  },
+  timerDigits: {
+    fontSize: 52,
+    fontWeight: '300',
+    fontVariant: [ 'tabular-nums' ],
     letterSpacing: 2,
     marginVertical: Spacing.xs,
   },
@@ -164,4 +270,4 @@ const styles = StyleSheet.create({
     fontSize: Typography.fontSize.xs,
     fontWeight: '600',
   },
-});
+} );

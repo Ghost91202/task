@@ -6,7 +6,7 @@ import {
   getReportStart,
 } from "../utils/productivityReports.ts";
 import { calculateElapsedSeconds } from "../utils/timeUtils.ts";
-import { buildReminderSchedule } from "../utils/learningNotifications.ts";
+import { buildReminderSchedule } from "../utils/reminderSchedule.ts";
 import {
   getUsageLimitStatus,
   isRestrictionActiveAt,

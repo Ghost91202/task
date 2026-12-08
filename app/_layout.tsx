@@ -1,7 +1,6 @@
 import React, { useEffect } from 'react';
-import { ActivityIndicator, View } from 'react-native';
-import { Stack, useRouter, useSegments } from 'expo-router';
-import NetInfo from '@react-native-community/netinfo';
+import { ActivityIndicator, Platform, View } from 'react-native';
+import { Stack, useGlobalSearchParams, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -9,7 +8,9 @@ import { useAuthStore } from '../stores/authStore';
 import { useTimerStore } from '../stores/timerStore';
 import { useSettingsStore } from '../stores/settingsStore';
 import { useSubjectStore } from '../stores/subjectStore';
-import { syncPendingChanges } from '../services/supabase/syncService';
+import { syncManager } from '../services/sync/syncManager';
+import { realtimeSync } from '../services/supabase/realtimeSync';
+import { ToastHost } from '../components/ui/Toast';
 
 export default function RootLayout() {
   const initializeAuth = useAuthStore( ( state ) => state.initializeAuth );
@@ -21,14 +22,65 @@ export default function RootLayout() {
   const clearSubjects = useSubjectStore( ( state ) => state.clearSubjects );
   const loadPreferences = useSettingsStore( ( state ) => state.loadPreferences );
   const resolvedTheme = useSettingsStore( ( state ) => state.resolvedTheme );
+  const colors = useSettingsStore( ( state ) => state.colors );
+  const reducedMotion = useSettingsStore( ( state ) => state.reducedMotion );
+  const systemReducedMotion = useSettingsStore( ( state ) => state.systemReducedMotion );
+  const effectiveReducedMotion = reducedMotion || systemReducedMotion;
+  const notificationsEnabled = useSettingsStore(state => state.notificationsEnabled);
   const router = useRouter();
   const segments = useSegments();
+  const searchParams = useGlobalSearchParams<{ revisit?: string }>();
+  const isRevisitingOnboarding = searchParams.revisit === '1';
 
   useEffect( () => {
+    if ( Platform.OS === 'web' && typeof document !== 'undefined' ) {
+      document.title = 'Focus — Study & Digital Wellbeing';
+    }
+  }, [] );
+
+  useEffect( () => {
+    void import('../utils/deviceNotifications').then(m => m.configureNotifications()).catch(console.warn);
     void initializeAuth();
   }, [ initializeAuth ] );
 
   const activeUserId = user?.id ?? ( isGuest ? 'guest_user' : null );
+
+  useEffect(() => {
+    if (isLoading || Platform.OS === 'web') return;
+    let active = true;
+    void import('../utils/learningNotifications').then(async reminders => {
+      await reminders.cancelOtherLearningReminders(notificationsEnabled ? activeUserId : null);
+      if (active && activeUserId && notificationsEnabled) await reminders.refreshLearningReminders(activeUserId);
+    }).catch(console.warn);
+    return () => { active = false; };
+  }, [activeUserId, notificationsEnabled, isLoading]);
+
+  useEffect(() => {
+    if (!activeUserId || isLoading || Platform.OS === 'web') return;
+    let active = true;
+    let remove: (() => void) | undefined;
+    void import('expo-notifications').then(notifications => {
+      if (!active) return;
+      const navigate = (response: import('expo-notifications').NotificationResponse | null) => {
+        if (!response) return;
+        const data = response.notification.request.content.data ?? {};
+        notifications.clearLastNotificationResponse();
+        if (data.userId && data.userId !== activeUserId) return;
+        const section = data.kind === 'exam' ? 'exams' : data.kind === 'task' ? 'planner' : data.routine === 'review' ? 'cards' : null;
+        if (section) router.push({pathname: '/(tabs)/subjects', params: {section, opened: String(Date.now())}});
+        else if (data.routine === 'report' || data.routine === 'challenge') router.push('/(tabs)/stats');
+        else router.push('/(tabs)/timer');
+      };
+      const subscription = notifications.addNotificationResponseReceivedListener(navigate);
+      remove = () => subscription.remove();
+      navigate(notifications.getLastNotificationResponse());
+    }).catch(console.warn);
+    return () => { active = false; remove?.(); };
+  }, [activeUserId, isLoading, router]);
+  useEffect(() => {
+    if (!isLoading) void import('../components/learning/StudyReminders')
+      .then(m => m.restoreStudyReminders(activeUserId, notificationsEnabled)).catch(console.warn);
+  }, [activeUserId, notificationsEnabled, isLoading]);
 
   useEffect( () => {
     if ( !isLoading && activeUserId ) {
@@ -42,20 +94,18 @@ export default function RootLayout() {
 
 
   useEffect( () => {
-    if ( isLoading || isGuest || !user?.id ) return;
+    if ( isLoading || isGuest || !user?.id ) {
+      syncManager.stopAutoSync();
+      realtimeSync.unsubscribe();
+      return;
+    }
 
-    const sync = () => {
-      void syncPendingChanges( user.id ).catch( ( error ) => {
-        console.error( '[Supabase Sync] Queue processing failed:', error );
-      } );
+    syncManager.startAutoSync( user.id );
+    realtimeSync.subscribe( user.id );
+    return () => {
+      syncManager.stopAutoSync();
+      realtimeSync.unsubscribe();
     };
-
-    void syncPendingChanges( user.id, true ).catch( ( error ) => {
-      console.error( '[Supabase Sync] Could not prepare queued changes:', error );
-    } );
-    return NetInfo.addEventListener( ( state ) => {
-      if ( state.isConnected ) sync();
-    } );
   }, [ isGuest, isLoading, user?.id ] );
   useEffect( () => {
     if ( isLoading ) return;
@@ -74,11 +124,11 @@ export default function RootLayout() {
 
     if (
       ( user && !isGuest && isAuthRoute && !isPasswordResetRoute ) ||
-      ( ( user || isGuest ) && isOnboardingRoute )
+      ( ( user || isGuest ) && isOnboardingRoute && !isRevisitingOnboarding )
     ) {
       router.replace( '/(tabs)' );
     }
-  }, [ hasCompletedOnboarding, isGuest, isLoading, router, segments, user ] );
+  }, [ hasCompletedOnboarding, isGuest, isLoading, isRevisitingOnboarding, router, segments, user ] );
 
   useEffect( () => {
     if ( !isLoading ) {
@@ -88,20 +138,20 @@ export default function RootLayout() {
 
   if ( isLoading ) {
     return (
-      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-        <ActivityIndicator />
+      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.background }}>
+        <ActivityIndicator color={colors.accent} />
       </View>
     );
   }
 
   return (
     <SafeAreaProvider>
-      <GestureHandlerRootView style={{ flex: 1 }}>
+      <GestureHandlerRootView style={{ flex: 1, backgroundColor: colors.background }}>
         <StatusBar style={resolvedTheme === 'dark' ? 'light' : 'dark'} />
         <Stack
           screenOptions={{
             headerShown: false,
-            animation: 'fade',
+            animation: effectiveReducedMotion ? 'none' : 'fade',
           }}
         >
           <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
@@ -111,6 +161,7 @@ export default function RootLayout() {
           <Stack.Screen name="(auth)/forgot-password" options={{ headerShown: false }} />
           <Stack.Screen name="(auth)/reset-password" options={{ headerShown: false }} />
         </Stack>
+        <ToastHost />
       </GestureHandlerRootView>
     </SafeAreaProvider>
   );

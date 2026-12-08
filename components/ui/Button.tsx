@@ -1,7 +1,7 @@
+import {AppText as Text} from './AppText';
 import React from 'react';
 import {
   TouchableOpacity,
-  Text,
   StyleSheet,
   ActivityIndicator,
   type ViewStyle,
@@ -81,7 +81,7 @@ export const Button: React.FC<ButtonProps> = ( {
   const getTextColor = (): string => {
     switch ( variant ) {
       case 'primary':
-        return '#FFFFFF';
+        return colors.onAccent;
       case 'secondary':
         return colors.text;
       case 'outline':
@@ -100,7 +100,7 @@ export const Button: React.FC<ButtonProps> = ( {
       case 'md':
         return 48;
       case 'lg':
-        return 56;
+        return 54;
     }
   };
 
@@ -137,7 +137,8 @@ export const Button: React.FC<ButtonProps> = ( {
         styles.base,
         getContainerStyle(),
         {
-          height: getHeight(),
+          minHeight: getHeight(),
+          paddingVertical: 6,
           paddingHorizontal: getPaddingHorizontal(),
           opacity: disabled ? 0.45 : 1,
         },

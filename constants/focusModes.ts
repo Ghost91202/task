@@ -34,6 +34,22 @@ export const FOCUS_MODES: FocusModeConfig[] = [
     icon: '🎯',
   },
   {
+    id: 'countdown',
+    name: 'Countdown',
+    durationMinutes: 30,
+    breakMinutes: 5,
+    description: 'Focused countdown block',
+    icon: '⏳',
+  },
+  {
+    id: 'stopwatch',
+    name: 'Stopwatch',
+    durationMinutes: 0,
+    breakMinutes: 5,
+    description: 'Open-ended count-up focus session',
+    icon: '⏱️',
+  },
+  {
     id: 'custom',
     name: 'Custom',
     durationMinutes: 45,
@@ -43,11 +59,11 @@ export const FOCUS_MODES: FocusModeConfig[] = [
   },
 ];
 
-export const DURATION_OPTIONS = [15, 25, 45, 60, 90];
-export const BREAK_DURATION_OPTIONS = [5, 10, 15];
+export const DURATION_OPTIONS = [ 15, 25, 30, 45, 60, 90 ];
+export const BREAK_DURATION_OPTIONS = [ 5, 10, 15 ];
 
 export const SUBJECT_COLORS = [
-  '#4A7C59', // Forest Green
+  '#176B58', // Midnight Sage
   '#3B82F6', // Blue
   '#8B5CF6', // Purple
   '#EC4899', // Pink
@@ -61,10 +77,9 @@ export const SUBJECT_COLORS = [
 
 export const DEFAULT_SUBJECTS = [
   { name: 'Mathematics', color: '#3B82F6', icon: '📐' },
+  { name: 'Reading', color: '#10B981', icon: '📖' },
   { name: 'Computer Science', color: '#8B5CF6', icon: '💻' },
-  { name: 'Languages', color: '#EC4899', icon: '📚' },
-  { name: 'Science', color: '#10B981', icon: '🔬' },
-  { name: 'History', color: '#F59E0B', icon: '📜' },
+  { name: 'Deep Work', color: '#176B58', icon: '🔥' },
 ];
 
 export const SOUND_TRACKS: { id: SoundTrack; name: string; icon: string; description: string }[] = [

@@ -1,7 +1,7 @@
+import {AppText as Text} from './AppText';
 import React from 'react';
 import {
   View,
-  Text,
   TouchableOpacity,
   StyleSheet,
   ScrollView,
@@ -61,6 +61,8 @@ export function SegmentedControl<T extends string>( {
         return (
           <TouchableOpacity
             key={opt.id}
+            accessibilityRole="tab"
+            accessibilityState={{selected: isSelected}}
             activeOpacity={0.8}
             onPress={() => handleSelect( opt.id )}
             style={[
@@ -95,16 +97,16 @@ export function SegmentedControl<T extends string>( {
                   },
                 ]}
               >
-                <Text
-                  style={[
-                    styles.badgeText,
-                    {
-                      color: isSelected ? '#FFFFFF' : colors.textSecondary,
-                    },
-                  ]}
-                >
-                  {opt.badge}
-                </Text>
+                  <Text
+                    style={[
+                      styles.badgeText,
+                      {
+                        color: isSelected ? colors.onAccent : colors.textSecondary,
+                      },
+                    ]}
+                  >
+                    {opt.badge}
+                  </Text>
               </View>
             )}
           </TouchableOpacity>
@@ -144,8 +146,9 @@ const styles = StyleSheet.create( {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    minHeight: 44,
     paddingVertical: 8,
-    paddingHorizontal: 12,
+    paddingHorizontal: 8,
     borderRadius: BorderRadius.md,
   },
   segmentSelected: {
@@ -155,8 +158,9 @@ const styles = StyleSheet.create( {
     shadowRadius: 2,
   },
   label: {
-    fontSize: Typography.fontSize.sm,
+    fontSize: Typography.fontSize.xs,
     letterSpacing: 0.1,
+    textAlign: 'center',
   },
   badge: {
     marginLeft: 6,

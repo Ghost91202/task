@@ -1,13 +1,15 @@
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import React from 'react';
 import { View, StyleSheet, Platform } from 'react-native';
 import { Tabs } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useSettingsStore } from '../../stores/settingsStore';
-import { Typography } from '../../theme/typography';
 import { BorderRadius } from '../../theme/spacing';
 
 export default function TabLayout() {
+  const insets = useSafeAreaInsets();
   const { colors } = useSettingsStore();
+  const bottomPad = Math.max( insets.bottom, 8 );
 
   return (
     <Tabs
@@ -18,9 +20,9 @@ export default function TabLayout() {
           backgroundColor: colors.tabBar,
           borderTopColor: colors.tabBarBorder,
           borderTopWidth: 1,
-          height: Platform.OS === 'android' ? 70 : 84,
-          paddingBottom: Platform.OS === 'android' ? 10 : 28,
-          paddingTop: 8,
+          height: Platform.OS === 'web' ? 74 : 66 + bottomPad,
+          paddingBottom: Platform.OS === 'web' ? 10 : bottomPad,
+          paddingTop: 6,
           elevation: 8,
           shadowColor: colors.shadow,
           shadowOffset: { width: 0, height: -2 },
@@ -29,13 +31,18 @@ export default function TabLayout() {
         },
         tabBarActiveTintColor: colors.accent,
         tabBarInactiveTintColor: colors.textTertiary,
+        tabBarLabelPosition: 'below-icon',
         tabBarLabelStyle: {
-          fontSize: Typography.fontSize.xs,
+          fontSize: 11,
+          lineHeight: 15,
           fontWeight: '600',
           marginTop: 2,
+          marginBottom: 2,
         },
         tabBarItemStyle: {
           paddingVertical: 2,
+          minHeight: 56,
+          justifyContent: 'center',
         },
         tabBarHideOnKeyboard: true,
       }}
@@ -95,7 +102,7 @@ export default function TabLayout() {
           tabBarAccessibilityLabel: 'Profile and settings',
           tabBarIcon: ( { color, focused } ) => (
             <View style={[ styles.iconWrapper, focused && { backgroundColor: colors.tabBarActivePill } ]}>
-              <Ionicons name={focused ? 'settings' : 'settings-outline'} size={20} color={color as string} />
+              <Ionicons name={focused ? 'person' : 'person-outline'} size={20} color={color as string} />
             </View>
           ),
         }}
@@ -107,7 +114,7 @@ export default function TabLayout() {
 const styles = StyleSheet.create( {
   iconWrapper: {
     width: 44,
-    height: 28,
+    height: 24,
     borderRadius: BorderRadius.full,
     alignItems: 'center',
     justifyContent: 'center',

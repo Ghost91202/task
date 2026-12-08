@@ -1,5 +1,6 @@
+import {AppText as Text} from '../ui/AppText';
 import React from 'react';
-import { View, Text, StyleSheet } from 'react-native';
+import { View, StyleSheet } from 'react-native';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { getLast30Days, toISODateString } from '../../utils/timeUtils';
 import type { DailyStatistic } from '../../types';
@@ -51,7 +52,7 @@ export const HeatmapChart: React.FC<HeatmapChartProps> = ({ stats }) => {
                 style={[
                   styles.cellDayText,
                   {
-                    color: seconds > 3600 ? '#FFFFFF' : colors.textTertiary,
+                    color: seconds >= 7200 ? colors.onAccent : seconds >= 1800 ? colors.text : colors.textSecondary,
                   },
                 ]}
               >

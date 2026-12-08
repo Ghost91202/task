@@ -1,18 +1,24 @@
 import * as Crypto from 'expo-crypto';
 import type { SQLiteVariadicBindParams } from 'expo-sqlite';
-import { enqueueSync, getDb, getQueuedRecordActions, removeQueuedRecord } from '../database/localDb';
+import { enqueueSync, getDb, getLocalExamAttempts, getLocalExamQuestions, getQueuedRecordActions, removeQueuedRecord, saveLocalExamAttempt, saveLocalExamQuestion, deleteLocalExamQuestion } from '../database/localDb';
 import { isSupabaseConfigured, supabase } from '../services/supabase/client';
 import { isPublicSchemaMissing, reportPublicSchemaError } from '../services/supabase/schemaStatus';
 import { isUuid } from '../utils/idUtils';
+import { getCurrentLocalDate, getLocalDayBoundsUTC } from '../utils/dateUtils';
 import {
   cancelLearningReminder,
   scheduleLearningReminder,
 } from '../utils/learningNotifications';
 import { calculateSM2, type SM2Rating } from '../utils/spacedRepetition';
 import type {
+  ExamAttempt,
+  ExamQuestion,
   ExamTopic,
   Flashcard,
+  FlashcardDeck,
+  JournalMood,
   LearningNote,
+  QuestionType,
   StudyExam,
   StudyPlan,
   StudyPriority,
@@ -93,12 +99,12 @@ async function cacheRemoteRow( table: LearningTable, row: Record<string, unknown
       await db.runAsync(
         `INSERT OR REPLACE INTO local_flashcards
          (id, user_id, subject_id, topic, question, answer, due_at, interval_days, correct_count,
-          incorrect_count, is_difficult, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          incorrect_count, is_difficult, created_at, updated_at, repetitions, ease_factor)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         bindParams(
           row.id, row.user_id, row.subject_id, row.topic, row.question, row.answer, row.due_at,
           row.interval_days, row.correct_count, row.incorrect_count, row.is_difficult ? 1 : 0,
-          row.created_at, row.updated_at,
+          row.created_at, row.updated_at, row.repetitions ?? null, row.ease_factor ?? null,
         )
       );
       break;
@@ -268,6 +274,17 @@ export const learningRepository = {
     } );
     if ( completed ) {
       await cancelLearningReminder( 'task', taskId );
+      void ( async () => {
+        try {
+          const { startUTC, endUTC } = getLocalDayBoundsUTC( getCurrentLocalDate() );
+          const row = await db.getFirstAsync<{ c: number }>(
+            'SELECT COUNT(*) AS c FROM local_study_tasks WHERE user_id = ? AND completed_at >= ? AND completed_at <= ?',
+            [ userId, startUTC, endUTC ]
+          );
+          const { habitRepository } = await import( './habitRepository' );
+          await habitRepository.markCompletedIfEligible( userId, { tasksCompletedToday: row?.c ?? 1 } );
+        } catch { }
+      } )();
     } else {
       await scheduleLearningReminder( 'task', taskId, userId, task.title, task.due_at );
     }
@@ -436,6 +453,44 @@ export const learningRepository = {
     } );
   },
 
+  async getDecks( userId: string ): Promise<FlashcardDeck[]> {
+    const db = await getDb();
+    return db.getAllAsync<FlashcardDeck>(
+      'SELECT * FROM local_flashcard_decks WHERE user_id = ? ORDER BY created_at DESC',
+      [ userId ]
+    );
+  },
+
+  async createDeck(
+    userId: string,
+    input: { title: string; subjectId?: string | null; description?: string | null; color?: string }
+  ): Promise<FlashcardDeck> {
+    const db = await getDb();
+    const timestamp = now();
+    const deck: FlashcardDeck = {
+      id: Crypto.randomUUID(),
+      user_id: userId,
+      subject_id: input.subjectId ?? null,
+      title: input.title.trim(),
+      description: input.description?.trim() || null,
+      color: input.color || '#176B58',
+      created_at: timestamp,
+      updated_at: timestamp,
+    };
+    await db.runAsync(
+      `INSERT INTO local_flashcard_decks (id, user_id, subject_id, title, description, color, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [ deck.id, deck.user_id, deck.subject_id, deck.title, deck.description ?? null, deck.color ?? null, deck.created_at, deck.updated_at ?? timestamp ]
+    );
+    return deck;
+  },
+
+  async deleteDeck( userId: string, deckId: string ): Promise<void> {
+    const db = await getDb();
+    await db.runAsync( 'UPDATE local_flashcards SET deck_id = NULL WHERE deck_id = ? AND user_id = ?', [ deckId, userId ] );
+    await db.runAsync( 'DELETE FROM local_flashcard_decks WHERE id = ? AND user_id = ?', [ deckId, userId ] );
+  },
+
   async getFlashcards( userId: string ): Promise<Flashcard[]> {
     const db = await getDb();
     const rows = await db.getAllAsync<Omit<Flashcard, 'is_difficult'> & { is_difficult: number }>(
@@ -448,12 +503,13 @@ export const learningRepository = {
 
   async createFlashcard(
     userId: string,
-    input: { question: string; answer: string; subjectId?: string | null; topic?: string }
+    input: { question: string; answer: string; subjectId?: string | null; deckId?: string | null; topic?: string }
   ): Promise<Flashcard> {
     const timestamp = now();
     const card: Flashcard = {
       id: Crypto.randomUUID(),
       user_id: userId,
+      deck_id: input.deckId ?? null,
       subject_id: input.subjectId ?? null,
       topic: input.topic?.trim() || null,
       question: input.question.trim(),
@@ -469,11 +525,11 @@ export const learningRepository = {
     const db = await getDb();
     await db.runAsync(
       `INSERT INTO local_flashcards
-       (id, user_id, subject_id, topic, question, answer, due_at, interval_days, correct_count,
+       (id, user_id, deck_id, subject_id, topic, question, answer, due_at, interval_days, correct_count,
         incorrect_count, is_difficult, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
-        card.id, card.user_id, card.subject_id, card.topic, card.question, card.answer,
+        card.id, card.user_id, card.deck_id ?? null, card.subject_id, card.topic, card.question, card.answer,
         card.due_at, card.interval_days, card.correct_count, card.incorrect_count,
         0, card.created_at, card.updated_at,
       ]
@@ -491,18 +547,19 @@ export const learningRepository = {
     if ( !card ) throw new Error( 'Flashcard not found.' );
     const sm2Result = calculateSM2( {
       rating,
-      repetitions: card.correct_count ?? 0,
+      repetitions: card.repetitions ?? ( card.is_difficult ? 0 : card.correct_count ),
       intervalDays: card.interval_days || 1,
-      easeFactor: card.is_difficult ? 1.7 : 2.5,
+      easeFactor: card.ease_factor ?? ( card.is_difficult ? 1.7 : 2.5 ),
     } );
-    const isSuccess = rating === 'good' || rating === 'easy';
+    const isSuccess = rating !== 'again';
     await db.runAsync(
-      `UPDATE local_flashcards SET interval_days = ?, due_at = ?,
+      `UPDATE local_flashcards SET interval_days = ?, due_at = ?, repetitions = ?, ease_factor = ?,
        correct_count = correct_count + ?, incorrect_count = incorrect_count + ?,
        is_difficult = ?, updated_at = ? WHERE id = ? AND user_id = ?`,
       [
-        sm2Result.intervalDays, sm2Result.nextReviewAt, isSuccess ? 1 : 0, isSuccess ? 0 : 1,
-        rating === 'again' || rating === 'hard' ? 1 : 0, now(), cardId, userId,
+        sm2Result.intervalDays, sm2Result.nextReviewAt, sm2Result.repetitions, sm2Result.easeFactor,
+        isSuccess ? 1 : 0, isSuccess ? 0 : 1,
+        rating === 'again' ? 1 : 0, now(), cardId, userId,
       ]
     );
     const updatedCard = await db.getFirstAsync<Omit<Flashcard, 'is_difficult'> & { is_difficult: number }>(
@@ -515,47 +572,27 @@ export const learningRepository = {
         is_difficult: Boolean( updatedCard.is_difficult ),
       } );
     }
+    void ( async () => {
+      try {
+        const { habitRepository } = await import( './habitRepository' );
+        const todayKey = getCurrentLocalDate();
+        const reviewedToday = await db.getFirstAsync<{ c: number }>(
+          'SELECT COUNT(*) AS c FROM local_flashcards WHERE user_id = ? AND updated_at >= ?',
+          [ userId, `${ todayKey }T00:00:00` ]
+        );
+        await habitRepository.markCompletedIfEligible( userId, { flashcardsReviewedToday: reviewedToday?.c ?? 1 } );
+      } catch { }
+    } )();
   },
 
   async reviewFlashcard( userId: string, cardId: string, correct: boolean ): Promise<void> {
-    const db = await getDb();
-    const card = await db.getFirstAsync<Pick<Flashcard, 'interval_days'>>(
-      'SELECT interval_days FROM local_flashcards WHERE id = ? AND user_id = ?',
-      [ cardId, userId ]
-    );
-    if ( !card ) throw new Error( 'Flashcard not found.' );
-    const intervals = [ 1, 3, 7, 14, 30 ];
-    const currentIndex = intervals.findIndex( ( interval ) => interval >= card.interval_days );
-    const nextInterval = correct
-      ? intervals[ Math.min( currentIndex + 1, intervals.length - 1 ) ]
-      : intervals[ 0 ];
-    const dueAt = new Date();
-    dueAt.setDate( dueAt.getDate() + nextInterval );
-    await db.runAsync(
-      `UPDATE local_flashcards SET interval_days = ?, due_at = ?,
-       correct_count = correct_count + ?, incorrect_count = incorrect_count + ?,
-       is_difficult = ?, updated_at = ? WHERE id = ? AND user_id = ?`,
-      [
-        nextInterval, dueAt.toISOString(), correct ? 1 : 0, correct ? 0 : 1,
-        correct ? 0 : 1, now(), cardId, userId,
-      ]
-    );
-    const updatedCard = await db.getFirstAsync<Omit<Flashcard, 'is_difficult'> & { is_difficult: number }>(
-      'SELECT * FROM local_flashcards WHERE id = ? AND user_id = ?',
-      [ cardId, userId ]
-    );
-    if ( updatedCard ) {
-      await queueCloudChange( 'update', 'flashcards', {
-        ...updatedCard,
-        is_difficult: Boolean( updatedCard.is_difficult ),
-      } );
-    }
+    await this.reviewFlashcardWithRating(userId, cardId, correct ? 'good' : 'again');
   },
 
   async updateFlashcard(
     userId: string,
     cardId: string,
-    input: { question: string; answer: string; subjectId: string | null; topic: string }
+    input: { question: string; answer: string; subjectId: string | null; deckId?: string | null; topic: string }
   ): Promise<void> {
     const db = await getDb();
     const card = await db.getFirstAsync<Omit<Flashcard, 'is_difficult'> & { is_difficult: number }>(
@@ -569,16 +606,17 @@ export const learningRepository = {
       answer: input.answer.trim(),
       topic: input.topic.trim() || null,
       subject_id: input.subjectId,
+      deck_id: input.deckId !== undefined ? input.deckId : ( card.deck_id ?? null ),
       updated_at: now(),
       is_difficult: Boolean( card.is_difficult ),
     };
     await db.runAsync(
       `UPDATE local_flashcards
-       SET question = ?, answer = ?, topic = ?, subject_id = ?, updated_at = ?
+       SET question = ?, answer = ?, topic = ?, subject_id = ?, deck_id = ?, updated_at = ?
        WHERE id = ? AND user_id = ?`,
       [
         updatedCard.question, updatedCard.answer, updatedCard.topic, updatedCard.subject_id,
-        updatedCard.updated_at, cardId, userId,
+        updatedCard.deck_id ?? null, updatedCard.updated_at, cardId, userId,
       ]
     );
     await queueCloudChange( 'update', 'flashcards', updatedCard );
@@ -590,42 +628,159 @@ export const learningRepository = {
     await queueCloudChange( 'delete', 'flashcards', { id: cardId, user_id: userId } );
   },
 
+  async getExamQuestions( examId: string ): Promise<ExamQuestion[]> {
+    return getLocalExamQuestions( examId );
+  },
+
+  async saveExamQuestion( question: {
+    id?: string;
+    exam_id: string;
+    question_text: string;
+    question_type: QuestionType;
+    options?: string[];
+    correct_answers: string[];
+    explanation?: string | null;
+    sort_order?: number;
+  } ): Promise<ExamQuestion> {
+    const next: ExamQuestion = {
+      id: question.id ?? Crypto.randomUUID(),
+      exam_id: question.exam_id,
+      question_text: question.question_text.trim(),
+      question_type: question.question_type,
+      options: question.options ?? [],
+      correct_answers: question.correct_answers,
+      explanation: question.explanation ?? null,
+      sort_order: question.sort_order ?? 0,
+    };
+    await saveLocalExamQuestion( next );
+    return next;
+  },
+
+  async deleteExamQuestion( questionId: string ): Promise<void> {
+    await deleteLocalExamQuestion( questionId );
+  },
+
+  async getExamAttempts( userId: string, examId?: string ): Promise<ExamAttempt[]> {
+    return getLocalExamAttempts( userId, examId );
+  },
+
+  async saveExamAttempt( attempt: Omit<ExamAttempt, 'id' | 'created_at'> ): Promise<ExamAttempt> {
+    const record: ExamAttempt = {
+      ...attempt,
+      id: Crypto.randomUUID(),
+      created_at: now(),
+    };
+    await saveLocalExamAttempt( record );
+    return record;
+  },
+
+  buildSuggestedExamPlan( exam: StudyExam, topics: ExamTopic[] ): Array<{
+    title: string;
+    details: string;
+    dueDate: string;
+    estimatedMinutes: number;
+    priority: StudyPriority;
+  }> {
+    const pendingTopics = topics.filter( ( t ) => !t.is_completed );
+    const targetList = pendingTopics.length > 0
+      ? pendingTopics.map( ( t ) => t.title )
+      : [ `${ exam.title } core review`, `${ exam.title } practice questions` ];
+
+    const today = new Date();
+    today.setHours( 12, 0, 0, 0 );
+    const examDay = new Date( `${ exam.exam_date.slice( 0, 10 ) }T12:00:00` );
+    const daysLeft = Math.max( 1, Math.ceil( ( examDay.getTime() - today.getTime() ) / 86400000 ) );
+    const spreadDays = Math.max( 1, daysLeft - 1 );
+
+    return targetList.map( ( topicTitle, index ) => {
+      const offsetDays = Math.min( spreadDays, Math.floor( ( index * spreadDays ) / targetList.length ) );
+      const due = new Date( today );
+      due.setDate( due.getDate() + offsetDays );
+      const dueDate = [
+        due.getFullYear(),
+        String( due.getMonth() + 1 ).padStart( 2, '0' ),
+        String( due.getDate() ).padStart( 2, '0' ),
+      ].join( '-' );
+      return {
+        title: `Revise: ${ topicTitle }`,
+        details: `Exam prep for ${ exam.title } (${ exam.exam_date.slice( 0, 10 ) })`,
+        dueDate,
+        estimatedMinutes: 45,
+        priority: ( daysLeft <= 7 ? 4 : daysLeft <= 14 ? 3 : 2 ) as StudyPriority,
+      };
+    } );
+  },
+
   async getNotes( userId: string ): Promise<LearningNote[]> {
     const db = await getDb();
-    const rows = await db.getAllAsync<LearningNote>(
+    const rows = await db.getAllAsync<Omit<LearningNote, 'tags'> & { tags?: string | null }>(
       'SELECT * FROM local_learning_notes WHERE user_id = ? ORDER BY updated_at DESC',
       [ userId ]
     );
-    return loadCloudRows( 'learning_notes', userId, rows );
+    const normalized: LearningNote[] = rows.map( ( row ) => {
+      let tags: string[] = [];
+      if ( row.tags ) {
+        try {
+          const parsed = JSON.parse( row.tags );
+          if ( Array.isArray( parsed ) ) tags = parsed.map( String );
+        } catch { }
+      }
+      return {
+        ...row,
+        tags,
+        mood: row.mood ?? null,
+        entry_date: row.entry_date ?? row.created_at.slice( 0, 10 ),
+      };
+    } );
+    return loadCloudRows( 'learning_notes', userId, normalized );
   },
 
   async saveNote(
     userId: string,
-    input: { id?: string; title: string; content: string; subjectId?: string | null }
+    input: { id?: string; title: string; content: string; subjectId?: string | null; mood?: JournalMood | null; tags?: string[]; entryDate?: string | null }
   ): Promise<LearningNote> {
+    const db = await getDb();
     const timestamp = now();
+    const existing = input.id
+      ? await db.getFirstAsync<{ created_at: string }>(
+        'SELECT created_at FROM local_learning_notes WHERE id = ? AND user_id = ?',
+        [ input.id, userId ]
+      )
+      : null;
+
     const note: LearningNote = {
       id: input.id ?? Crypto.randomUUID(),
       user_id: userId,
       subject_id: input.subjectId ?? null,
       title: input.title.trim(),
       content: input.content.trim(),
-      created_at: timestamp,
+      mood: input.mood ?? null,
+      tags: input.tags ?? [],
+      entry_date: input.entryDate ?? timestamp.slice( 0, 10 ),
+      created_at: existing?.created_at ?? timestamp,
       updated_at: timestamp,
     };
-    const db = await getDb();
     await db.runAsync(
-      `INSERT INTO local_learning_notes (id, user_id, subject_id, title, content, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO local_learning_notes (id, user_id, subject_id, title, content, mood, tags, entry_date, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET subject_id = excluded.subject_id, title = excluded.title,
-       content = excluded.content, updated_at = excluded.updated_at
+       content = excluded.content, mood = excluded.mood, tags = excluded.tags, entry_date = excluded.entry_date, updated_at = excluded.updated_at
        WHERE local_learning_notes.user_id = excluded.user_id`,
       [
         note.id, note.user_id, note.subject_id, note.title, note.content,
+        note.mood ?? null, JSON.stringify( note.tags ?? [] ), note.entry_date ?? null,
         note.created_at, note.updated_at,
       ]
     );
-    await queueCloudChange( input.id ? 'update' : 'insert', 'learning_notes', note );
+    await queueCloudChange( input.id ? 'update' : 'insert', 'learning_notes', {
+      id: note.id,
+      user_id: note.user_id,
+      subject_id: note.subject_id,
+      title: note.title,
+      content: note.content,
+      created_at: note.created_at,
+      updated_at: note.updated_at,
+    } );
     return note;
   },
 

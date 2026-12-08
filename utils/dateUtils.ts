@@ -88,14 +88,15 @@ export function getLocalDayBoundsUTC(
 ): { startUTC: string; endUTC: string; startMs: number; endMs: number } {
   const [ year, month, day ] = dateStr.split( '-' ).map( Number );
 
-  // Construct noon UTC on this calendar date to evaluate the active timezone offset
-  const noonUtc = new Date( Date.UTC( year, month - 1, day, 12, 0, 0 ) );
-  const offsetMinutes = getTimeZoneOffsetMinutes( noonUtc, timeZone );
+  const approxStart = new Date( Date.UTC( year, month - 1, day, 0, 0, 0, 0 ) );
+  const startOffset = getTimeZoneOffsetMinutes( approxStart, timeZone );
+  const startMs = Date.UTC( year, month - 1, day, 0, 0, 0, 0 ) -
+    getTimeZoneOffsetMinutes( new Date( approxStart.getTime() - startOffset * 60000 ), timeZone ) * 60000;
 
-  // Local 00:00:00.000 in UTC milliseconds = local midnight - timezone offset
-  const startMs = Date.UTC( year, month - 1, day, 0, 0, 0, 0 ) - offsetMinutes * 60000;
-  // Local 23:59:59.999 in UTC milliseconds = local 23:59:59.999 - timezone offset
-  const endMs = Date.UTC( year, month - 1, day, 23, 59, 59, 999 ) - offsetMinutes * 60000;
+  const approxEnd = new Date( Date.UTC( year, month - 1, day, 23, 59, 59, 999 ) );
+  const endOffset = getTimeZoneOffsetMinutes( approxEnd, timeZone );
+  const endMs = Date.UTC( year, month - 1, day, 23, 59, 59, 999 ) -
+    getTimeZoneOffsetMinutes( new Date( approxEnd.getTime() - endOffset * 60000 ), timeZone ) * 60000;
 
   return {
     startUTC: new Date( startMs ).toISOString(),
@@ -159,7 +160,8 @@ export function getLocalWeekDates(
  * Computes yesterday's local date key.
  */
 export function getYesterdayLocalDate( timeZone: string = getDeviceTimeZone() ): string {
-  const d = new Date();
-  d.setDate( d.getDate() - 1 );
-  return toLocalDateKey( d, timeZone );
+  const todayKey = getCurrentLocalDate( timeZone );
+  const [ year, month, day ] = todayKey.split( '-' ).map( Number );
+  const yesterdayUtc = new Date( Date.UTC( year, month - 1, day - 1 ) );
+  return toLocalDateKey( yesterdayUtc, 'UTC' );
 }

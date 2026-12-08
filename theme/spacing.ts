@@ -20,3 +20,16 @@ export const BorderRadius = {
   '2xl': 28,
   full: 9999,
 };
+
+export const TouchTarget = {
+  minimum: 48,
+  compact: 44,
+};
+
+export const IconSize = {
+  xs: 14,
+  sm: 16,
+  md: 20,
+  lg: 24,
+  xl: 32,
+};

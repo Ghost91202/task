@@ -1,5 +1,6 @@
 import React from 'react';
-import { View, StyleSheet, Text } from 'react-native';
+import { View, StyleSheet } from 'react-native';
+import { AppText as Text } from './AppText';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { Typography } from '../../theme/typography';
 import { Spacing } from '../../theme/spacing';

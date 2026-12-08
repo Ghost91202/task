@@ -1,7 +1,11 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { View, StyleSheet } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
+import Animated, { useAnimatedProps, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSettingsStore } from '../../stores/settingsStore';
+import { getMotionConfig } from '../../theme/motion';
+
+const AnimatedCircle = Animated.createAnimatedComponent( Circle );
 
 interface ProgressRingProps {
   size: number;
@@ -12,28 +16,40 @@ interface ProgressRingProps {
   children?: React.ReactNode;
 }
 
-export const ProgressRing: React.FC<ProgressRingProps> = ({
+export const ProgressRing: React.FC<ProgressRingProps> = ( {
   size,
   strokeWidth,
   progress,
   color,
   backgroundColor,
   children,
-}) => {
-  const { colors } = useSettingsStore();
+} ) => {
+  const { colors, motionProfile, reducedMotion, systemReducedMotion } = useSettingsStore();
 
-  const radius = (size - strokeWidth) / 2;
+  const radius = ( size - strokeWidth ) / 2;
   const circumference = 2 * Math.PI * radius;
-  const clamped = Math.min(1, Math.max(0, progress));
-  const strokeDashoffset = circumference - clamped * circumference;
+  const clamped = Math.min( 1, Math.max( 0, Number.isFinite( progress ) ? progress : 0 ) );
+  const animatedProgress = useSharedValue( clamped );
+  const motion = getMotionConfig( motionProfile, reducedMotion || systemReducedMotion );
+
+  useEffect( () => {
+    if ( motion.durations.standard === 0 ) {
+      animatedProgress.value = clamped;
+    } else {
+      animatedProgress.value = withTiming( clamped, { duration: motion.durations.standard } );
+    }
+  }, [ animatedProgress, clamped, motion.durations.standard ] );
+
+  const animatedProps = useAnimatedProps( () => ( {
+    strokeDashoffset: circumference - animatedProgress.value * circumference,
+  } ) );
 
   const activeColor = color || colors.accent;
-  const bgColor = backgroundColor || colors.surfaceSecondary;
+  const bgColor = backgroundColor || colors.timerRingBg || colors.border;
 
   return (
-    <View style={[{ width: size, height: size }, styles.container]}>
+    <View style={[ { width: size, height: size }, styles.container ]}>
       <Svg width={size} height={size} style={styles.svg}>
-        {/* Background track circle */}
         <Circle
           cx={size / 2}
           cy={size / 2}
@@ -42,18 +58,17 @@ export const ProgressRing: React.FC<ProgressRingProps> = ({
           strokeWidth={strokeWidth}
           fill="none"
         />
-        {/* Animated active progress circle */}
-        <Circle
+        <AnimatedCircle
           cx={size / 2}
           cy={size / 2}
           r={radius}
           stroke={activeColor}
           strokeWidth={strokeWidth}
-          strokeDasharray={`${circumference} ${circumference}`}
-          strokeDashoffset={strokeDashoffset}
+          strokeDasharray={`${ circumference } ${ circumference }`}
+          animatedProps={animatedProps}
           strokeLinecap="round"
           fill="none"
-          transform={`rotate(-90 ${size / 2} ${size / 2})`}
+          transform={`rotate(-90 ${ size / 2 } ${ size / 2 })`}
         />
       </Svg>
       {children && <View style={styles.inner}>{children}</View>}
@@ -61,7 +76,7 @@ export const ProgressRing: React.FC<ProgressRingProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
+const styles = StyleSheet.create( {
   container: {
     position: 'relative',
     alignItems: 'center',
@@ -74,4 +89,4 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-});
+} );

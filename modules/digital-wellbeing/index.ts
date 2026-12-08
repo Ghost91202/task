@@ -6,12 +6,21 @@ export interface AppUsageSnapshot {
 	launches: number;
 }
 
+export interface AndroidPermissionHealth {
+	accessibilityEnabled: boolean;
+	usageAccessEnabled: boolean;
+	ignoringBatteryOptimizations: boolean;
+}
+
 interface DigitalWellbeingNativeModule {
 	hasAccessibilityAccess(): boolean;
 	hasUsageAccess(): boolean;
+	isIgnoringBatteryOptimizations(): boolean;
+	getPermissionHealth(): AndroidPermissionHealth;
 	setAccessibilityConsent(consented: boolean): void;
 	openAccessibilitySettings(): void;
 	openUsageAccessSettings(): void;
+	openBatteryOptimizationSettings(): void;
 	setBlockingRules(
 		blockedPackages: string[],
 		schedulesJson: string,
@@ -19,6 +28,8 @@ interface DigitalWellbeingNativeModule {
 		temporaryBlocksJson: string,
 	): void;
 	setStrictFocusUntil(untilTimestamp: number): void;
+	setDetoxUntil(untilTimestamp: number): void;
+	getBlockedAttemptsCount(): number;
 	getInstalledApps(): Promise<Array<{ packageName: string; label: string }>>;
 	getDailyUsage(packageNames: string[]): Promise<AppUsageSnapshot[]>;
 }
@@ -35,6 +46,14 @@ export async function hasUsageAccess(): Promise<boolean> {
 	return nativeModule?.hasUsageAccess() ?? false;
 }
 
+export async function getPermissionHealth(): Promise<AndroidPermissionHealth> {
+	return nativeModule?.getPermissionHealth() ?? {
+		accessibilityEnabled: false,
+		usageAccessEnabled: false,
+		ignoringBatteryOptimizations: false,
+	};
+}
+
 export function setAccessibilityConsent( consented: boolean ): void {
 	nativeModule?.setAccessibilityConsent( consented );
 }
@@ -45,6 +64,10 @@ export function openAccessibilitySettings(): void {
 
 export function openUsageAccessSettings(): void {
 	nativeModule?.openUsageAccessSettings();
+}
+
+export function openBatteryOptimizationSettings(): void {
+	nativeModule?.openBatteryOptimizationSettings();
 }
 
 export function setBlockingRules(
@@ -63,6 +86,14 @@ export function setBlockingRules(
 
 export function setStrictFocusUntil(untilTimestamp: number): void {
 	nativeModule?.setStrictFocusUntil(untilTimestamp);
+}
+
+export function setDetoxUntil(untilTimestamp: number): void {
+	nativeModule?.setDetoxUntil(untilTimestamp);
+}
+
+export function getBlockedAttemptsCount(): number {
+	return nativeModule?.getBlockedAttemptsCount() ?? 0;
 }
 
 export async function getInstalledApps(): Promise<Array<{ packageName: string; label: string }>> {

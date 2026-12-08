@@ -1,14 +1,16 @@
+import {AppText as Text} from '../../components/ui/AppText';
+import { Alert } from '../../utils/appAlert';
 import React, { useState } from 'react';
 import {
   View,
-  Text,
   TextInput,
   TouchableOpacity,
   StyleSheet,
   KeyboardAvoidingView,
   Platform,
-  Alert,
+  ScrollView,
 } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { isSupabaseConfigured, supabase } from '../../services/supabase/client';
@@ -26,10 +28,11 @@ export default function RegisterScreen() {
   const [ name, setName ] = useState( '' );
   const [ email, setEmail ] = useState( '' );
   const [ password, setPassword ] = useState( '' );
+  const [ showPassword, setShowPassword ] = useState( false );
   const [ loading, setLoading ] = useState( false );
 
   const handleRegister = async () => {
-    if ( !email || !password || !name ) {
+    if ( !email.trim() || !password || !name.trim() ) {
       Alert.alert( 'Required Fields', 'Please fill in all fields.' );
       return;
     }
@@ -95,10 +98,10 @@ export default function RegisterScreen() {
   return (
     <SafeAreaView style={[ styles.container, { backgroundColor: colors.background } ]}>
       <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={styles.keyboardView}
       >
-        <View style={styles.content}>
+        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
           <View style={styles.header}>
             <Text style={styles.logo}>✨</Text>
             <Text style={[ styles.title, { color: colors.text } ]}>Create Account</Text>
@@ -148,21 +151,32 @@ export default function RegisterScreen() {
 
             <View style={styles.inputGroup}>
               <Text style={[ styles.label, { color: colors.textSecondary } ]}>PASSWORD</Text>
-              <TextInput
-                style={[
-                  styles.input,
-                  {
-                    backgroundColor: colors.surface,
-                    color: colors.text,
-                    borderColor: colors.border,
-                  },
-                ]}
-                placeholder="At least 6 characters"
-                placeholderTextColor={colors.textTertiary}
-                value={password}
-                onChangeText={setPassword}
-                secureTextEntry
-              />
+              <View style={styles.passwordWrap}>
+                <TextInput
+                  style={[
+                    styles.input,
+                    styles.passwordInput,
+                    {
+                      backgroundColor: colors.surface,
+                      color: colors.text,
+                      borderColor: colors.border,
+                    },
+                  ]}
+                  placeholder="At least 6 characters"
+                  placeholderTextColor={colors.textTertiary}
+                  value={password}
+                  onChangeText={setPassword}
+                  secureTextEntry={!showPassword}
+                />
+                <TouchableOpacity
+                  onPress={() => setShowPassword( ( prev ) => !prev )}
+                  style={styles.eyeBtn}
+                  accessibilityRole="button"
+                  accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}
+                >
+                  <Ionicons name={showPassword ? 'eye-off-outline' : 'eye-outline'} size={20} color={colors.textSecondary} />
+                </TouchableOpacity>
+              </View>
             </View>
 
             <Button
@@ -179,11 +193,11 @@ export default function RegisterScreen() {
             <Text style={[ styles.footerText, { color: colors.textSecondary } ]}>
               Already have an account?{' '}
             </Text>
-            <TouchableOpacity onPress={() => router.back()}>
+            <TouchableOpacity onPress={() => router.replace( '/(auth)/login' )} hitSlop={10} accessibilityRole="button">
               <Text style={[ styles.linkText, { color: colors.accent } ]}>Sign In</Text>
             </TouchableOpacity>
           </View>
-        </View>
+        </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
   );
@@ -195,11 +209,27 @@ const styles = StyleSheet.create( {
   },
   keyboardView: {
     flex: 1,
-    justifyContent: 'center',
   },
   content: {
+    flexGrow: 1,
+    justifyContent: 'center',
     paddingHorizontal: Spacing.xl,
     paddingVertical: Spacing[ '2xl' ],
+  },
+  passwordWrap: {
+    position: 'relative',
+    justifyContent: 'center',
+  },
+  passwordInput: {
+    paddingRight: 48,
+  },
+  eyeBtn: {
+    position: 'absolute',
+    right: 4,
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   header: {
     alignItems: 'center',

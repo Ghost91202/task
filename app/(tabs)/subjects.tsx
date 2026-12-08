@@ -1,7 +1,8 @@
+import {AppText as Text} from '../../components/ui/AppText';
+import { useLocalSearchParams } from 'expo-router';
 import React, { useState, useEffect } from 'react';
 import {
   View,
-  Text,
   StyleSheet,
   ScrollView,
   TouchableOpacity,
@@ -28,7 +29,13 @@ import { LearnHub } from '../../components/learning/LearnHub';
 const EMOJI_OPTIONS = [ '📚', '💻', '📐', '🔬', '🎨', '📝', '🌍', '💼', '⚡', '🧠' ];
 
 export default function SubjectsScreen() {
+  const {section, opened} = useLocalSearchParams<{section?: string; opened?: string}>();
+  const targetSection =
+    section === 'cards' || section === 'planner' || section === 'exams' || section === 'journal'
+      ? section
+      : undefined;
   const { user } = useAuthStore();
+  const reducedMotion = useSettingsStore(state => state.reducedMotion);
   const { colors } = useSettingsStore();
   const { subjects, loadSubjects, createSubject, updateSubject, deleteSubject } =
     useSubjectStore();
@@ -39,7 +46,9 @@ export default function SubjectsScreen() {
   const [ color, setColor ] = useState( SUBJECT_COLORS[ 0 ] );
   const [ icon, setIcon ] = useState( '📚' );
   const [ goalHours, setGoalHours ] = useState( '5' );
-  const [ showLearnHub, setShowLearnHub ] = useState( true );
+  const [manageVisit, setManageVisit] = useState<string | null>(null);
+  const visit = opened ?? 'default';
+  const showLearnHub = manageVisit !== visit;
 
   const userId = user?.id || 'guest_user';
 
@@ -114,10 +123,10 @@ export default function SubjectsScreen() {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        <LearnHub
+        <LearnHub key={opened} initialSection={targetSection}
           userId={userId}
           subjects={subjects}
-          onManageSubjects={() => setShowLearnHub(false)}
+          onManageSubjects={() => setManageVisit(visit)}
         />
       </ScrollView>
       ) : (
@@ -127,7 +136,7 @@ export default function SubjectsScreen() {
       >
         <Button
           title="Back to Learn"
-          onPress={() => setShowLearnHub(true)}
+          onPress={() => setManageVisit(null)}
           variant="outline"
           size="sm"
           style={{ alignSelf: 'flex-start', marginBottom: Spacing.md }}
@@ -234,7 +243,7 @@ export default function SubjectsScreen() {
       <Modal
         visible={modalVisible && !showLearnHub}
         transparent
-        animationType="fade"
+        animationType={reducedMotion ? "none" : "fade"}
         onRequestClose={() => setModalVisible( false )}
       >
         <SafeAreaView style={[ styles.modalOverlay, { backgroundColor: colors.overlay } ]}>

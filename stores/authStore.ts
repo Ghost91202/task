@@ -4,6 +4,10 @@ import { isSupabaseConfigured, supabase } from '../services/supabase/client';
 import { storage } from '../utils/storage';
 import type { UserProfile } from '../types';
 import { profileRepository } from '../repositories/profileRepository';
+import { hasGuestData, importGuestHistory } from '../database/localDb';
+import { syncPendingChanges } from '../services/supabase/syncService';
+import { syncManager } from '../services/sync/syncManager';
+import { realtimeSync } from '../services/supabase/realtimeSync';
 
 let authSubscription: { unsubscribe: () => void } | null = null;
 let authLoadVersion = 0;
@@ -79,7 +83,10 @@ export const useAuthStore = create<AuthState>( ( set, get ) => ( {
               set( { status: 'UNAUTHENTICATED', authError: null, user: null, isGuest: false, isLoading: false } );
               return;
             }
-            set( { status: 'INITIALIZING', authError: null, user: null, isGuest: false, isLoading: true } );
+            const shouldShowLoading = get().status === 'INITIALIZING';
+            if ( shouldShowLoading ) {
+              set( { status: 'INITIALIZING', authError: null, user: null, isGuest: false, isLoading: true } );
+            }
             setTimeout( () => {
               void profileRepository.getOrCreate( session.user ).then( ( profile ) => {
                 if ( loadVersion === authLoadVersion ) {
@@ -159,6 +166,16 @@ export const useAuthStore = create<AuthState>( ( set, get ) => ( {
       const user = pendingGoal === null
         ? profile
         : { ...profile, daily_goal_minutes: pendingGoal };
+      try {
+        if ( await hasGuestData() ) {
+          const migratedCount = await importGuestHistory( user.id, user.daily_goal_minutes );
+          if ( migratedCount > 0 ) {
+            void syncPendingChanges( user.id ).catch( () => {} );
+          }
+        }
+      } catch ( migrationErr ) {
+        console.warn( '[Auth] Guest data migration skipped or partial:', migrationErr );
+      }
       if ( loadVersion === authLoadVersion ) {
         set( { status: 'AUTHENTICATED', authError: null, user, isGuest: false, isLoading: false } );
       }
@@ -177,11 +194,21 @@ export const useAuthStore = create<AuthState>( ( set, get ) => ( {
   },
 
   signOut: async () => {
+    realtimeSync.unsubscribe();
+    syncManager.stopAutoSync();
     if ( isSupabaseConfigured ) {
       const { error } = await supabase.auth.signOut();
       if ( error ) throw error;
     }
     await storage.setGuestMode( false );
+    const [ { useStudyStore }, { useSubjectStore }, { useTimerStore } ] = await Promise.all( [
+      import( './studyStore' ),
+      import( './subjectStore' ),
+      import( './timerStore' ),
+    ] );
+    useStudyStore.getState().reset();
+    useSubjectStore.getState().clearSubjects();
+    await useTimerStore.getState().resetTimer();
     authLoadVersion++;
     set( { status: 'UNAUTHENTICATED', authError: null, user: null, isGuest: false, isLoading: false } );
   },

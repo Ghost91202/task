@@ -1,10 +1,11 @@
+import {AppText as Text} from '../../components/ui/AppText';
+import { Alert } from '../../utils/appAlert';
 import React, { useEffect, useState } from 'react';
 import {
-  Alert,
   KeyboardAvoidingView,
   Platform,
+  ScrollView,
   StyleSheet,
-  Text,
   TextInput,
   View,
 } from 'react-native';
@@ -13,6 +14,7 @@ import * as Linking from 'expo-linking';
 import { useRouter } from 'expo-router';
 import { Button } from '../../components/ui/Button';
 import { isSupabaseConfigured, supabase } from '../../services/supabase/client';
+import { useAuthStore } from '../../stores/authStore';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { BorderRadius, Spacing } from '../../theme/spacing';
 import { Typography } from '../../theme/typography';
@@ -49,9 +51,13 @@ export default function ResetPasswordScreen() {
     let isCurrent = true;
 
     const verifyRecoveryLink = async () => {
-      if ( !recoveryUrl ) {
-        setErrorMessage( 'Open this screen from the password reset email.' );
-        setIsCheckingLink( false );
+      setIsCheckingLink( true );
+      const targetUrl = recoveryUrl || await Linking.getInitialURL().catch( () => null );
+      if ( !targetUrl ) {
+        if ( isCurrent ) {
+          setErrorMessage( 'Open this screen from the password reset email.' );
+          setIsCheckingLink( false );
+        }
         return;
       }
 
@@ -60,35 +66,39 @@ export default function ResetPasswordScreen() {
           throw new Error( 'Password reset is unavailable because Supabase is not configured.' );
         }
 
-        const params = getLinkParams( recoveryUrl );
+        const params = getLinkParams( targetUrl );
         const authError = params.get( 'error_description' ) ?? params.get( 'error' );
         if ( authError ) throw new Error( authError );
-        if ( params.get( 'type' ) !== 'recovery' ) {
+
+        const code = params.get( 'code' );
+        const accessToken = params.get( 'access_token' );
+        const refreshToken = params.get( 'refresh_token' );
+        const tokenHash = params.get( 'token_hash' );
+        const typeParam = params.get( 'type' );
+
+        if ( typeParam && typeParam !== 'recovery' ) {
+          throw new Error( 'This link is not a valid password reset link.' );
+        }
+        if ( !code && !accessToken && !tokenHash ) {
           throw new Error( 'This link is not a valid password reset link.' );
         }
 
-        const code = params.get( 'code' );
         if ( code ) {
           const { error } = await supabase.auth.exchangeCodeForSession( code );
           if ( error ) throw error;
+        } else if ( accessToken && refreshToken ) {
+          const { error } = await supabase.auth.setSession( {
+            access_token: accessToken,
+            refresh_token: refreshToken,
+          } );
+          if ( error ) throw error;
         } else {
-          const accessToken = params.get( 'access_token' );
-          const refreshToken = params.get( 'refresh_token' );
-          if ( accessToken && refreshToken ) {
-            const { error } = await supabase.auth.setSession( {
-              access_token: accessToken,
-              refresh_token: refreshToken,
-            } );
-            if ( error ) throw error;
-          } else {
-            const tokenHash = params.get( 'token_hash' );
-            if ( !tokenHash ) throw new Error( 'The password reset link is incomplete or expired.' );
-            const { error } = await supabase.auth.verifyOtp( {
-              token_hash: tokenHash,
-              type: 'recovery',
-            } );
-            if ( error ) throw error;
-          }
+          if ( !tokenHash ) throw new Error( 'The password reset link is incomplete or expired.' );
+          const { error } = await supabase.auth.verifyOtp( {
+            token_hash: tokenHash,
+            type: 'recovery',
+          } );
+          if ( error ) throw error;
         }
 
         if ( isCurrent ) {
@@ -120,8 +130,12 @@ export default function ResetPasswordScreen() {
 
     setIsSubmitting( true );
     try {
-      const { error } = await supabase.auth.updateUser( { password } );
+      const { data, error } = await supabase.auth.updateUser( { password } );
       if ( error ) throw error;
+      if ( data.user ) {
+        await useAuthStore.getState().setAuthenticatedUser( data.user );
+        await useAuthStore.getState().setOnboardingCompleted();
+      }
       Alert.alert( 'Password Updated', 'Your password has been changed.' );
       router.replace( '/(tabs)' );
     } catch ( error: unknown ) {
@@ -134,10 +148,10 @@ export default function ResetPasswordScreen() {
   return (
     <SafeAreaView style={[ styles.container, { backgroundColor: colors.background } ]}>
       <KeyboardAvoidingView
-        behavior={ Platform.OS === 'ios' ? 'padding' : undefined }
+        behavior={ Platform.OS === 'ios' ? 'padding' : 'height' }
         style={ styles.keyboardView }
       >
-        <View style={ styles.content }>
+        <ScrollView contentContainerStyle={ styles.content } keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
           <Text style={[ styles.title, { color: colors.text } ]}>Choose a New Password</Text>
           <Text style={[ styles.subtitle, { color: colors.textSecondary } ]}>
             {isCheckingLink
@@ -199,7 +213,7 @@ export default function ResetPasswordScreen() {
               size="lg"
             />
           )}
-        </View>
+        </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
   );
@@ -211,9 +225,10 @@ const styles = StyleSheet.create( {
   },
   keyboardView: {
     flex: 1,
-    justifyContent: 'center',
   },
   content: {
+    flexGrow: 1,
+    justifyContent: 'center',
     paddingHorizontal: Spacing.xl,
     paddingVertical: Spacing[ '2xl' ],
   },

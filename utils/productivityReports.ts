@@ -110,7 +110,7 @@ export function buildProductivityReport(
     completionRate: terminalSessions.length
       ? Math.round((completed.length / terminalSessions.length) * 100)
       : null,
-    consistencyPercent: daysInWindow > 0 ? Math.round((activeDays / daysInWindow) * 100) : 0,
+    consistencyPercent: daysInWindow > 0 ? Math.min(100, Math.round((activeDays / daysInWindow) * 100)) : 0,
     activeDays,
     rangeDays: range === 'all' ? null : range,
     subjectSeconds: Array.from(subjectTotals.values()).sort((a, b) => b.seconds - a.seconds),

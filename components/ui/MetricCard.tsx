@@ -1,5 +1,6 @@
+import {AppText as Text} from './AppText';
 import React from 'react';
-import { View, Text, StyleSheet, type ViewStyle, type StyleProp } from 'react-native';
+import { View, StyleSheet, type ViewStyle, type StyleProp } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Card } from './Card';
 import { useSettingsStore } from '../../stores/settingsStore';

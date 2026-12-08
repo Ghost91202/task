@@ -1,8 +1,9 @@
+import {AppText as Text} from './AppText';
 // Subtle Connection and Sync Status Pill
 // Displays offline/online/syncing state cleanly without cluttering the screen.
 
 import React from 'react';
-import { TouchableOpacity, Text, StyleSheet, ActivityIndicator, View } from 'react-native';
+import { TouchableOpacity, StyleSheet, ActivityIndicator, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useStudyStore } from '../../stores/studyStore';
 import { useSettingsStore } from '../../stores/settingsStore';
@@ -15,8 +16,17 @@ import { BorderRadius, Spacing } from '../../theme/spacing';
 export function SyncStatusPill() {
   const { syncState, pendingQueueCount, blockedQueueCount } = useStudyStore();
   const { colors, hapticsEnabled } = useSettingsStore();
-  const { user } = useAuthStore();
+  const { user, isGuest } = useAuthStore();
   const userId = user?.id || 'guest_user';
+
+  if ( isGuest || !user ) {
+    return (
+      <View style={[ styles.container, { backgroundColor: colors.surfaceSecondary, borderColor: colors.borderSubtle } ]}>
+        <Ionicons name="phone-portrait-outline" size={12} color={colors.textSecondary} />
+        <Text style={[ styles.label, { color: colors.textSecondary, marginLeft: 4 } ]}>Local</Text>
+      </View>
+    );
+  }
 
   const handlePress = () => {
     if ( hapticsEnabled ) {

@@ -2,6 +2,7 @@ import React from 'react';
 import { View, StyleSheet, type ViewProps, type ViewStyle, type StyleProp } from 'react-native';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { BorderRadius, Spacing } from '../../theme/spacing';
+import { Shadows } from '../../theme/shadows';
 
 interface CardProps extends ViewProps {
   style?: StyleProp<ViewStyle>;
@@ -26,14 +27,11 @@ export const Card: React.FC<CardProps> = ( {
         };
       case 'elevated':
         return {
-          backgroundColor: colors.surface,
+          backgroundColor: colors.elevatedSurface,
           borderWidth: 1,
-          borderColor: colors.border,
-          shadowColor: '#000',
-          shadowOffset: { width: 0, height: 2 },
-          shadowOpacity: 0.05,
-          shadowRadius: 8,
-          elevation: 2,
+          borderColor: colors.borderSubtle,
+          ...( Shadows.md ?? {} ),
+          shadowColor: colors.shadow,
         };
       case 'flat':
         return {

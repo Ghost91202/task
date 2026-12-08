@@ -1,16 +1,18 @@
+import {AppText as Text} from '../../components/ui/AppText';
+import { Alert } from '../../utils/appAlert';
 import React, { useState } from 'react';
 import {
   View,
-  Text,
   TextInput,
   TouchableOpacity,
   StyleSheet,
   KeyboardAvoidingView,
   Platform,
-  Alert,
+  ScrollView,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
 import { isSupabaseConfigured, supabase } from '../../services/supabase/client';
 import { useAuthStore } from '../../stores/authStore';
 import { useSettingsStore } from '../../stores/settingsStore';
@@ -25,10 +27,11 @@ export default function LoginScreen() {
 
   const [ email, setEmail ] = useState( '' );
   const [ password, setPassword ] = useState( '' );
+  const [ showPassword, setShowPassword ] = useState( false );
   const [ loading, setLoading ] = useState( false );
 
   const handleLogin = async () => {
-    if ( !email || !password ) {
+    if ( !email.trim() || !password ) {
       Alert.alert( 'Required Fields', 'Please enter your email and password.' );
       return;
     }
@@ -77,10 +80,10 @@ export default function LoginScreen() {
   return (
     <SafeAreaView style={[ styles.container, { backgroundColor: colors.background } ]}>
       <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={styles.keyboardView}
       >
-        <View style={styles.content}>
+        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
           {/* Logo / Header */}
           <View style={styles.header}>
             <Text style={styles.logo}>🌱</Text>
@@ -93,7 +96,7 @@ export default function LoginScreen() {
           {/* Form */}
           <View style={styles.form}>
             {authError && (
-              <Text style={[ styles.subtitle, { color: colors.danger } ]}>{authError}</Text>
+              <Text style={[ styles.subtitle, { color: colors.danger, alignSelf: 'center' } ]}>{authError}</Text>
             )}
             <View style={styles.inputGroup}>
               <Text style={[ styles.label, { color: colors.textSecondary } ]}>EMAIL</Text>
@@ -112,26 +115,52 @@ export default function LoginScreen() {
                 onChangeText={setEmail}
                 keyboardType="email-address"
                 autoCapitalize="none"
+                autoComplete="email"
+                returnKeyType="next"
               />
             </View>
 
             <View style={styles.inputGroup}>
-              <Text style={[ styles.label, { color: colors.textSecondary } ]}>PASSWORD</Text>
-              <TextInput
-                style={[
-                  styles.input,
-                  {
-                    backgroundColor: colors.surface,
-                    color: colors.text,
-                    borderColor: colors.border,
-                  },
-                ]}
-                placeholder="••••••••"
-                placeholderTextColor={colors.textTertiary}
-                value={password}
-                onChangeText={setPassword}
-                secureTextEntry
-              />
+              <View style={styles.passwordHeader}>
+                <Text style={[ styles.label, { color: colors.textSecondary } ]}>PASSWORD</Text>
+                <TouchableOpacity
+                  onPress={() => router.push( '/(auth)/forgot-password' )}
+                  hitSlop={10}
+                  accessibilityRole="button"
+                  accessibilityLabel="Forgot password"
+                >
+                  <Text style={[ styles.forgotLink, { color: colors.accent } ]}>Forgot password?</Text>
+                </TouchableOpacity>
+              </View>
+              <View style={styles.passwordInputWrap}>
+                <TextInput
+                  style={[
+                    styles.input,
+                    styles.passwordInput,
+                    {
+                      backgroundColor: colors.surface,
+                      color: colors.text,
+                      borderColor: colors.border,
+                    },
+                  ]}
+                  placeholder="••••••••"
+                  placeholderTextColor={colors.textTertiary}
+                  value={password}
+                  onChangeText={setPassword}
+                  secureTextEntry={!showPassword}
+                  autoComplete="password"
+                  returnKeyType="done"
+                  onSubmitEditing={() => void handleLogin()}
+                />
+                <TouchableOpacity
+                  onPress={() => setShowPassword( ( prev ) => !prev )}
+                  style={styles.eyeBtn}
+                  accessibilityRole="button"
+                  accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}
+                >
+                  <Ionicons name={showPassword ? 'eye-off-outline' : 'eye-outline'} size={20} color={colors.textSecondary} />
+                </TouchableOpacity>
+              </View>
             </View>
 
             <Button
@@ -154,13 +183,13 @@ export default function LoginScreen() {
           {/* Bottom links */}
           <View style={styles.footer}>
             <Text style={[ styles.footerText, { color: colors.textSecondary } ]}>
-              Dont have an account?{' '}
+              Don&apos;t have an account?{' '}
             </Text>
-            <TouchableOpacity onPress={() => router.push( '/(auth)/register' )}>
+            <TouchableOpacity onPress={() => router.push( '/(auth)/register' )} hitSlop={10} accessibilityRole="button">
               <Text style={[ styles.linkText, { color: colors.accent } ]}>Sign Up</Text>
             </TouchableOpacity>
           </View>
-        </View>
+        </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
   );
@@ -172,9 +201,10 @@ const styles = StyleSheet.create( {
   },
   keyboardView: {
     flex: 1,
-    justifyContent: 'center',
   },
   content: {
+    flexGrow: 1,
+    justifyContent: 'center',
     paddingHorizontal: Spacing.xl,
     paddingVertical: Spacing[ '2xl' ],
   },
@@ -202,6 +232,30 @@ const styles = StyleSheet.create( {
   inputGroup: {
     gap: 6,
   },
+  passwordHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  forgotLink: {
+    fontSize: Typography.fontSize.xs,
+    fontWeight: '600',
+  },
+  passwordInputWrap: {
+    position: 'relative',
+    justifyContent: 'center',
+  },
+  passwordInput: {
+    paddingRight: 48,
+  },
+  eyeBtn: {
+    position: 'absolute',
+    right: 4,
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   label: {
     fontSize: Typography.fontSize.xs,
     fontWeight: '600',
@@ -222,6 +276,7 @@ const styles = StyleSheet.create( {
     justifyContent: 'center',
     alignItems: 'center',
     marginTop: Spacing[ '2xl' ],
+    minHeight: 48,
   },
   footerText: {
     fontSize: Typography.fontSize.sm,

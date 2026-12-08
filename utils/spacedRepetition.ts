@@ -34,7 +34,7 @@ export function calculateSM2( input: SM2Input ): SM2Output {
       grade = 0;
       break;
     case 'hard':
-      grade = 2;
+      grade = 3;
       break;
     case 'good':
       grade = 4;
@@ -49,9 +49,13 @@ export function calculateSM2( input: SM2Input ): SM2Output {
   let nextEase = easeFactor;
 
   if ( grade < 3 ) {
-    // Failure / blackout / hard struggle
+    // Failure / blackout
     nextRepetitions = 0;
     nextInterval = 1;
+  } else if ( rating === 'hard' ) {
+    // Hesitant recall: keep repetitions progressing gently without resetting to 0
+    nextInterval = repetitions === 0 ? 1 : Math.max( 1, Math.round( intervalDays * 1.2 ) );
+    nextRepetitions = repetitions + 1;
   } else {
     // Successful recall
     if ( repetitions === 0 ) {
@@ -69,6 +73,7 @@ export function calculateSM2( input: SM2Input ): SM2Output {
   nextEase = nextEase + ( 0.1 - ( 5 - grade ) * ( 0.08 + ( 5 - grade ) * 0.02 ) );
   nextEase = Math.max( 1.3, Number( nextEase.toFixed( 2 ) ) );
 
+  nextInterval = Math.min(nextInterval, 36500);
   const nextReviewDate = new Date();
   nextReviewDate.setDate( nextReviewDate.getDate() + nextInterval );
 

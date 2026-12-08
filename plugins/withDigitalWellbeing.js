@@ -9,6 +9,8 @@ const {
 
 const SERVICE_NAME =
   "expo.modules.digitalwellbeing.FocusRestrictionAccessibilityService";
+const BOOT_RECEIVER_NAME =
+  "expo.modules.digitalwellbeing.FocusBootReceiver";
 
 function withDigitalWellbeing(config) {
   config = withAndroidManifest(config, (mod) => {
@@ -48,16 +50,39 @@ function withDigitalWellbeing(config) {
       ];
     }
 
-    if (
-      !permissions.some(
-        (permission) =>
-          permission.$["android:name"] ===
-          "android.permission.PACKAGE_USAGE_STATS",
-      )
-    ) {
-      manifest.manifest["uses-permission"] = [
-        ...permissions,
-        { $: { "android:name": "android.permission.PACKAGE_USAGE_STATS" } },
+    for (const permName of [
+      "android.permission.PACKAGE_USAGE_STATS",
+      "android.permission.RECEIVE_BOOT_COMPLETED",
+    ]) {
+      const currentPerms = manifest.manifest["uses-permission"] ?? [];
+      if (!currentPerms.some((p) => p.$["android:name"] === permName)) {
+        manifest.manifest["uses-permission"] = [
+          ...currentPerms,
+          { $: { "android:name": permName } },
+        ];
+      }
+    }
+
+    const receivers = application.receiver ?? [];
+    if (!receivers.some((r) => r.$["android:name"] === BOOT_RECEIVER_NAME)) {
+      application.receiver = [
+        ...receivers,
+        {
+          $: {
+            "android:name": BOOT_RECEIVER_NAME,
+            "android:exported": "false",
+          },
+          "intent-filter": [
+            {
+              action: [
+                { $: { "android:name": "android.intent.action.BOOT_COMPLETED" } },
+                { $: { "android:name": "android.intent.action.MY_PACKAGE_REPLACED" } },
+                { $: { "android:name": "android.intent.action.TIMEZONE_CHANGED" } },
+                { $: { "android:name": "android.intent.action.TIME_SET" } },
+              ],
+            },
+          ],
+        },
       ];
     }
 
@@ -148,10 +173,9 @@ function withDigitalWellbeing(config) {
         path.join(xmlDirectory, "digital_wellbeing_accessibility_service.xml"),
         '<?xml version="1.0" encoding="utf-8"?>\n' +
           '<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"\n' +
-          '    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"\n' +
+          '    android:accessibilityEventTypes="typeWindowStateChanged"\n' +
           '    android:accessibilityFeedbackType="feedbackGeneric"\n' +
           '    android:notificationTimeout="100"\n' +
-          '    android:accessibilityFlags="flagRetrieveInteractiveWindows|flagIncludeNotImportantViews"\n' +
           '    android:canRetrieveWindowContent="false"\n' +
           '    android:description="@string/digital_wellbeing_accessibility_description" />\n',
       );

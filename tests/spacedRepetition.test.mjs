@@ -6,6 +6,18 @@ import {
   calculateMastery,
 } from '../utils/spacedRepetition.ts';
 
+test('SM-2 progresses without resetting on "hard"', () => {
+  const result = calculateSM2({
+    rating: 'hard',
+    repetitions: 3,
+    intervalDays: 10,
+    easeFactor: 2.5,
+  });
+  assert.equal(result.repetitions, 4);
+  assert.ok(result.intervalDays >= 10);
+  assert.ok(result.easeFactor >= 1.3 && result.easeFactor < 2.5);
+});
+
 test('SM-2 resets repetitions and interval on "again"', () => {
   const result = calculateSM2({
     rating: 'again',

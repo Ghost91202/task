@@ -41,7 +41,7 @@ export interface CreateSubjectPayload {
 // ─── Session ─────────────────────────────────────────────────────────────────
 export type SessionStatus = 'active' | 'completed' | 'cancelled' | 'interrupted';
 export type SessionType = 'focus' | 'break' | 'deep_work' | 'short_focus';
-export type FocusMode = 'pomodoro' | 'deep_work' | 'short_focus' | 'long_focus' | 'custom';
+export type FocusMode = 'pomodoro' | 'deep_work' | 'short_focus' | 'long_focus' | 'countdown' | 'stopwatch' | 'custom';
 
 export interface FocusSession {
   id: SessionId;
@@ -99,6 +99,7 @@ export interface TimerState {
   selectedTaskId: string | null;
   isBreak: boolean;
   breakDurationSeconds?: number;
+  completedCycles?: number;
 }
 
 export interface FocusModeConfig {
@@ -336,11 +337,11 @@ export interface Flashcard {
   answer: string;
   due_at: string;
   interval_days: number;
-  ease_factor?: number;
-  repetitions?: number;
   correct_count: number;
   incorrect_count: number;
   is_difficult: boolean;
+  repetitions?: number | null;
+  ease_factor?: number | null;
   created_at: string;
   updated_at: string;
 }
@@ -415,8 +416,38 @@ export interface LearningNote {
   subject_id: SubjectId | null;
   title: string;
   content: string;
+  mood?: JournalMood | null;
+  tags?: string[];
+  entry_date?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+// ─── Habits ──────────────────────────────────────────────────────────────────
+export type HabitFrequency = 'daily' | 'weekly' | 'custom';
+export type HabitAutoMetric = 'manual' | 'focus_minutes' | 'flashcards' | 'tasks' | 'detox';
+
+export interface Habit {
+  id: string;
+  user_id: UserId;
+  title: string;
+  icon: string;
+  frequency: HabitFrequency;
+  days: number[]; // 0..6 Sun..Sat
+  auto_metric: HabitAutoMetric;
+  target_value: number;
+  reminder_time: string | null; // HH:MM or null
+  is_archived: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface HabitCompletion {
+  id: string;
+  user_id: UserId;
+  habit_id: string;
+  completed_date: string; // YYYY-MM-DD local
+  completed_at: string;
 }
 
 // ─── Offline Sync ─────────────────────────────────────────────────────────────

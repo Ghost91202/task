@@ -1,13 +1,14 @@
+import {AppText as Text} from '../../components/ui/AppText';
+import { Alert } from '../../utils/appAlert';
 import React, { useState } from 'react';
 import {
   View,
-  Text,
   TextInput,
   TouchableOpacity,
   StyleSheet,
   KeyboardAvoidingView,
   Platform,
-  Alert,
+  ScrollView,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -26,7 +27,7 @@ export default function ForgotPasswordScreen() {
   const [ loading, setLoading ] = useState( false );
 
   const handleReset = async () => {
-    if ( !email ) {
+    if ( !email.trim() ) {
       Alert.alert( 'Required', 'Please enter your account email.' );
       return;
     }
@@ -50,9 +51,9 @@ export default function ForgotPasswordScreen() {
       }
       Alert.alert(
         'Password Reset Sent',
-        'If an account exists for this email, password reset instructions have been dispatched.'
+        'If an account exists for this email, password reset instructions have been dispatched.',
+        [ { text: 'Back to Sign In', onPress: () => router.replace( '/(auth)/login' ) } ]
       );
-      router.back();
     } catch ( error: unknown ) {
       Alert.alert(
         'Error',
@@ -66,11 +67,11 @@ export default function ForgotPasswordScreen() {
   return (
     <SafeAreaView style={[ styles.container, { backgroundColor: colors.background } ]}>
       <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={styles.keyboardView}
       >
-        <View style={styles.content}>
-          <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
+        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+          <TouchableOpacity onPress={() => router.replace( '/(auth)/login' )} style={styles.backBtn} hitSlop={10}>
             <Text style={[ styles.backText, { color: colors.accent } ]}>← Back to Login</Text>
           </TouchableOpacity>
 
@@ -112,7 +113,7 @@ export default function ForgotPasswordScreen() {
               style={{ marginTop: Spacing.sm }}
             />
           </View>
-        </View>
+        </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
   );
@@ -124,9 +125,10 @@ const styles = StyleSheet.create( {
   },
   keyboardView: {
     flex: 1,
-    justifyContent: 'center',
   },
   content: {
+    flexGrow: 1,
+    justifyContent: 'center',
     paddingHorizontal: Spacing.xl,
     paddingVertical: Spacing[ '2xl' ],
   },

@@ -1,5 +1,6 @@
+import {AppText as Text} from './AppText';
 import React from 'react';
-import { Text, type TextProps, StyleSheet } from 'react-native';
+import { type TextProps, StyleSheet } from 'react-native';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { Typography as Typo } from '../../theme/typography';
 

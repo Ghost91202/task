@@ -1,5 +1,6 @@
+import {AppText as Text} from '../ui/AppText';
 import React from 'react';
-import { View, Text, StyleSheet } from 'react-native';
+import { View, StyleSheet } from 'react-native';
 import { useSettingsStore } from '../../stores/settingsStore';
 import type { SubjectAnalytics } from '../../types';
 import { Typography } from '../../theme/typography';
@@ -30,14 +31,14 @@ export const SubjectPieChart: React.FC<SubjectPieChartProps> = ({ data }) => {
       {/* Segmented Bar Visualization */}
       <View style={[styles.segmentedBar, { backgroundColor: colors.surfaceSecondary }]}>
         {data.map((item) => {
-          if (item.percentage === 0) return null;
+          if (item.totalSeconds <= 0) return null;
           return (
             <View
               key={item.subject.id}
               style={[
                 styles.segment,
                 {
-                  width: `${item.percentage}%`,
+                  flex: item.totalSeconds,
                   backgroundColor: item.subject.color,
                 },
               ]}
