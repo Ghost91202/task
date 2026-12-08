@@ -1,0 +1,210 @@
+import React, { useEffect, useState } from 'react';
+import { StyleSheet, View } from 'react-native';
+import { useRouter } from 'expo-router';
+import { AppText as Text } from '../../components/ui/AppText';
+import { Button } from '../../components/ui/Button';
+import { Chip } from '../../components/ui/Chip';
+import { FullScreenEditor } from '../../components/ui/FullScreenEditor';
+import { TextInputField } from '../../components/ui/TextInput';
+import { useToastStore } from '../../components/ui/Toast';
+import { ACHIEVEMENTS } from '../../constants/achievements';
+import { achievementRepository } from '../../repositories/achievementRepository';
+import { communityRepository } from '../../repositories/communityRepository';
+import { useAuthStore } from '../../stores/authStore';
+import { useSettingsStore } from '../../stores/settingsStore';
+import { Spacing } from '../../theme/spacing';
+import { Typography } from '../../theme/typography';
+import type { PostType, PostVisibility, StudyGroup } from '../../types/social';
+
+export default function PostEditorScreen() {
+  const router = useRouter();
+  const { user, isGuest } = useAuthStore();
+  const { colors } = useSettingsStore();
+
+  const [ postType, setPostType ] = useState<PostType>( 'thought' );
+  const [ title, setTitle ] = useState( '' );
+  const [ content, setContent ] = useState( '' );
+  const [ visibility, setVisibility ] = useState<PostVisibility>( 'public' );
+  const [ groups, setGroups ] = useState<StudyGroup[]>( [] );
+  const [ groupId, setGroupId ] = useState<string | null>( null );
+  const [ earnedAchIds, setEarnedAchIds ] = useState<string[]>( [] );
+  const [ selectedAchId, setSelectedAchId ] = useState<string | null>( null );
+  const [ saving, setSaving ] = useState( false );
+
+  useEffect( () => {
+    if ( isGuest || !user?.id ) return;
+    void communityRepository.getMyGroups( user.id ).then( setGroups ).catch( () => {} );
+    void achievementRepository
+      .getEarned( user.id )
+      .then( ( list ) => setEarnedAchIds( list.map( ( a ) => a.achievement_id ) ) )
+      .catch( () => {} );
+  }, [ isGuest, user?.id ] );
+
+  const handlePublish = async () => {
+    if ( !user?.id || isGuest ) {
+      useToastStore.getState().show( 'Sign in with an account to publish.', 'warning' );
+      return;
+    }
+    if ( !content.trim() ) {
+      useToastStore.getState().show( 'Write something to share first.', 'warning' );
+      return;
+    }
+    if ( postType === 'achievement' && !selectedAchId ) {
+      useToastStore.getState().show( 'Select one of your verified earned achievements.', 'warning' );
+      return;
+    }
+    if ( visibility === 'group' && !groupId ) {
+      useToastStore.getState().show( 'Select a target group.', 'warning' );
+      return;
+    }
+
+    setSaving( true );
+    try {
+      await communityRepository.createPost( {
+        userId: user.id,
+        postType,
+        title: title.trim() || null,
+        content: content.trim(),
+        visibility,
+        groupId,
+        metadata: selectedAchId ? { achievement_id: selectedAchId } : {},
+      } );
+      useToastStore.getState().show( 'Shared to community feed!', 'success' );
+      router.back();
+    } catch ( error ) {
+      useToastStore.getState().show(
+        error instanceof Error ? error.message : 'Unable to publish post.',
+        'error'
+      );
+    } finally {
+      setSaving( false );
+    }
+  };
+
+  const earnedCatalog = ACHIEVEMENTS.filter( ( a ) => earnedAchIds.includes( a.id ) );
+
+  return (
+    <FullScreenEditor
+      title="Share Study Update"
+      subtitle="Intentional sharing · private data stays private"
+      primaryLabel="Publish"
+      onBack={() => router.back()}
+      onPrimaryAction={handlePublish}
+      hasUnsavedChanges={Boolean( content.trim() )}
+      saving={saving}
+    >
+      <View style={styles.section}>
+        <Text style={[ styles.label, { color: colors.textSecondary } ]}>POST TYPE</Text>
+        <View style={styles.chipWrap}>
+          {( [
+            { id: 'thought', label: 'Thought / Reflection' },
+            { id: 'study_update', label: 'Study Update' },
+            { id: 'achievement', label: 'Verified Achievement' },
+            { id: 'shared_resource', label: 'Resource' },
+          ] as { id: PostType; label: string }[] ).map( ( item ) => (
+            <Chip
+              key={item.id}
+              label={item.label}
+              selected={postType === item.id}
+              onPress={() => setPostType( item.id )}
+            />
+          ) )}
+        </View>
+      </View>
+
+      {postType === 'achievement' && (
+        <View style={styles.section}>
+          <Text style={[ styles.label, { color: colors.textSecondary } ]}>SELECT VERIFIED ACHIEVEMENT</Text>
+          {earnedCatalog.length === 0 ? (
+            <Text style={[ styles.hint, { color: colors.textSecondary } ]}>
+              Earn your first milestone in Focus sessions before sharing a verified achievement post.
+            </Text>
+          ) : (
+            <View style={styles.chipWrap}>
+              {earnedCatalog.map( ( a ) => (
+                <Chip
+                  key={a.id}
+                  label={`${ a.icon } ${ a.title }`}
+                  selected={selectedAchId === a.id}
+                  onPress={() => {
+                    setSelectedAchId( a.id );
+                    if ( !title ) setTitle( `${ a.icon } Unlocked: ${ a.title }` );
+                  }}
+                />
+              ) )}
+            </View>
+          )}
+        </View>
+      )}
+
+      <TextInputField
+        label="Headline (optional)"
+        value={title}
+        onChangeText={setTitle}
+        placeholder="e.g. Finished 90m OS Kernel Lab"
+        maxLength={140}
+      />
+
+      <TextInputField
+        label="Post Content"
+        value={content}
+        onChangeText={setContent}
+        placeholder="Share a reflection, question, study strategy, or milestone…"
+        multiline
+        style={styles.textarea}
+        maxLength={5000}
+      />
+
+      <View style={styles.section}>
+        <Text style={[ styles.label, { color: colors.textSecondary } ]}>AUDIENCE VISIBILITY</Text>
+        <View style={styles.chipWrap}>
+          {( [
+            { id: 'public', label: 'Public' },
+            { id: 'followers', label: 'Followers' },
+            { id: 'friends', label: 'Friends' },
+            { id: 'group', label: 'Private Group' },
+            { id: 'only_me', label: 'Only Me' },
+          ] as { id: PostVisibility; label: string }[] ).map( ( vis ) => (
+            <Chip
+              key={vis.id}
+              label={vis.label}
+              selected={visibility === vis.id}
+              onPress={() => setVisibility( vis.id )}
+            />
+          ) )}
+        </View>
+      </View>
+
+      {visibility === 'group' && groups.length > 0 && (
+        <View style={styles.section}>
+          <Text style={[ styles.label, { color: colors.textSecondary } ]}>SELECT GROUP</Text>
+          <View style={styles.chipWrap}>
+            {groups.map( ( g ) => (
+              <Chip
+                key={g.id}
+                label={g.name}
+                selected={groupId === g.id}
+                onPress={() => setGroupId( g.id )}
+              />
+            ) )}
+          </View>
+        </View>
+      )}
+
+      <Button
+        title="Publish Post"
+        onPress={() => void handlePublish()}
+        loading={saving}
+        style={{ width: '100%' }}
+      />
+    </FullScreenEditor>
+  );
+}
+
+const styles = StyleSheet.create( {
+  section: { gap: 6 },
+  label: { fontSize: Typography.fontSize.xs, fontWeight: '700', letterSpacing: 0.4 },
+  chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.xs },
+  hint: { fontSize: Typography.fontSize.xs, lineHeight: 18 },
+  textarea: { minHeight: 180 },
+} );

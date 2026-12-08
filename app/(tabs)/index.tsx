@@ -442,7 +442,7 @@ export default function HomeDashboard() {
             <View style={styles.sectionHeader}>
               <Text style={[ styles.sectionTitle, { color: colors.text } ]}>Subjects</Text>
               <TouchableOpacity
-                onPress={() => router.push( '/(tabs)/subjects' )}
+                onPress={() => router.push( '/subjects/manage' as never )}
                 style={styles.sectionAction}
                 accessibilityRole="button"
               >
@@ -493,7 +493,9 @@ export default function HomeDashboard() {
 
               {subjects.length === 0 && !subjectsLoading && (
                 <TouchableOpacity
-                  onPress={() => router.push( '/(tabs)/subjects' )}
+                  onPress={() => router.push( '/subjects/editor' as never )}
+                  accessibilityRole="button"
+                  accessibilityLabel="Create Subject"
                   style={[
                     styles.subjectChip,
                     styles.addSubjectChip,
@@ -516,7 +518,7 @@ export default function HomeDashboard() {
             <View style={styles.sectionHeader}>
               <Text style={[ styles.sectionTitle, { color: colors.text } ]}>Weekly Activity</Text>
               <TouchableOpacity
-                onPress={() => router.push( '/(tabs)/stats' )}
+                onPress={() => router.push( '/insights' as never )}
                 style={styles.sectionAction}
                 accessibilityRole="button"
               >
@@ -632,10 +634,10 @@ export default function HomeDashboard() {
         {/* Header Greeting */}
         <View style={styles.header}>
           <View style={{ flex: 1 }}>
-            <Text style={[ styles.greeting, { color: colors.textSecondary } ]}>
+            <Text style={[ styles.greeting, { color: colors.textSecondary } ]} numberOfLines={1}>
               {getGreeting()}, {user?.display_name?.split( ' ' )[ 0 ] || 'Scholar'}
             </Text>
-            <Text style={[ styles.dateText, { color: colors.text } ]}>
+            <Text style={[ styles.dateText, { color: colors.text } ]} numberOfLines={1}>
               {formatDate( new Date() )}
             </Text>
           </View>
@@ -648,7 +650,7 @@ export default function HomeDashboard() {
                 borderColor: colors.borderSubtle,
               },
             ]}
-            onPress={() => router.push( '/(tabs)/stats' )}
+            onPress={() => router.push( '/insights' as never )}
             activeOpacity={0.7}
             accessibilityRole="button"
             accessibilityLabel={`${ currentStreak } day focus streak (10+ min/day)`}

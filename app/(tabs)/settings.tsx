@@ -410,6 +410,72 @@ export default function SettingsScreen() {
               <Ionicons name="create-outline" size={20} color={colors.accent} />
             </TouchableOpacity>
           </View>
+          {!isGuest && (
+            <View style={{ flexDirection: 'row', gap: Spacing.sm, marginTop: Spacing.md }}>
+              <Button
+                title="Edit Public Profile"
+                size="sm"
+                variant="outline"
+                onPress={() => router.push( '/profile/edit' as never )}
+                style={{ flex: 1 }}
+              />
+              <Button
+                title="Public Preview"
+                size="sm"
+                variant="outline"
+                onPress={() => router.push( `/profile/public?userId=${ userId }` as never )}
+                style={{ flex: 1 }}
+              />
+            </View>
+          )}
+        </Card>
+
+        {/* Social Identity & Connections */}
+        <Text style={[ styles.sectionHeading, { color: colors.textSecondary } ]}>
+          IDENTITY, PRIVACY & SOCIAL
+        </Text>
+        <Card variant="outlined" style={styles.menuCard}>
+          <SettingsRow
+            title="Public Profile & @username"
+            subtitle="Customize bio, subjects, and per-field audience visibility"
+            icon="person-circle-outline"
+            onPress={() => router.push( '/profile/edit' as never )}
+          />
+          <View style={[ styles.divider, { backgroundColor: colors.borderSubtle } ]} />
+          <SettingsRow
+            title="Friends, Followers & Requests"
+            subtitle="Search study partners by @username and manage requests"
+            icon="people-outline"
+            onPress={() => router.push( '/social/connections' as never )}
+          />
+          <View style={[ styles.divider, { backgroundColor: colors.borderSubtle } ]} />
+          <SettingsRow
+            title="Privacy & Safety Center"
+            subtitle="Account privacy, permissions, blocked accounts, and leaderboard opt-in"
+            icon="shield-outline"
+            onPress={() => router.push( '/privacy' as never )}
+          />
+          <View style={[ styles.divider, { backgroundColor: colors.borderSubtle } ]} />
+          <SettingsRow
+            title="Notification Inbox"
+            subtitle="Follow requests, friend invites, room & post updates"
+            icon="notifications-circle-outline"
+            onPress={() => router.push( '/notifications' as never )}
+          />
+        </Card>
+
+        {/* Personal Analytics & Insights Entry */}
+        <Text style={[ styles.sectionHeading, { color: colors.textSecondary } ]}>
+          ANALYTICS & MILESTONES
+        </Text>
+        <Card variant="outlined" style={styles.menuCard}>
+          <SettingsRow
+            title="Insights, Focus DNA & Achievements"
+            subtitle="Productivity score, charts, milestones, XP, and CSV/JSON/PDF export"
+            icon="bar-chart-outline"
+            trailingText="Open"
+            onPress={() => router.push( '/insights' as never )}
+          />
         </Card>
 
         {/* SECTION 1: APPEARANCE & PERSONALIZATION */}

@@ -1,5 +1,5 @@
-import {AppText as Text} from '../../components/ui/AppText';
-import {shareText} from '../../utils/shareText';
+import {AppText as Text} from '../components/ui/AppText';
+import {shareText} from '../utils/shareText';
 import React, { useState, useCallback, useMemo } from 'react';
 import {
   View,
@@ -12,28 +12,28 @@ import {
   Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { useAuthStore } from '../../stores/authStore';
-import { useSettingsStore } from '../../stores/settingsStore';
-import { useSubjectStore } from '../../stores/subjectStore';
-import { statsRepository, type EngagementRewards } from '../../repositories/statsRepository';
-import { sessionRepository } from '../../repositories/sessionRepository';
-import { achievementRepository } from '../../repositories/achievementRepository';
-import { learningRepository } from '../../repositories/learningRepository';
-import { habitRepository } from '../../repositories/habitRepository';
-import { Card } from '../../components/ui/Card';
-import { Button } from '../../components/ui/Button';
-import { useToastStore } from '../../components/ui/Toast';
-import { WeeklyBarChart } from '../../components/charts/WeeklyBarChart';
-import { HeatmapChart } from '../../components/charts/HeatmapChart';
-import { SubjectPieChart } from '../../components/charts/SubjectPieChart';
-import { ACHIEVEMENTS } from '../../constants/achievements';
-import { getFocusInsights } from '../../utils/focusInsights';
-import { computeProductivityScore } from '../../utils/productivityScore';
-import { exportProductivityReport, type ReportExportFormat } from '../../utils/reportExport';
-import { toLocalDateKey } from '../../utils/dateUtils';
-import { formatDuration, formatMinutes, formatShortDate, formatTime } from '../../utils/timeUtils';
+import { useAuthStore } from '../stores/authStore';
+import { useSettingsStore } from '../stores/settingsStore';
+import { useSubjectStore } from '../stores/subjectStore';
+import { statsRepository, type EngagementRewards } from '../repositories/statsRepository';
+import { sessionRepository } from '../repositories/sessionRepository';
+import { achievementRepository } from '../repositories/achievementRepository';
+import { learningRepository } from '../repositories/learningRepository';
+import { habitRepository } from '../repositories/habitRepository';
+import { Card } from '../components/ui/Card';
+import { Button } from '../components/ui/Button';
+import { useToastStore } from '../components/ui/Toast';
+import { WeeklyBarChart } from '../components/charts/WeeklyBarChart';
+import { HeatmapChart } from '../components/charts/HeatmapChart';
+import { SubjectPieChart } from '../components/charts/SubjectPieChart';
+import { ACHIEVEMENTS } from '../constants/achievements';
+import { getFocusInsights } from '../utils/focusInsights';
+import { computeProductivityScore } from '../utils/productivityScore';
+import { exportProductivityReport, type ReportExportFormat } from '../utils/reportExport';
+import { toLocalDateKey } from '../utils/dateUtils';
+import { formatDuration, formatMinutes, formatShortDate, formatTime } from '../utils/timeUtils';
 import type {
   AnalyticsSummary,
   FocusSession,
@@ -42,13 +42,14 @@ import type {
   StudyTask,
   Habit,
   HabitCompletion,
-} from '../../types';
-import { buildProductivityReport, getLevelProgress, type ReportRange } from '../../utils/productivityReports';
-import { Typography } from '../../theme/typography';
-import { SyncStatusPill } from '../../components/ui/SyncStatusPill';
-import { BorderRadius, Spacing } from '../../theme/spacing';
+} from '../types';
+import { buildProductivityReport, getLevelProgress, type ReportRange } from '../utils/productivityReports';
+import { Typography } from '../theme/typography';
+import { SyncStatusPill } from '../components/ui/SyncStatusPill';
+import { BorderRadius, Spacing } from '../theme/spacing';
 
 export default function StatisticsScreen() {
+  const router = useRouter();
   const { user } = useAuthStore();
   const reducedMotion = useSettingsStore(state => state.reducedMotion);
   const { colors, hideProductivityScore } = useSettingsStore();
@@ -328,17 +329,26 @@ export default function StatisticsScreen() {
       >
         {loadError && (
           <Card variant="flat" style={styles.emptyCard}>
-            <Text style={[ styles.emptySubtitle, { color: colors.textSecondary } ]}>
-              Some productivity data could not be loaded. Pull to refresh and try again.
+            <Text style={[ styles.emptySubtitle, { color: colors.textSecondary, marginBottom: Spacing.sm } ]}>
+              Some productivity data could not be loaded.
             </Text>
+            <Button title="Retry" variant="outline" size="sm" onPress={() => void loadData()} />
           </Card>
         )}
-        {/* Header */}
-        <View style={[styles.header, { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }]}>
+        {/* Header with Back Navigation */}
+        <View style={[styles.header, { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: Spacing.sm }]}>
+          <TouchableOpacity
+            onPress={() => router.back()}
+            accessibilityRole="button"
+            accessibilityLabel="Go back"
+            style={styles.backBtn}
+          >
+            <Ionicons name="arrow-back" size={22} color={colors.text} />
+          </TouchableOpacity>
           <View style={{ flex: 1 }}>
-            <Text style={[ styles.title, { color: colors.text } ]}>Productivity Analytics</Text>
+            <Text style={[ styles.title, { color: colors.text } ]}>Insights & Analytics</Text>
             <Text style={[ styles.subtitle, { color: colors.textSecondary } ]}>
-              Clear insights into your study habits and momentum
+              Study momentum, Focus DNA, and exports
             </Text>
           </View>
           <SyncStatusPill />
@@ -1103,8 +1113,15 @@ const styles = StyleSheet.create( {
     padding: 3,
     gap: 2,
   },
+  backBtn: {
+    minWidth: 44,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   rangeChip: {
     flex: 1,
+    minHeight: 44,
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: Spacing.sm,

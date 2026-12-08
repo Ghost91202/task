@@ -6,6 +6,8 @@ import type {
   FocusSession,
   FocusInterruption,
   Subject,
+  SubjectAssociations,
+  SubjectDeleteStrategy,
   StudyGoal,
   DailyStatistic,
   UserPreferences,
@@ -70,8 +72,27 @@ export async function getDb(): Promise<SQLite.SQLiteDatabase> {
 
   if ( !dbPromise ) {
     dbPromise = ( async () => {
-      const db = await SQLite.openDatabaseAsync( 'focus_minimalist.db' );
-      await initTables( db );
+      let db: SQLite.SQLiteDatabase;
+      try {
+        db = await SQLite.openDatabaseAsync( 'focus_minimalist.db' );
+        await initTables( db );
+      } catch ( error ) {
+        if ( Platform.OS === 'web' ) {
+          // On Web, OPFS SyncAccessHandle can be locked by another tab or fast refresh.
+          // Retry briefly once, then fall back to an in-memory database so UI never locks up.
+          await new Promise( ( resolve ) => setTimeout( resolve, 120 ) );
+          try {
+            db = await SQLite.openDatabaseAsync( 'focus_minimalist.db' );
+            await initTables( db );
+          } catch ( retryError ) {
+            console.warn( '[SQLite] Web OPFS busy; falling back to in-memory database:', retryError );
+            db = await SQLite.openDatabaseAsync( ':memory:' );
+            await initTables( db );
+          }
+        } else {
+          throw error;
+        }
+      }
       dbInstance = db;
       return db;
     } )().catch( ( error: unknown ) => {
@@ -84,17 +105,21 @@ export async function getDb(): Promise<SQLite.SQLiteDatabase> {
 }
 
 async function initTables( db: SQLite.SQLiteDatabase ): Promise<void> {
+  if ( Platform.OS !== 'web' ) {
+    await db.execAsync( 'PRAGMA journal_mode = WAL;' );
+  }
   await db.execAsync( `
-    PRAGMA journal_mode = WAL;
-
     CREATE TABLE IF NOT EXISTS local_subjects (
       id TEXT PRIMARY KEY,
       user_id TEXT NOT NULL,
       name TEXT NOT NULL,
+      description TEXT,
       color TEXT NOT NULL,
       icon TEXT,
       goal_minutes_per_week INTEGER DEFAULT 0,
       total_seconds INTEGER DEFAULT 0,
+      is_archived INTEGER NOT NULL DEFAULT 0,
+      archived_at TEXT,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
@@ -249,6 +274,10 @@ async function initTables( db: SQLite.SQLiteDatabase ): Promise<void> {
       subject_id TEXT,
       title TEXT NOT NULL,
       exam_date TEXT NOT NULL,
+      start_time TEXT,
+      end_time TEXT,
+      reminder_at TEXT,
+      prep_start_date TEXT,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
@@ -383,6 +412,31 @@ async function initTables( db: SQLite.SQLiteDatabase ): Promise<void> {
     );
   `);
 
+  const subjectColumns = await db.getAllAsync<{ name: string }>( 'PRAGMA table_info(local_subjects)' );
+  if ( !subjectColumns.some( ( column ) => column.name === 'description' ) ) {
+    await db.execAsync( 'ALTER TABLE local_subjects ADD COLUMN description TEXT' );
+  }
+  if ( !subjectColumns.some( ( column ) => column.name === 'is_archived' ) ) {
+    await db.execAsync( 'ALTER TABLE local_subjects ADD COLUMN is_archived INTEGER NOT NULL DEFAULT 0' );
+  }
+  if ( !subjectColumns.some( ( column ) => column.name === 'archived_at' ) ) {
+    await db.execAsync( 'ALTER TABLE local_subjects ADD COLUMN archived_at TEXT' );
+  }
+
+  const examColumns = await db.getAllAsync<{ name: string }>( 'PRAGMA table_info(local_study_exams)' );
+  if ( !examColumns.some( ( column ) => column.name === 'start_time' ) ) {
+    await db.execAsync( 'ALTER TABLE local_study_exams ADD COLUMN start_time TEXT' );
+  }
+  if ( !examColumns.some( ( column ) => column.name === 'end_time' ) ) {
+    await db.execAsync( 'ALTER TABLE local_study_exams ADD COLUMN end_time TEXT' );
+  }
+  if ( !examColumns.some( ( column ) => column.name === 'reminder_at' ) ) {
+    await db.execAsync( 'ALTER TABLE local_study_exams ADD COLUMN reminder_at TEXT' );
+  }
+  if ( !examColumns.some( ( column ) => column.name === 'prep_start_date' ) ) {
+    await db.execAsync( 'ALTER TABLE local_study_exams ADD COLUMN prep_start_date TEXT' );
+  }
+
   const cardColumns = await db.getAllAsync<{name: string}>('PRAGMA table_info(local_flashcards)');
   if (!cardColumns.some(column => column.name === 'repetitions')) await db.execAsync('ALTER TABLE local_flashcards ADD COLUMN repetitions INTEGER');
   if (!cardColumns.some(column => column.name === 'ease_factor')) await db.execAsync('ALTER TABLE local_flashcards ADD COLUMN ease_factor REAL');
@@ -476,13 +530,18 @@ async function initTables( db: SQLite.SQLiteDatabase ): Promise<void> {
 }
 
 // ─── Local Subjects ──────────────────────────────────────────────────────────
-export async function getLocalSubjects( userId: string ): Promise<Subject[]> {
+export async function getLocalSubjects( userId: string, includeArchived: boolean = false ): Promise<Subject[]> {
   const db = await getDb();
-  const rows = await db.getAllAsync<Subject>(
-    'SELECT * FROM local_subjects WHERE user_id = ? ORDER BY created_at ASC',
+  const rows = await db.getAllAsync<Omit<Subject, 'is_archived'> & { is_archived?: number | boolean }>(
+    includeArchived
+      ? 'SELECT * FROM local_subjects WHERE user_id = ? ORDER BY COALESCE(is_archived, 0) ASC, created_at ASC'
+      : 'SELECT * FROM local_subjects WHERE user_id = ? AND COALESCE(is_archived, 0) = 0 ORDER BY created_at ASC',
     [ userId ]
   );
-  return rows;
+  return rows.map( ( row ) => ( {
+    ...row,
+    is_archived: Boolean( row.is_archived ),
+  } ) );
 }
 
 export async function deduplicateLocalSubjects( userId: string ): Promise<void> {
@@ -535,16 +594,19 @@ export async function insertLocalSubject( subject: Subject ): Promise<void> {
   const db = await getDb();
   await db.runAsync(
     `INSERT OR REPLACE INTO local_subjects
-     (id, user_id, name, color, icon, goal_minutes_per_week, total_seconds, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     (id, user_id, name, description, color, icon, goal_minutes_per_week, total_seconds, is_archived, archived_at, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       subject.id,
       subject.user_id,
       subject.name,
+      subject.description ?? null,
       subject.color,
       subject.icon ?? null,
       subject.goal_minutes_per_week,
       subject.total_seconds,
+      subject.is_archived ? 1 : 0,
+      subject.archived_at ?? null,
       subject.created_at,
       subject.updated_at,
     ]
@@ -568,19 +630,98 @@ export async function updateLocalSubjectTotalSeconds(
   );
 }
 
-export async function deleteLocalSubject( id: string, userId: string ): Promise<void> {
+export async function getLocalSubjectAssociations(
+  userId: string,
+  subjectId: string
+): Promise<SubjectAssociations> {
   const db = await getDb();
+  const [ sessionsRow, tasksRow, examsRow, flashcardsRow, notesRow, goalsRow ] = await Promise.all( [
+    db.getFirstAsync<{ cnt: number }>( 'SELECT COUNT(*) AS cnt FROM local_sessions WHERE user_id = ? AND subject_id = ?', [ userId, subjectId ] ),
+    db.getFirstAsync<{ cnt: number }>( 'SELECT COUNT(*) AS cnt FROM local_study_tasks WHERE user_id = ? AND subject_id = ?', [ userId, subjectId ] ),
+    db.getFirstAsync<{ cnt: number }>( 'SELECT COUNT(*) AS cnt FROM local_study_exams WHERE user_id = ? AND subject_id = ?', [ userId, subjectId ] ),
+    db.getFirstAsync<{ cnt: number }>( 'SELECT COUNT(*) AS cnt FROM local_flashcards WHERE user_id = ? AND subject_id = ?', [ userId, subjectId ] ),
+    db.getFirstAsync<{ cnt: number }>( 'SELECT COUNT(*) AS cnt FROM local_learning_notes WHERE user_id = ? AND subject_id = ?', [ userId, subjectId ] ),
+    db.getFirstAsync<{ cnt: number }>( 'SELECT COUNT(*) AS cnt FROM local_goals WHERE user_id = ? AND subject_id = ?', [ userId, subjectId ] ),
+  ] );
+  return {
+    sessionsCount: sessionsRow?.cnt ?? 0,
+    tasksCount: tasksRow?.cnt ?? 0,
+    examsCount: examsRow?.cnt ?? 0,
+    flashcardsCount: flashcardsRow?.cnt ?? 0,
+    notesCount: notesRow?.cnt ?? 0,
+    goalsCount: goalsRow?.cnt ?? 0,
+  };
+}
+
+export async function deleteLocalSubject(
+  id: string,
+  userId: string,
+  strategy: SubjectDeleteStrategy = 'unlink',
+  reassignSubjectId: string | null = null
+): Promise<void> {
+  const db = await getDb();
+  const targetId = strategy === 'reassign' && reassignSubjectId && reassignSubjectId !== id
+    ? reassignSubjectId
+    : null;
+
   await db.withTransactionAsync( async () => {
+    // Always preserve historical focus sessions and exam records (reassign or set subject_id = NULL)
     await db.runAsync(
-      'UPDATE local_sessions SET subject_id = NULL WHERE subject_id = ? AND user_id = ?',
-      [ id, userId ]
+      'UPDATE local_sessions SET subject_id = ? WHERE subject_id = ? AND user_id = ?',
+      [ targetId, id, userId ]
     );
     await db.runAsync(
-      'DELETE FROM local_goals WHERE subject_id = ? AND user_id = ?',
-      [ id, userId ]
+      'UPDATE local_study_exams SET subject_id = ? WHERE subject_id = ? AND user_id = ?',
+      [ targetId, id, userId ]
     );
+    await db.runAsync(
+      'UPDATE local_flashcards SET subject_id = ? WHERE subject_id = ? AND user_id = ?',
+      [ targetId, id, userId ]
+    );
+    await db.runAsync(
+      'UPDATE local_learning_notes SET subject_id = ? WHERE subject_id = ? AND user_id = ?',
+      [ targetId, id, userId ]
+    );
+
+    if ( strategy === 'delete_tasks' ) {
+      await db.runAsync(
+        'DELETE FROM local_study_tasks WHERE subject_id = ? AND user_id = ? AND completed_at IS NULL',
+        [ id, userId ]
+      );
+      await db.runAsync(
+        'UPDATE local_study_tasks SET subject_id = NULL WHERE subject_id = ? AND user_id = ?',
+        [ id, userId ]
+      );
+      await db.runAsync(
+        'DELETE FROM local_goals WHERE subject_id = ? AND user_id = ?',
+        [ id, userId ]
+      );
+    } else if ( targetId ) {
+      await db.runAsync(
+        'UPDATE local_study_tasks SET subject_id = ? WHERE subject_id = ? AND user_id = ?',
+        [ targetId, id, userId ]
+      );
+      await db.runAsync(
+        'UPDATE local_goals SET subject_id = ? WHERE subject_id = ? AND user_id = ?',
+        [ targetId, id, userId ]
+      );
+    } else {
+      await db.runAsync(
+        'UPDATE local_study_tasks SET subject_id = NULL WHERE subject_id = ? AND user_id = ?',
+        [ id, userId ]
+      );
+      await db.runAsync(
+        'DELETE FROM local_goals WHERE subject_id = ? AND user_id = ?',
+        [ id, userId ]
+      );
+    }
+
     await db.runAsync( 'DELETE FROM local_subjects WHERE id = ? AND user_id = ?', [ id, userId ] );
   } );
+
+  if ( targetId ) {
+    await updateLocalSubjectTotalSeconds( userId, targetId );
+  }
 }
 
 export async function getLocalGoals( userId: string ): Promise<StudyGoal[]> {

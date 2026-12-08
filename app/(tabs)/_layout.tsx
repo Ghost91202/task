@@ -84,13 +84,13 @@ export default function TabLayout() {
         }}
       />
       <Tabs.Screen
-        name="stats"
+        name="community"
         options={{
-          title: 'Insights',
-          tabBarAccessibilityLabel: 'Insights and analytics',
+          title: 'Community',
+          tabBarAccessibilityLabel: 'Community and study rooms',
           tabBarIcon: ( { color, focused } ) => (
             <View style={[ styles.iconWrapper, focused && { backgroundColor: colors.tabBarActivePill } ]}>
-              <Ionicons name={focused ? 'bar-chart' : 'bar-chart-outline'} size={20} color={color as string} />
+              <Ionicons name={focused ? 'people' : 'people-outline'} size={20} color={color as string} />
             </View>
           ),
         }}

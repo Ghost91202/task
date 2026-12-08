@@ -85,8 +85,22 @@ async function cacheRemoteRow( table: LearningTable, row: Record<string, unknown
       break;
     case 'exams':
       await db.runAsync(
-        'INSERT OR REPLACE INTO local_study_exams (id, user_id, subject_id, title, exam_date, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-        bindParams( row.id, row.user_id, row.subject_id, row.title, row.exam_date, row.created_at, row.updated_at )
+        `INSERT OR REPLACE INTO local_study_exams
+         (id, user_id, subject_id, title, exam_date, start_time, end_time, reminder_at, prep_start_date, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        bindParams(
+          row.id,
+          row.user_id,
+          row.subject_id,
+          row.title,
+          row.exam_date,
+          row.start_time ?? null,
+          row.end_time ?? null,
+          row.reminder_at ?? null,
+          row.prep_start_date ?? null,
+          row.created_at,
+          row.updated_at
+        )
       );
       break;
     case 'exam_topics':
@@ -362,7 +376,13 @@ export const learningRepository = {
     userId: string,
     title: string,
     examDate: string,
-    subjectId: string | null
+    subjectId: string | null,
+    extras?: {
+      start_time?: string | null;
+      end_time?: string | null;
+      reminder_at?: string | null;
+      prep_start_date?: string | null;
+    }
   ): Promise<StudyExam> {
     const timestamp = now();
     const exam: StudyExam = {
@@ -371,17 +391,103 @@ export const learningRepository = {
       subject_id: subjectId,
       title: title.trim(),
       exam_date: examDate,
+      start_time: extras?.start_time ?? null,
+      end_time: extras?.end_time ?? null,
+      reminder_at: extras?.reminder_at ?? null,
+      prep_start_date: extras?.prep_start_date ?? null,
       created_at: timestamp,
       updated_at: timestamp,
     };
     const db = await getDb();
     await db.runAsync(
-      'INSERT INTO local_study_exams (id, user_id, subject_id, title, exam_date, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      [ exam.id, exam.user_id, exam.subject_id, exam.title, exam.exam_date, exam.created_at, exam.updated_at ]
+      `INSERT INTO local_study_exams
+       (id, user_id, subject_id, title, exam_date, start_time, end_time, reminder_at, prep_start_date, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        exam.id,
+        exam.user_id,
+        exam.subject_id,
+        exam.title,
+        exam.exam_date,
+        exam.start_time ?? null,
+        exam.end_time ?? null,
+        exam.reminder_at ?? null,
+        exam.prep_start_date ?? null,
+        exam.created_at,
+        exam.updated_at,
+      ]
     );
-    await queueCloudChange( 'insert', 'exams', exam );
-    await scheduleLearningReminder( 'exam', exam.id, userId, exam.title, exam.exam_date );
+    await queueCloudChange( 'insert', 'exams', {
+      id: exam.id,
+      user_id: exam.user_id,
+      subject_id: exam.subject_id,
+      title: exam.title,
+      exam_date: exam.exam_date,
+      created_at: exam.created_at,
+      updated_at: exam.updated_at,
+    } );
+    await scheduleLearningReminder( 'exam', exam.id, userId, exam.title, exam.reminder_at || exam.exam_date );
     return exam;
+  },
+
+  async updateExam(
+    userId: string,
+    examId: string,
+    updates: {
+      title?: string;
+      exam_date?: string;
+      subject_id?: string | null;
+      start_time?: string | null;
+      end_time?: string | null;
+      reminder_at?: string | null;
+      prep_start_date?: string | null;
+    }
+  ): Promise<StudyExam> {
+    const db = await getDb();
+    const existing = await db.getFirstAsync<StudyExam>(
+      'SELECT * FROM local_study_exams WHERE id = ? AND user_id = ?',
+      [ examId, userId ]
+    );
+    if ( !existing ) throw new Error( 'Exam not found.' );
+    const updated: StudyExam = {
+      ...existing,
+      title: updates.title !== undefined ? updates.title.trim() : existing.title,
+      exam_date: updates.exam_date !== undefined ? updates.exam_date : existing.exam_date,
+      subject_id: updates.subject_id !== undefined ? updates.subject_id : existing.subject_id,
+      start_time: updates.start_time !== undefined ? updates.start_time : ( existing.start_time ?? null ),
+      end_time: updates.end_time !== undefined ? updates.end_time : ( existing.end_time ?? null ),
+      reminder_at: updates.reminder_at !== undefined ? updates.reminder_at : ( existing.reminder_at ?? null ),
+      prep_start_date: updates.prep_start_date !== undefined ? updates.prep_start_date : ( existing.prep_start_date ?? null ),
+      updated_at: now(),
+    };
+    await db.runAsync(
+      `UPDATE local_study_exams
+       SET subject_id = ?, title = ?, exam_date = ?, start_time = ?, end_time = ?, reminder_at = ?, prep_start_date = ?, updated_at = ?
+       WHERE id = ? AND user_id = ?`,
+      [
+        updated.subject_id,
+        updated.title,
+        updated.exam_date,
+        updated.start_time ?? null,
+        updated.end_time ?? null,
+        updated.reminder_at ?? null,
+        updated.prep_start_date ?? null,
+        updated.updated_at,
+        examId,
+        userId,
+      ]
+    );
+    await queueCloudChange( 'update', 'exams', {
+      id: updated.id,
+      user_id: updated.user_id,
+      subject_id: updated.subject_id,
+      title: updated.title,
+      exam_date: updated.exam_date,
+      created_at: updated.created_at,
+      updated_at: updated.updated_at,
+    } );
+    await scheduleLearningReminder( 'exam', updated.id, userId, updated.title, updated.reminder_at || updated.exam_date );
+    return updated;
   },
 
   async deleteExam( userId: string, examId: string ): Promise<void> {

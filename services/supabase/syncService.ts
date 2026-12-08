@@ -20,10 +20,13 @@ const subjectSchema = z.object( {
 	id: z.string().uuid(),
 	user_id: z.string().uuid(),
 	name: z.string().min( 1 ),
+	description: z.string().nullable().optional(),
 	color: z.string(),
 	icon: z.string().nullable().optional(),
 	goal_minutes_per_week: z.number().int().nonnegative(),
 	total_seconds: z.number().int().nonnegative(),
+	is_archived: z.boolean().optional(),
+	archived_at: z.string().nullable().optional(),
 	created_at: z.string(),
 	updated_at: z.string(),
 } );
@@ -396,7 +399,7 @@ export async function syncPendingChanges(
 					( { error } = await supabase.from( 'subjects' ).upsert( parsed.data, { onConflict: 'id' } ) );
 				} else if ( change.action === 'update' && id ) {
 					const updates: Record<string, unknown> = {};
-					for ( const field of [ 'name', 'color', 'icon', 'goal_minutes_per_week', 'updated_at' ] as const ) {
+					for ( const field of [ 'name', 'description', 'color', 'icon', 'goal_minutes_per_week', 'is_archived', 'archived_at', 'updated_at' ] as const ) {
 						if ( field in payload ) updates[ field ] = payload[ field ];
 					}
 					const res = await supabase.from( 'subjects' ).update( updates ).eq( 'id', id ).eq( 'user_id', userId ).select( 'id' ).maybeSingle();

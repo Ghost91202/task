@@ -1,7 +1,7 @@
 {
   "expo": {
-    "name": "APP",
-    "slug": "app",
+    "name": "Task",
+    "slug": "Task",
     "scheme": "focus",
     "version": "1.0.0",
     "orientation": "portrait",

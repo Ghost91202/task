@@ -43,10 +43,10 @@ import type {
 import { BorderRadius, Spacing } from '../../theme/spacing';
 import { Typography } from '../../theme/typography';
 
-type LearnSection = 'subjects' | 'planner' | 'cards' | 'exams' | 'journal';
+type LearnSection = 'cards' | 'exams' | 'journal' | 'planner';
 type PlannerCalendarView = 'day' | 'week' | 'month';
 type PlannerSort = 'priority' | 'due' | 'duration';
-type FormKind = 'plan' | 'task' | 'card' | 'deck' | 'exam' | 'note';
+type FormKind = 'plan' | 'card' | 'deck';
 
 interface LearnHubProps {
   initialSection?: LearnSection;
@@ -69,11 +69,10 @@ interface StudyCoachResponse {
 }
 
 const SECTIONS: { id: LearnSection; label: string }[] = [
-  { id: 'subjects', label: 'Subjects' },
-  { id: 'planner', label: 'Planner' },
-  { id: 'cards', label: 'Flashcards' },
+  { id: 'cards', label: 'Cards' },
   { id: 'exams', label: 'Exams' },
   { id: 'journal', label: 'Journal' },
+  { id: 'planner', label: 'Planner' },
 ];
 
 const MOODS: { id: JournalMood; label: string; emoji: string }[] = [
@@ -83,15 +82,6 @@ const MOODS: { id: JournalMood; label: string; emoji: string }[] = [
   { id: 'tired', label: 'Tired', emoji: '😴' },
   { id: 'stressed', label: 'Stressed', emoji: '🌀' },
 ];
-
-function isValidDateOnly( value: string ): boolean {
-  if ( !/^\d{4}-\d{2}-\d{2}$/.test( value ) ) return false;
-  const [ year, month, day ] = value.split( '-' ).map( Number );
-  const date = new Date( Date.UTC( year, month - 1, day ) );
-  return date.getUTCFullYear() === year &&
-    date.getUTCMonth() === month - 1 &&
-    date.getUTCDate() === day;
-}
 
 function dateKey( date: Date ): string {
   const year = date.getFullYear();
@@ -160,7 +150,8 @@ export function LearnHub( { userId, subjects, onManageSubjects, initialSection }
   const { colors, reducedMotion, systemReducedMotion, journalLockPin } = useSettingsStore();
   const isReduced = reducedMotion || systemReducedMotion;
 
-  const [ section, setSection ] = useState<LearnSection>( initialSection ?? 'subjects' );
+  const [ section, setSection ] = useState<LearnSection>( initialSection ?? 'cards' );
+  const [ showCoach, setShowCoach ] = useState( false );
   const [ form, setForm ] = useState<FormKind | null>( null );
   const [ plans, setPlans ] = useState<StudyPlan[]>( [] );
   const [ tasks, setTasks ] = useState<StudyTask[]>( [] );
@@ -189,8 +180,6 @@ export function LearnHub( { userId, subjects, onManageSubjects, initialSection }
   const [ subjectFilterId, setSubjectFilterId ] = useState<string | null>( null );
   const [ priorityFilter, setPriorityFilter ] = useState<StudyPriority | null>( null );
   const [ reschedulingTaskId, setReschedulingTaskId ] = useState<string | null>( null );
-  const [ editingTaskId, setEditingTaskId ] = useState<string | null>( null );
-  const [ selectedParentTaskId, setSelectedParentTaskId ] = useState<string | null>( null );
 
   // Study Coach state
   const [ aiObjective, setAiObjective ] = useState( '' );
@@ -216,16 +205,11 @@ export function LearnHub( { userId, subjects, onManageSubjects, initialSection }
   const [ journalUnlocked, setJournalUnlocked ] = useState( false );
   const [ pinEntry, setPinEntry ] = useState( '' );
   const [ noteSearch, setNoteSearch ] = useState( '' );
-  const [ noteMood, setNoteMood ] = useState<JournalMood | null>( 'focused' );
-  const [ noteTagsInput, setNoteTagsInput ] = useState( '' );
-  const [ reviewNoteId, setReviewNoteId ] = useState<string | null>( null );
 
   // Shared modal form state
   const [ title, setTitle ] = useState( '' );
   const [ details, setDetails ] = useState( '' );
   const [ dueDate, setDueDate ] = useState( '' );
-  const [ estimatedMinutes, setEstimatedMinutes ] = useState( '25' );
-  const [ priority, setPriority ] = useState<StudyPriority>( 2 );
   const [ selectedSubjectId, setSelectedSubjectId ] = useState<string | null>( null );
   const [ selectedPlanId, setSelectedPlanId ] = useState<string | null>( null );
   const [ formDeckId, setFormDeckId ] = useState<string | null>( null );
@@ -274,17 +258,10 @@ export function LearnHub( { userId, subjects, onManageSubjects, initialSection }
     setTitle( '' );
     setDetails( '' );
     setDueDate( '' );
-    setEstimatedMinutes( '25' );
-    setPriority( 2 );
     setSelectedSubjectId( null );
     setSelectedPlanId( null );
     setFormDeckId( selectedDeckId );
-    setReviewNoteId( null );
-    setEditingTaskId( null );
-    setSelectedParentTaskId( null );
     setEditingCardId( null );
-    setNoteMood( 'focused' );
-    setNoteTagsInput( '' );
   };
 
   const openForm = ( kind: FormKind ) => {
@@ -298,7 +275,7 @@ export function LearnHub( { userId, subjects, onManageSubjects, initialSection }
       Alert.alert( 'Title required', 'Enter a title before saving.' );
       return;
     }
-    const titleLimit = form === 'task' ? 200 : form === 'card' ? 5000 : 160;
+    const titleLimit = form === 'card' ? 5000 : 160;
     if ( title.trim().length > titleLimit ) {
       Alert.alert( 'Title too long', `Keep this field under ${ titleLimit } characters.` );
       return;
@@ -313,43 +290,6 @@ export function LearnHub( { userId, subjects, onManageSubjects, initialSection }
           description: details || null,
           subjectId: selectedSubjectId,
         } );
-      } else if ( form === 'task' ) {
-        const minutes = Number( estimatedMinutes );
-        if ( !Number.isInteger( minutes ) || minutes < 1 || minutes > 1440 ) {
-          Alert.alert( 'Invalid duration', 'Estimated time must be between 1 and 1440 minutes.' );
-          return;
-        }
-        let dueAt: string | null = null;
-        if ( dueDate.trim() ) {
-          if ( !isValidDateOnly( dueDate.trim() ) ) {
-            Alert.alert( 'Invalid due date', 'Use the YYYY-MM-DD format.' );
-            return;
-          }
-          dueAt = new Date( `${ dueDate.trim() }T23:59:59` ).toISOString();
-        }
-        const taskInput = {
-          title,
-          details,
-          dueAt,
-          priority,
-          estimatedMinutes: minutes,
-          subjectId: selectedSubjectId,
-          planId: selectedPlanId,
-          parentTaskId: selectedParentTaskId,
-        };
-        if ( editingTaskId ) {
-          await learningRepository.updateTask( userId, editingTaskId, {
-            title: taskInput.title,
-            details: taskInput.details || null,
-            due_at: taskInput.dueAt,
-            priority: taskInput.priority,
-            estimated_minutes: taskInput.estimatedMinutes,
-            subject_id: taskInput.subjectId,
-            plan_id: taskInput.planId,
-          } );
-        } else {
-          await learningRepository.createTask( userId, taskInput );
-        }
       } else if ( form === 'card' ) {
         if ( !details.trim() ) {
           Alert.alert( 'Answer required', 'Enter the answer for this card.' );
@@ -372,26 +312,6 @@ export function LearnHub( { userId, subjects, onManageSubjects, initialSection }
             deckId: formDeckId,
           } );
         }
-      } else if ( form === 'exam' ) {
-        if ( !isValidDateOnly( dueDate.trim() ) ) {
-          Alert.alert( 'Exam date required', 'Use the YYYY-MM-DD format.' );
-          return;
-        }
-        await learningRepository.createExam( userId, title, dueDate.trim(), selectedSubjectId );
-      } else {
-        if ( !details.trim() ) {
-          Alert.alert( 'Note required', 'Add some learning notes before saving.' );
-          return;
-        }
-        const tags = noteTagsInput.split( ',' ).map( ( t ) => t.trim() ).filter( Boolean );
-        await learningRepository.saveNote( userId, {
-          id: reviewNoteId ?? undefined,
-          title,
-          content: details,
-          subjectId: selectedSubjectId,
-          mood: noteMood,
-          tags,
-        } );
       }
       resetForm();
       await loadData();
@@ -711,7 +631,7 @@ export function LearnHub( { userId, subjects, onManageSubjects, initialSection }
 
   return (
     <View style={styles.container}>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.nav}>
+      <View style={styles.nav}>
         {SECTIONS.map( ( item ) => {
           const active = section === item.id;
           return (
@@ -728,13 +648,21 @@ export function LearnHub( { userId, subjects, onManageSubjects, initialSection }
                 },
               ]}
             >
-              <Text style={{ color: active ? colors.onAccent : colors.text, fontWeight: '600', fontSize: 13 }}>
+              <Text
+                style={{
+                  color: active ? colors.onAccent : colors.text,
+                  fontWeight: '600',
+                  fontSize: 13,
+                  textAlign: 'center',
+                }}
+                numberOfLines={1}
+              >
                 {item.label}
               </Text>
             </TouchableOpacity>
           );
         } )}
-      </ScrollView>
+      </View>
 
       {error ? (
         <Card variant="flat" style={styles.messageCard}>
@@ -744,79 +672,67 @@ export function LearnHub( { userId, subjects, onManageSubjects, initialSection }
         </Card>
       ) : null}
 
-      {section === 'subjects' && (
-        <View>
-          <View style={styles.headingRow}>
-            <View style={styles.flex}>
-              <Text style={[ styles.sectionTitle, { color: colors.text } ]}>Your subjects</Text>
-              <Text style={[ styles.body, { color: colors.textSecondary } ]}>Organize study topics and monitor weekly goals.</Text>
-            </View>
-            <Button title="Manage" onPress={onManageSubjects} variant="outline" size="sm" />
-          </View>
-          {subjects.map( ( subject ) => {
-            const subTasks = tasks.filter( ( t ) => t.subject_id === subject.id );
-            const subCards = cards.filter( ( c ) => c.subject_id === subject.id );
-            const weeklyMins = subject.goal_minutes_per_week || 300;
-            const prog = Math.min( 1, ( subject.total_seconds / 60 ) / weeklyMins );
-            return (
-              <Card key={subject.id} variant="outlined" style={styles.itemCard}>
-                <View style={styles.headingRow}>
-                  <Text style={[ styles.cardTitle, { color: colors.text } ]}>{subject.icon ?? '📚'} {subject.name}</Text>
-                  <Text style={[ styles.caption, { color: colors.accent, fontWeight: '700' } ]}>{Math.round( prog * 100 )}%</Text>
-                </View>
-                <ProgressBar progress={prog} color={subject.color} height={6} />
-                <Text style={[ styles.caption, { color: colors.textSecondary, marginTop: Spacing.xs } ]}>
-                  {Math.floor( subject.total_seconds / 60 )}m studied · {subTasks.length} tasks · {subCards.length} flashcards
-                </Text>
-              </Card>
-            );
-          } )}
-        </View>
-      )}
-
       {section === 'planner' && (
         <View>
-          <Card variant="flat" style={styles.messageCard}>
-            <Text style={[ styles.cardTitle, { color: colors.text } ]}>AI Study Coach</Text>
-            <Text style={[ styles.body, { color: colors.textSecondary } ]}>
-              Generate an editable study roadmap. Review every task before adding it to your planner.
-            </Text>
-            <Text style={[ styles.inputFieldLabel, { color: colors.textSecondary } ]}>LEARNING OBJECTIVE</Text>
-            <TextInput
-              value={aiObjective}
-              onChangeText={setAiObjective}
-              placeholder="e.g. Master Linear Algebra eigenvalues & proofs"
-              placeholderTextColor={colors.textTertiary}
-              maxLength={1000}
-              multiline
-              style={[ inputStyle, styles.multilineInput, { marginTop: 4 } ]}
-            />
-            <Text style={[ styles.inputFieldLabel, { color: colors.textSecondary } ]}>PLAN DURATION (DAYS, 1–30)</Text>
-            <TextInput
-              value={aiDays}
-              onChangeText={setAiDays}
-              keyboardType="number-pad"
-              placeholder="7"
-              placeholderTextColor={colors.textTertiary}
-              maxLength={2}
-              style={[ inputStyle, { marginTop: 4 } ]}
-            />
-            <View style={styles.coachConsentRow}>
-              <Text style={[ styles.caption, { color: colors.textSecondary, flex: 1 } ]}>
-                Include upcoming exams & pending tasks as context
+          <TouchableOpacity
+            onPress={() => setShowCoach( ( prev ) => !prev )}
+            accessibilityRole="button"
+            style={[
+              styles.coachCollapsedRow,
+              { backgroundColor: colors.surfaceSecondary, borderColor: colors.borderSubtle },
+            ]}
+          >
+            <View style={{ flex: 1 }}>
+              <Text style={[ styles.cardTitle, { color: colors.text } ]}>✨ AI Study Coach</Text>
+              <Text style={[ styles.caption, { color: colors.textSecondary, marginTop: 1 } ]}>
+                {showCoach ? 'Hide roadmap generator' : 'Generate an editable study roadmap'}
               </Text>
-              <Switch
-                value={aiIncludeContext}
-                onValueChange={setAiIncludeContext}
-                trackColor={{ false: colors.border, true: colors.accent }}
-              />
             </View>
-            {isUuid( userId ) && isSupabaseConfigured ? (
-              <Button title="Generate Editable Roadmap" onPress={() => void generateStudyPlan()} loading={busy} disabled={busy} />
-            ) : (
-              <Button title="Sign In to Use AI Study Coach" onPress={() => router.push( '/(auth)/login' )} variant="outline" />
-            )}
-          </Card>
+            <Ionicons name={showCoach ? 'chevron-up' : 'chevron-down'} size={18} color={colors.textSecondary} />
+          </TouchableOpacity>
+
+          {showCoach && (
+            <Card variant="flat" style={styles.messageCard}>
+              <Text style={[ styles.body, { color: colors.textSecondary } ]}>
+                Review every suggested task before adding it to your planner.
+              </Text>
+              <Text style={[ styles.inputFieldLabel, { color: colors.textSecondary } ]}>LEARNING OBJECTIVE</Text>
+              <TextInput
+                value={aiObjective}
+                onChangeText={setAiObjective}
+                placeholder="e.g. Master Linear Algebra eigenvalues & proofs"
+                placeholderTextColor={colors.textTertiary}
+                maxLength={1000}
+                multiline
+                style={[ inputStyle, styles.multilineInput, { marginTop: 4 } ]}
+              />
+              <Text style={[ styles.inputFieldLabel, { color: colors.textSecondary } ]}>PLAN DURATION (DAYS, 1–30)</Text>
+              <TextInput
+                value={aiDays}
+                onChangeText={setAiDays}
+                keyboardType="number-pad"
+                placeholder="7"
+                placeholderTextColor={colors.textTertiary}
+                maxLength={2}
+                style={[ inputStyle, { marginTop: 4 } ]}
+              />
+              <View style={styles.coachConsentRow}>
+                <Text style={[ styles.caption, { color: colors.textSecondary, flex: 1 } ]}>
+                  Include upcoming exams & pending tasks as context
+                </Text>
+                <Switch
+                  value={aiIncludeContext}
+                  onValueChange={setAiIncludeContext}
+                  trackColor={{ false: colors.border, true: colors.accent }}
+                />
+              </View>
+              {isUuid( userId ) && isSupabaseConfigured ? (
+                <Button title="Generate Editable Roadmap" onPress={() => void generateStudyPlan()} loading={busy} disabled={busy} />
+              ) : (
+                <Button title="Sign In to Use AI Study Coach" onPress={() => router.push( '/(auth)/login' )} variant="outline" />
+              )}
+            </Card>
+          )}
 
           <View style={styles.headingRow}>
             <View style={styles.flex}>
@@ -842,7 +758,12 @@ export function LearnHub( { userId, subjects, onManageSubjects, initialSection }
             </ScrollView>
           )}
 
-          <Button title="Add task" onPress={() => openForm( 'task' )} />
+          {tasks.length > 0 && (
+            <Button
+              title="Add task"
+              onPress={() => router.push( '/planner/task-editor' as never )}
+            />
+          )}
 
           <TextInput
             value={taskSearch}
@@ -1031,9 +952,9 @@ export function LearnHub( { userId, subjects, onManageSubjects, initialSection }
           </ScrollView>
 
           {tasks.length === 0 ? (
-            <EmptyState icon="🗓️" title="Plan your next study block" description="Add a task with a due date, priority, and time estimate." actionLabel="Create a task" onAction={() => openForm( 'task' )} />
+            <EmptyState icon="🗓️" title="Plan your next study block" description="Add a task with a due date, priority, and time estimate." actionLabel="Create a task" onAction={() => router.push( '/planner/task-editor' as never )} />
           ) : visibleTasks.length === 0 ? (
-            <EmptyState icon="🗓️" title="Nothing scheduled" description="No tasks match this date or filter." actionLabel="Add a task" onAction={() => openForm( 'task' )} />
+            <EmptyState icon="🗓️" title="Nothing scheduled" description="No tasks match this date or filter." actionLabel="Add a task" onAction={() => router.push( '/planner/task-editor' as never )} />
           ) : visibleTasks.map( ( task ) => {
             const subject = subjects.find( ( item ) => item.id === task.subject_id );
             const focusedMinutes = Math.floor( ( taskFocusSeconds.get( task.id ) ?? 0 ) / 60 );
@@ -1056,30 +977,19 @@ export function LearnHub( { userId, subjects, onManageSubjects, initialSection }
                     {task.due_at && <Text style={[ styles.caption, { color: colors.textSecondary } ]}>Due {dateKey( new Date( task.due_at ) )}</Text>}
                   </TouchableOpacity>
                   <TouchableOpacity
-                    onPress={() => {
-                      openForm( 'task' );
-                      setEditingTaskId( task.id );
-                      setTitle( task.title );
-                      setDetails( task.details ?? '' );
-                      setDueDate( task.due_at ? dateKey( new Date( task.due_at ) ) : '' );
-                      setEstimatedMinutes( String( task.estimated_minutes ) );
-                      setPriority( task.priority );
-                      setSelectedSubjectId( task.subject_id );
-                      setSelectedPlanId( task.plan_id );
-                    }}
+                    onPress={() => router.push( `/planner/task-editor?id=${ task.id }` as never )}
                     style={styles.taskAction}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Edit ${ task.title }`}
                   >
                     <Ionicons name="pencil-outline" size={18} color={colors.textSecondary} />
                   </TouchableOpacity>
                   {!task.parent_task_id && (
                     <TouchableOpacity
-                      onPress={() => {
-                        openForm( 'task' );
-                        setSelectedParentTaskId( task.id );
-                        setSelectedPlanId( task.plan_id );
-                        setSelectedSubjectId( task.subject_id );
-                      }}
+                      onPress={() => router.push( `/planner/task-editor?parentTaskId=${ task.id }` as never )}
                       style={styles.taskAction}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Add subtask for ${ task.title }`}
                     >
                       <Ionicons name="git-branch-outline" size={18} color={colors.accent} />
                     </TouchableOpacity>
@@ -1106,7 +1016,9 @@ export function LearnHub( { userId, subjects, onManageSubjects, initialSection }
                 {deckStats.due} due · {deckStats.total} cards · {deckStats.mastery}% mastery
               </Text>
             </View>
-            <Button title="Add card" onPress={() => openForm( 'card' )} variant="outline" size="sm" />
+            {cards.length > 0 && (
+              <Button title="Add card" onPress={() => openForm( 'card' )} variant="outline" size="sm" />
+            )}
           </View>
 
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
@@ -1243,10 +1155,18 @@ export function LearnHub( { userId, subjects, onManageSubjects, initialSection }
         <View>
           <View style={styles.headingRow}>
             <Text style={[ styles.sectionTitle, { color: colors.text } ]}>Exam preparation</Text>
-            <Button title="Add exam" onPress={() => openForm( 'exam' )} variant="outline" size="sm" />
+            {exams.length > 0 && (
+              <Button title="Add exam" onPress={() => router.push( '/exams/editor' as never )} variant="outline" size="sm" />
+            )}
           </View>
           {exams.length === 0 ? (
-            <EmptyState icon="🎓" title="No exams planned" description="Add an exam date, syllabus topics, and generate a suggested study schedule." actionLabel="Add an exam" onAction={() => openForm( 'exam' )} />
+            <EmptyState
+              icon="🎓"
+              title="No exams planned"
+              description="Schedule an exam date, start time, and syllabus checklist with one tap."
+              actionLabel="Schedule Exam"
+              onAction={() => router.push( '/exams/editor' as never )}
+            />
           ) : exams.map( ( exam ) => {
             const examTopics = topics[ exam.id ] ?? [];
             const completed = examTopics.filter( ( topic ) => topic.is_completed ).length;
@@ -1258,8 +1178,17 @@ export function LearnHub( { userId, subjects, onManageSubjects, initialSection }
                     <Text style={[ styles.cardTitle, { color: colors.text } ]}>{exam.title}</Text>
                     <Text style={[ styles.body, { color: colors.accent } ]}>
                       {daysUntil( exam.exam_date )} days left · {exam.exam_date.slice( 0, 10 )}
+                      {exam.start_time ? ` · ${ exam.start_time }${ exam.end_time ? `–${ exam.end_time }` : '' }` : ''}
                     </Text>
                   </View>
+                  <TouchableOpacity
+                    onPress={() => router.push( `/exams/editor?id=${ exam.id }` as never )}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Edit ${ exam.title }`}
+                    style={styles.taskAction}
+                  >
+                    <Ionicons name="pencil-outline" size={18} color={colors.textSecondary} />
+                  </TouchableOpacity>
                   <Badge
                     label={`${ completed }/${ examTopics.length } syllabus`}
                     color={colors.accent}
@@ -1346,10 +1275,12 @@ export function LearnHub( { userId, subjects, onManageSubjects, initialSection }
                 <View style={styles.flex}>
                   <Text style={[ styles.sectionTitle, { color: colors.text } ]}>Learning journal</Text>
                   <Text style={[ styles.caption, { color: colors.textSecondary } ]}>
-                    🔒 Private by default — never shared with Study Coach or Focus Rooms
+                    🔒 Private by default — sharing requires explicit consent
                   </Text>
                 </View>
-                <Button title="Write note" onPress={() => openForm( 'note' )} variant="outline" size="sm" />
+                {notes.length > 0 && (
+                  <Button title="Write note" onPress={() => router.push( '/journal/editor' as never )} variant="outline" size="sm" />
+                )}
               </View>
               <TextInput
                 value={noteSearch}
@@ -1359,19 +1290,11 @@ export function LearnHub( { userId, subjects, onManageSubjects, initialSection }
                 style={inputStyle}
               />
               {filteredNotes.length === 0 ? (
-                <EmptyState icon="✍️" title="Capture what you learn" description="Record reflections, tough concepts, mood, and tomorrow's priorities." actionLabel="Write a note" onAction={() => openForm( 'note' )} />
+                <EmptyState icon="✍️" title="Capture what you learn" description="Record reflections, tough concepts, mood, and tomorrow's priorities." actionLabel="Write a note" onAction={() => router.push( '/journal/editor' as never )} />
               ) : filteredNotes.map( ( note ) => (
                 <Card key={note.id} variant="outlined" style={styles.itemCard}>
                   <TouchableOpacity
-                    onPress={() => {
-                      setReviewNoteId( note.id );
-                      setTitle( note.title );
-                      setDetails( note.content );
-                      setSelectedSubjectId( note.subject_id );
-                      setNoteMood( note.mood ?? 'focused' );
-                      setNoteTagsInput( ( note.tags ?? [] ).join( ', ' ) );
-                      setForm( 'note' );
-                    }}
+                    onPress={() => router.push( `/journal/editor?id=${ note.id }` as never )}
                   >
                     <View style={styles.headingRow}>
                       <Text style={[ styles.cardTitle, { color: colors.text, flex: 1 } ]}>{note.title}</Text>
@@ -1403,17 +1326,19 @@ export function LearnHub( { userId, subjects, onManageSubjects, initialSection }
         </View>
       )}
 
-      {/* Create / Edit Modal */}
+      {/* Create / Edit Contextual Modal (Plan / Flashcard / Deck) */}
       <Modal visible={form !== null} transparent animationType={isReduced ? 'none' : 'slide'} onRequestClose={resetForm}>
         <View style={[ styles.modalBackdrop, { backgroundColor: colors.overlay } ]}>
           <View style={[ styles.modal, { backgroundColor: colors.surface } ]}>
             <ScrollView keyboardShouldPersistTaps="handled">
               <Text style={[ styles.sectionTitle, { color: colors.text } ]}>
-                {form === 'plan' ? 'New study plan' :
-                  form === 'deck' ? 'New flashcard deck' :
-                    form === 'task' ? editingTaskId ? 'Edit study task' : selectedParentTaskId ? 'New subtask' : 'New study task' :
-                      form === 'card' ? editingCardId ? 'Edit flashcard' : 'New flashcard' :
-                        form === 'exam' ? 'New exam' : reviewNoteId ? 'Edit journal note' : 'New journal note'}
+                {form === 'plan'
+                  ? 'New study plan'
+                  : form === 'deck'
+                    ? 'New flashcard deck'
+                    : editingCardId
+                      ? 'Edit flashcard'
+                      : 'New flashcard'}
               </Text>
               <TextInput
                 value={title}
@@ -1422,18 +1347,15 @@ export function LearnHub( { userId, subjects, onManageSubjects, initialSection }
                 placeholderTextColor={colors.textTertiary}
                 style={inputStyle}
               />
-              {form !== 'exam' && form !== 'plan' && (
+              {form !== 'plan' && (
                 <TextInput
                   value={details}
                   onChangeText={setDetails}
-                  placeholder={form === 'card' ? 'Answer' : form === 'deck' ? 'Description (optional)' : form === 'task' ? 'Details (optional)' : 'What did you study, learn, and plan next?'}
+                  placeholder={form === 'card' ? 'Answer' : 'Description (optional)'}
                   placeholderTextColor={colors.textTertiary}
-                  multiline={form === 'note' || form === 'card'}
-                  style={[ inputStyle, ( form === 'note' || form === 'card' ) ? styles.multilineInput : null ]}
+                  multiline={form === 'card'}
+                  style={[ inputStyle, form === 'card' ? styles.multilineInput : null ]}
                 />
-              )}
-              {( form === 'task' || form === 'exam' ) && (
-                <TextInput value={dueDate} onChangeText={setDueDate} placeholder={form === 'exam' ? 'Exam date YYYY-MM-DD' : 'Due date YYYY-MM-DD (optional)'} placeholderTextColor={colors.textTertiary} style={inputStyle} />
               )}
               {form === 'card' && (
                 <>
@@ -1447,29 +1369,7 @@ export function LearnHub( { userId, subjects, onManageSubjects, initialSection }
                   )}
                 </>
               )}
-              {form === 'note' && (
-                <>
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: Spacing.sm }}>
-                    {MOODS.map( ( m ) => (
-                      <Chip key={m.id} label={`${ m.emoji } ${ m.label }`} selected={noteMood === m.id} onPress={() => setNoteMood( m.id )} style={{ marginRight: Spacing.xs }} />
-                    ) )}
-                  </ScrollView>
-                  <TextInput value={noteTagsInput} onChangeText={setNoteTagsInput} placeholder="Tags (comma-separated, e.g. calculus, revision)" placeholderTextColor={colors.textTertiary} style={inputStyle} />
-                </>
-              )}
-              {form === 'task' && (
-                <>
-                  <TextInput value={estimatedMinutes} onChangeText={setEstimatedMinutes} keyboardType="number-pad" placeholder="Estimated minutes" placeholderTextColor={colors.textTertiary} style={inputStyle} />
-                  <View style={styles.actionsRow}>
-                    {[ 1, 2, 3, 4 ].map( ( value ) => (
-                      <TouchableOpacity key={value} onPress={() => setPriority( value as StudyPriority )} style={[ styles.priority, { backgroundColor: priority === value ? colors.accent : colors.surfaceSecondary } ]}>
-                        <Text style={{ color: priority === value ? colors.onAccent : colors.text }}>P{value}</Text>
-                      </TouchableOpacity>
-                    ) )}
-                  </View>
-                </>
-              )}
-              {[ 'task', 'exam', 'card', 'deck', 'note' ].includes( form ?? '' ) && subjects.length > 0 && (
+              {( form === 'card' || form === 'deck' ) && subjects.length > 0 && (
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: Spacing.sm }}>
                   {subjects.map( ( subject ) => (
                     <Chip
@@ -1485,7 +1385,7 @@ export function LearnHub( { userId, subjects, onManageSubjects, initialSection }
               <View style={styles.actionsRow}>
                 <Button title="Cancel" onPress={resetForm} variant="outline" style={styles.flex} />
                 <Button
-                  title={( form === 'task' && editingTaskId ) || ( form === 'card' && editingCardId ) ? 'Save changes' : 'Save'}
+                  title={form === 'card' && editingCardId ? 'Save changes' : 'Save'}
                   onPress={() => void handleSave()}
                   loading={busy}
                   style={styles.flex}
@@ -1603,14 +1503,26 @@ export function LearnHub( { userId, subjects, onManageSubjects, initialSection }
 
 const styles = StyleSheet.create( {
   container: { flex: 1 },
-  nav: { gap: Spacing.sm, paddingVertical: Spacing.sm, paddingHorizontal: 2 },
+  nav: { flexDirection: 'row', gap: 6, paddingVertical: Spacing.sm },
   navItem: {
+    flex: 1,
     borderRadius: BorderRadius.full,
     borderWidth: 1,
-    paddingHorizontal: Spacing.md,
+    paddingHorizontal: Spacing.xs,
     paddingVertical: Spacing.sm,
     minHeight: 44,
+    alignItems: 'center',
     justifyContent: 'center',
+  },
+  coachCollapsedRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.sm,
+    padding: Spacing.md,
+    borderRadius: BorderRadius.lg,
+    borderWidth: 1,
+    marginBottom: Spacing.sm,
   },
   sectionTitle: { fontSize: Typography.fontSize.lg, fontWeight: '700', marginBottom: Spacing.xs },
   body: { fontSize: Typography.fontSize.sm, lineHeight: 20, marginBottom: Spacing.sm },
@@ -1667,7 +1579,7 @@ const styles = StyleSheet.create( {
   actionsRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: Spacing.sm, marginTop: Spacing.sm },
   agendaRow: { gap: Spacing.sm, paddingBottom: Spacing.xs },
   agendaDay: { minWidth: 74, alignItems: 'center', justifyContent: 'center', paddingHorizontal: Spacing.md, paddingVertical: Spacing.sm, borderRadius: BorderRadius.md, gap: 2 },
-  taskAction: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center' },
+  taskAction: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   topicRow: { paddingVertical: Spacing.sm },
   input: { borderWidth: 1, borderRadius: BorderRadius.md, minHeight: 48, paddingHorizontal: Spacing.md, paddingVertical: Spacing.sm, marginTop: Spacing.sm },
   inlineInput: { flex: 1, marginTop: 0 },

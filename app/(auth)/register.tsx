@@ -16,6 +16,9 @@ import { useRouter } from 'expo-router';
 import { isSupabaseConfigured, supabase } from '../../services/supabase/client';
 import { useAuthStore } from '../../stores/authStore';
 import { useSettingsStore } from '../../stores/settingsStore';
+import { UsernameInput } from '../../components/social/UsernameInput';
+import { normalizeUsername, validateUsernameFormat } from '../../utils/usernameUtils';
+import { socialProfileRepository } from '../../repositories/socialProfileRepository';
 import { Button } from '../../components/ui/Button';
 import { Typography } from '../../theme/typography';
 import { BorderRadius, Spacing } from '../../theme/spacing';
@@ -26,14 +29,22 @@ export default function RegisterScreen() {
   const { setAuthenticatedUser, setOnboardingCompleted } = useAuthStore();
 
   const [ name, setName ] = useState( '' );
+  const [ username, setUsername ] = useState( '' );
+  const [ usernameAvailable, setUsernameAvailable ] = useState( false );
   const [ email, setEmail ] = useState( '' );
   const [ password, setPassword ] = useState( '' );
   const [ showPassword, setShowPassword ] = useState( false );
   const [ loading, setLoading ] = useState( false );
 
   const handleRegister = async () => {
-    if ( !email.trim() || !password || !name.trim() ) {
-      Alert.alert( 'Required Fields', 'Please fill in all fields.' );
+    if ( !email.trim() || !password || !name.trim() || !username.trim() ) {
+      Alert.alert( 'Required Fields', 'Please fill in your name, username, email, and password.' );
+      return;
+    }
+
+    const fmt = validateUsernameFormat( username );
+    if ( !fmt.valid ) {
+      Alert.alert( 'Invalid Username', fmt.reason ?? 'Choose a valid username.' );
       return;
     }
 
@@ -52,12 +63,19 @@ export default function RegisterScreen() {
         return;
       }
 
+      const avail = await socialProfileRepository.checkUsernameAvailability( fmt.normalized );
+      if ( !avail.valid || !avail.available ) {
+        Alert.alert( 'Username Unavailable', avail.reason );
+        return;
+      }
+
       const { data, error } = await supabase.auth.signUp( {
         email: email.trim(),
         password,
         options: {
           data: {
             full_name: name.trim(),
+            username: fmt.normalized,
           },
         },
       } );
@@ -78,6 +96,7 @@ export default function RegisterScreen() {
         }
 
         await setAuthenticatedUser( data.user );
+        await socialProfileRepository.claimUsername( fmt.normalized ).catch( () => {} );
         await setOnboardingCompleted();
         Alert.alert(
           'Account Created',
@@ -128,6 +147,13 @@ export default function RegisterScreen() {
                 onChangeText={setName}
               />
             </View>
+
+            <UsernameInput
+              value={username}
+              onChangeText={( txt ) => setUsername( normalizeUsername( txt ) )}
+              onValidationChange={setUsernameAvailable}
+              label="USERNAME"
+            />
 
             <View style={styles.inputGroup}>
               <Text style={[ styles.label, { color: colors.textSecondary } ]}>EMAIL</Text>
@@ -183,6 +209,7 @@ export default function RegisterScreen() {
               title="Create Account"
               onPress={handleRegister}
               loading={loading}
+              disabled={username.length > 0 && !usernameAvailable}
               variant="primary"
               size="lg"
               style={styles.btn}

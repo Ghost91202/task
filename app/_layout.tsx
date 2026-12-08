@@ -68,7 +68,7 @@ export default function RootLayout() {
         if (data.userId && data.userId !== activeUserId) return;
         const section = data.kind === 'exam' ? 'exams' : data.kind === 'task' ? 'planner' : data.routine === 'review' ? 'cards' : null;
         if (section) router.push({pathname: '/(tabs)/subjects', params: {section, opened: String(Date.now())}});
-        else if (data.routine === 'report' || data.routine === 'challenge') router.push('/(tabs)/stats');
+        else if (data.routine === 'report' || data.routine === 'challenge') router.push('/insights');
         else router.push('/(tabs)/timer');
       };
       const subscription = notifications.addNotificationResponseReceivedListener(navigate);

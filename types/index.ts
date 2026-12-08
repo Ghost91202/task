@@ -23,19 +23,34 @@ export interface Subject {
   id: SubjectId;
   user_id: UserId;
   name: string;
+  description?: string | null;
   color: string;
   icon?: string;
   goal_minutes_per_week: number;
   total_seconds: number;
+  is_archived?: boolean;
+  archived_at?: string | null;
   created_at: string;
   updated_at: string;
 }
 
 export interface CreateSubjectPayload {
   name: string;
+  description?: string | null;
   color: string;
   icon?: string;
   goal_minutes_per_week?: number;
+}
+
+export type SubjectDeleteStrategy = 'unlink' | 'reassign' | 'delete_tasks';
+
+export interface SubjectAssociations {
+  sessionsCount: number;
+  tasksCount: number;
+  examsCount: number;
+  flashcardsCount: number;
+  notesCount: number;
+  goalsCount: number;
 }
 
 // ─── Session ─────────────────────────────────────────────────────────────────
@@ -378,6 +393,10 @@ export interface StudyExam {
   subject_id: SubjectId | null;
   title: string;
   exam_date: string;
+  start_time?: string | null;
+  end_time?: string | null;
+  reminder_at?: string | null;
+  prep_start_date?: string | null;
   duration_minutes?: number;
   passing_score?: number;
   questions?: ExamQuestion[];

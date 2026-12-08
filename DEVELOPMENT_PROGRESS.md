@@ -37,3 +37,20 @@
 - **Native Android compilation & device runtime**: Android SDK, `adb`, and Android emulator are not installed in this workspace. Kotlin files (`DigitalWellbeingModule.kt`, `FocusRestrictionAccessibilityService.kt`, `FocusBootReceiver.kt`), Foreground/Accessibility/UsageStats system permissions, battery optimization exemptions, and native `expo-notifications` / `expo-print` hardware execution require testing on an Android development build or physical device.
 - **Supabase database & Edge Function deployment**: `supabase` and `deno` CLIs are not installed in this workspace. Migration `supabase/migrations/20261208000300_habits_decks_wellbeing.sql` (alongside prior engagement/learning migrations) must be applied to the target Supabase project, and end-to-end RLS isolation and `study-coach` AI calls remain to be verified against live credentials.
 - **Google Play Billing / RevenueCat**: Store product IDs and `EXPO_PUBLIC_REVENUECAT_ANDROID_KEY` are not configured; `SubscriptionSheet` enforces this boundary truthfully and disables live checkout/restore until store credentials are provisioned.
+
+
+## Social ecosystem phase status (2026-12-09)
+
+- Added username setup, profile editing/public profile routes, discovery and connection management, community feed/post editor, groups, notification inbox, and privacy settings routes. Social schema and authorization migrations are present in the 20261209000 migration series.
+- Community tab now opens the existing feed, study-room panel, group entry point, and social navigation. Existing feed supports chronological cursor paging, likes, comments, saves, delete/report, and public/following/friends filters.
+- Not implemented yet: Focus World client presence updates and a globe/map rendering; shared collaborative plan permissions/Realtime; storage-backed post image uploads; room types/shared authoritative room timer/chat; moderation administration; complete privacy preference enforcement across every query.
+- Migration connectivity check now returns HTTP 200 for profiles, posts, follows, groups, study-plan members, focus rooms, and flashcard review-state columns. The notifications probe used an outdated relation name, as the app stores social notifications in social_notifications. RLS still needs two-account testing.
+- Verification this pass: existing suite passes 27/27 and TypeScript passes. Expo lint reports 8 errors and 2 warnings in new social screens/components, primarily React Compiler dependency warnings and synchronous state updates. No Android device or browser automation session was available in this pass.
+
+
+## Continued phase implementation (2026-12-09)
+
+- Community navigation now renders real server-backed leaderboard results through get_leaderboard, with focus/XP and timeframe filters. Focus World now calls get_world_activity and displays server-aggregated country counts and thresholded city counts. Empty and error states avoid fabricated presence.
+- Fixed social screen React Compiler/lint issues and the initial synchronous effect state updates in username validation.
+- Verification after these changes: expo lint passes with no warnings, TypeScript passes, all 27 tests pass, and Android JS bundle export passes (7.2 MB Hermes bundle).
+- Still outstanding across the requested phases: shared collaborative plan experience and conflict handling; online presence lifecycle/globe; advanced room session/chat/invites; uploaded post media; notification preferences/quiet-hour integration for social alerts; full backend enforcement audit and two-account RLS verification; native Android runtime and actual UI browser inspection. These need implementation and verification before the full pasted scope is complete.

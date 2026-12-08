@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
+  Platform,
   View,
   TextInput as RNTextInput,
   StyleSheet,
@@ -28,9 +29,12 @@ export const TextInputField: React.FC<AppTextInputProps> = ( {
   rightAccessory,
   style,
   multiline,
+  onFocus,
+  onBlur,
   ...props
 } ) => {
   const { colors } = useSettingsStore();
+  const [ focused, setFocused ] = useState( false );
 
   return (
     <View style={[ styles.wrapper, containerStyle ]}>
@@ -42,7 +46,7 @@ export const TextInputField: React.FC<AppTextInputProps> = ( {
           styles.inputRow,
           {
             backgroundColor: colors.surfaceSecondary,
-            borderColor: errorText ? colors.danger : colors.border,
+            borderColor: errorText ? colors.danger : focused ? colors.accent : colors.border,
             minHeight: multiline ? 96 : 48,
             alignItems: multiline ? 'flex-start' : 'center',
           },
@@ -51,6 +55,14 @@ export const TextInputField: React.FC<AppTextInputProps> = ( {
         <RNTextInput
           placeholderTextColor={colors.textTertiary}
           multiline={multiline}
+          onFocus={( e ) => {
+            setFocused( true );
+            onFocus?.( e );
+          }}
+          onBlur={( e ) => {
+            setFocused( false );
+            onBlur?.( e );
+          }}
           style={[
             styles.input,
             {
@@ -58,6 +70,7 @@ export const TextInputField: React.FC<AppTextInputProps> = ( {
               textAlignVertical: multiline ? 'top' : 'center',
               paddingTop: multiline ? Spacing.md : 0,
             },
+            Platform.OS === 'web' ? ( { outlineStyle: 'none' } as never ) : undefined,
             style,
           ]}
           {...props}
