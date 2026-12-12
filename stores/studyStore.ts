@@ -4,6 +4,7 @@
 import { create } from 'zustand';
 import { AppState, type AppStateStatus } from 'react-native';
 import { getCurrentLocalDate, isSameLocalDay } from '../utils/dateUtils';
+import { toWholeFocusMinutes } from '../utils/timeUtils';
 import { sessionRepository } from '../repositories/sessionRepository';
 import { statsRepository } from '../repositories/statsRepository';
 import { learningRepository } from '../repositories/learningRepository';
@@ -163,7 +164,7 @@ export const useStudyStore = create<StudyState>( ( set, get ) => ( {
         ( sum, s ) => sum + ( s.duration_seconds || 0 ),
         0
       );
-      const todayMinutes = Math.round( todayFocusSeconds / 60 );
+      const todayMinutes = toWholeFocusMinutes( todayFocusSeconds );
       const progressRatio = Math.min( 1, todayMinutes / Math.max( 1, dailyGoalMinutes ) );
 
       // 2. Load analytics and weekly stats from local repositories (instant)
@@ -217,7 +218,7 @@ export const useStudyStore = create<StudyState>( ( set, get ) => ( {
         ( sum, s ) => sum + ( s.duration_seconds || 0 ),
         0
       );
-      const todayMinutes = Math.round( todayFocusSeconds / 60 );
+      const todayMinutes = toWholeFocusMinutes( todayFocusSeconds );
       const progressRatio = Math.min( 1, todayMinutes / Math.max( 1, dailyGoalMinutes ) );
 
       set( {

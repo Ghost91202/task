@@ -29,6 +29,7 @@ interface DigitalWellbeingNativeModule {
 	): void;
 	setStrictFocusUntil(untilTimestamp: number): void;
 	setDetoxUntil(untilTimestamp: number): void;
+	updateWidgetSnapshot(snapshotJson: string): void;
 	getBlockedAttemptsCount(): number;
 	getInstalledApps(): Promise<Array<{ packageName: string; label: string }>>;
 	getDailyUsage(packageNames: string[]): Promise<AppUsageSnapshot[]>;
@@ -90,6 +91,10 @@ export function setStrictFocusUntil(untilTimestamp: number): void {
 
 export function setDetoxUntil(untilTimestamp: number): void {
 	nativeModule?.setDetoxUntil(untilTimestamp);
+}
+
+export function updateWidgetSnapshot(snapshot: Record<string, unknown>): void {
+	nativeModule?.updateWidgetSnapshot(JSON.stringify(snapshot));
 }
 
 export function getBlockedAttemptsCount(): number {

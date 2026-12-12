@@ -1,4 +1,4 @@
-import {AppText as Text} from '../ui/AppText';
+import { AppText as Text } from '../ui/AppText';
 import React, { useState } from 'react';
 import {
   Modal,
@@ -18,35 +18,54 @@ import { BorderRadius, Spacing } from '../../theme/spacing';
 interface ReflectionModalProps {
   visible: boolean;
   onDismiss: () => void;
-  onSubmit: (rating: number, accomplishment: string, distractions: string) => void;
+  onSubmit: ( rating: number, accomplishment: string, distractions: string ) => void;
   sessionDurationSeconds: number;
+  subjectName?: string | null;
+  taskTitle?: string | null;
+  hasLinkedTask?: boolean;
+  taskCompleted?: boolean;
+  onCompleteLinkedTask?: () => void;
+  onTakeBreak?: () => void;
+  onStartAnother?: () => void;
+  onOpenPlanner?: () => void;
+  recommendedBreakMinutes?: number;
 }
 
-export const ReflectionModal: React.FC<ReflectionModalProps> = ({
+export const ReflectionModal: React.FC<ReflectionModalProps> = ( {
   visible,
   onDismiss,
   onSubmit,
   sessionDurationSeconds,
-}) => {
-  const reducedMotion = useSettingsStore(state => state.reducedMotion);
+  subjectName,
+  taskTitle,
+  hasLinkedTask = false,
+  taskCompleted = false,
+  onCompleteLinkedTask,
+  onTakeBreak,
+  onStartAnother,
+  onOpenPlanner,
+  recommendedBreakMinutes = 5,
+} ) => {
+  const reducedMotion = useSettingsStore( ( state ) => state.reducedMotion );
   const { colors } = useSettingsStore();
-  const [rating, setRating] = useState<number>(5);
-  const [accomplishment, setAccomplishment] = useState('');
-  const [distractions, setDistractions] = useState('');
+  const [ rating, setRating ] = useState<number>( 5 );
+  const [ accomplishment, setAccomplishment ] = useState( '' );
+  const [ distractions, setDistractions ] = useState( '' );
 
-  const durationMinutes = Math.round(sessionDurationSeconds / 60);
+  const durationMinutes = Math.max( 1, Math.round( sessionDurationSeconds / 60 ) );
+  const xpEarned = sessionDurationSeconds >= 60 ? 10 : 0;
 
   const handleSubmit = () => {
-    onSubmit(rating, accomplishment, distractions);
-    setAccomplishment('');
-    setDistractions('');
-    setRating(5);
+    onSubmit( rating, accomplishment, distractions );
+    setAccomplishment( '' );
+    setDistractions( '' );
+    setRating( 5 );
   };
 
   const handleDismiss = () => {
-    setAccomplishment('');
-    setDistractions('');
-    setRating(5);
+    setAccomplishment( '' );
+    setDistractions( '' );
+    setRating( 5 );
     onDismiss();
   };
 
@@ -54,37 +73,52 @@ export const ReflectionModal: React.FC<ReflectionModalProps> = ({
     <Modal
       visible={visible}
       transparent
-      animationType={reducedMotion ? "none" : "fade"}
+      animationType={reducedMotion ? 'none' : 'fade'}
       onRequestClose={handleDismiss}
     >
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        style={[styles.overlay, { backgroundColor: colors.overlay }]}
+        style={[ styles.overlay, { backgroundColor: colors.overlay } ]}
       >
-        <View style={[styles.container, { backgroundColor: colors.surface }]}>
+        <View style={[ styles.container, { backgroundColor: colors.surface, borderColor: colors.border } ]}>
           <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-            {/* Header */}
             <View style={styles.header}>
               <Text style={styles.icon}>🎯</Text>
-              <Text style={[styles.title, { color: colors.text }]}>
+              <Text style={[ styles.title, { color: colors.text } ]}>
                 Session Complete
               </Text>
-              <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-                You focused for {durationMinutes} minutes. Take 15 seconds to reflect.
+              <Text style={[ styles.subtitle, { color: colors.textSecondary } ]}>
+                Focused {durationMinutes} min{subjectName ? ` on ${ subjectName }` : ''}{xpEarned > 0 ? ` · +${ xpEarned } XP` : ''}
               </Text>
+              {taskTitle ? (
+                <Text style={[ styles.taskTag, { color: colors.accent } ]} numberOfLines={2}>
+                  Task: {taskTitle}
+                </Text>
+              ) : null}
             </View>
 
-            {/* Productivity Rating (1-5) */}
-            <Text style={[styles.label, { color: colors.text }]}>
+            {hasLinkedTask && !taskCompleted && onCompleteLinkedTask ? (
+              <Button
+                title="Mark linked task complete"
+                onPress={onCompleteLinkedTask}
+                variant="secondary"
+                size="sm"
+                style={{ marginBottom: Spacing.md }}
+              />
+            ) : null}
+
+            <Text style={[ styles.label, { color: colors.text } ]}>
               How productive was this session?
             </Text>
             <View style={styles.ratingRow}>
-              {[1, 2, 3, 4, 5].map((val) => {
+              {[ 1, 2, 3, 4, 5 ].map( ( val ) => {
                 const isSelected = rating === val;
                 return (
                   <TouchableOpacity
                     key={val}
-                    onPress={() => setRating(val)}
+                    onPress={() => setRating( val )}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Rate productivity ${ val } out of 5`}
                     style={[
                       styles.ratingButton,
                       {
@@ -111,11 +145,10 @@ export const ReflectionModal: React.FC<ReflectionModalProps> = ({
                     </Text>
                   </TouchableOpacity>
                 );
-              })}
+              } )}
             </View>
 
-            {/* Accomplishment */}
-            <Text style={[styles.label, { color: colors.text, marginTop: Spacing.lg }]}>
+            <Text style={[ styles.label, { color: colors.text, marginTop: Spacing.lg } ]}>
               What did you accomplish?
             </Text>
             <TextInput
@@ -135,8 +168,7 @@ export const ReflectionModal: React.FC<ReflectionModalProps> = ({
               numberOfLines={2}
             />
 
-            {/* Distractions */}
-            <Text style={[styles.label, { color: colors.text, marginTop: Spacing.md }]}>
+            <Text style={[ styles.label, { color: colors.text, marginTop: Spacing.md } ]}>
               What distracted you? (Optional)
             </Text>
             <TextInput
@@ -154,22 +186,49 @@ export const ReflectionModal: React.FC<ReflectionModalProps> = ({
               onChangeText={setDistractions}
             />
 
-            {/* Actions */}
             <View style={styles.actions}>
               <Button
                 title="Save Reflection"
                 onPress={handleSubmit}
                 variant="primary"
                 size="md"
-                style={styles.primaryBtn}
               />
-              <Button
-                title="Skip"
-                onPress={handleDismiss}
-                variant="ghost"
-                size="sm"
-                style={styles.skipBtn}
-              />
+              <View style={styles.quickFollowRow}>
+                {onTakeBreak ? (
+                  <Button
+                    title={`Break (${ recommendedBreakMinutes }m)`}
+                    onPress={onTakeBreak}
+                    variant="outline"
+                    size="sm"
+                    style={{ flex: 1 }}
+                  />
+                ) : null}
+                {onStartAnother ? (
+                  <Button
+                    title="Start another"
+                    onPress={onStartAnother}
+                    variant="outline"
+                    size="sm"
+                    style={{ flex: 1 }}
+                  />
+                ) : null}
+              </View>
+              <View style={styles.bottomLinks}>
+                {onOpenPlanner ? (
+                  <Button
+                    title="Return to Planner"
+                    onPress={onOpenPlanner}
+                    variant="ghost"
+                    size="sm"
+                  />
+                ) : null}
+                <Button
+                  title="Skip"
+                  onPress={handleDismiss}
+                  variant="ghost"
+                  size="sm"
+                />
+              </View>
             </View>
           </ScrollView>
         </View>
@@ -178,7 +237,7 @@ export const ReflectionModal: React.FC<ReflectionModalProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
+const styles = StyleSheet.create( {
   overlay: {
     flex: 1,
     justifyContent: 'center',
@@ -187,11 +246,11 @@ const styles = StyleSheet.create({
   },
   container: {
     width: '100%',
+    maxWidth: 420,
     maxHeight: '90%',
-    borderRadius: BorderRadius['2xl'],
+    borderRadius: BorderRadius[ '2xl' ],
     padding: Spacing.xl,
     borderWidth: 1,
-    borderColor: 'transparent',
   },
   header: {
     alignItems: 'center',
@@ -208,6 +267,12 @@ const styles = StyleSheet.create({
   },
   subtitle: {
     fontSize: Typography.fontSize.sm,
+    textAlign: 'center',
+  },
+  taskTag: {
+    fontSize: Typography.fontSize.xs,
+    fontWeight: '600',
+    marginTop: 4,
     textAlign: 'center',
   },
   label: {
@@ -227,6 +292,7 @@ const styles = StyleSheet.create({
     borderRadius: BorderRadius.md,
     alignItems: 'center',
     borderWidth: 1,
+    minHeight: 48,
   },
   ratingText: {
     fontSize: 20,
@@ -245,12 +311,15 @@ const styles = StyleSheet.create({
   },
   actions: {
     marginTop: Spacing.xl,
-    gap: Spacing.xs,
+    gap: Spacing.sm,
   },
-  primaryBtn: {
-    width: '100%',
+  quickFollowRow: {
+    flexDirection: 'row',
+    gap: Spacing.sm,
   },
-  skipBtn: {
-    width: '100%',
+  bottomLinks: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: Spacing.md,
   },
-});
+} );

@@ -3,11 +3,13 @@ import {
   Platform,
   View,
   TextInput as RNTextInput,
+  TouchableOpacity,
   StyleSheet,
   type TextInputProps,
   type ViewStyle,
   type StyleProp,
 } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { AppText as Text } from './AppText';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { BorderRadius, Spacing } from '../../theme/spacing';
@@ -17,6 +19,9 @@ export interface AppTextInputProps extends TextInputProps {
   label?: string;
   helperText?: string;
   errorText?: string;
+  successText?: string;
+  disabled?: boolean;
+  onClear?: () => void;
   containerStyle?: StyleProp<ViewStyle>;
   rightAccessory?: React.ReactNode;
 }
@@ -25,10 +30,14 @@ export const TextInputField: React.FC<AppTextInputProps> = ( {
   label,
   helperText,
   errorText,
+  successText,
+  disabled = false,
+  onClear,
   containerStyle,
   rightAccessory,
   style,
   multiline,
+  value,
   onFocus,
   onBlur,
   ...props
@@ -36,8 +45,16 @@ export const TextInputField: React.FC<AppTextInputProps> = ( {
   const { colors } = useSettingsStore();
   const [ focused, setFocused ] = useState( false );
 
+  const borderColor = errorText
+    ? colors.danger
+    : successText
+      ? colors.success
+      : focused
+        ? colors.accent
+        : colors.border;
+
   return (
-    <View style={[ styles.wrapper, containerStyle ]}>
+    <View style={[ styles.wrapper, { opacity: disabled ? 0.6 : 1 }, containerStyle ]}>
       {label ? (
         <Text style={[ styles.label, { color: colors.textSecondary } ]}>{label}</Text>
       ) : null}
@@ -46,13 +63,15 @@ export const TextInputField: React.FC<AppTextInputProps> = ( {
           styles.inputRow,
           {
             backgroundColor: colors.surfaceSecondary,
-            borderColor: errorText ? colors.danger : focused ? colors.accent : colors.border,
+            borderColor,
             minHeight: multiline ? 96 : 48,
             alignItems: multiline ? 'flex-start' : 'center',
           },
         ]}
       >
         <RNTextInput
+          editable={!disabled && props.editable !== false}
+          value={value}
           placeholderTextColor={colors.textTertiary}
           multiline={multiline}
           onFocus={( e ) => {
@@ -75,10 +94,26 @@ export const TextInputField: React.FC<AppTextInputProps> = ( {
           ]}
           {...props}
         />
+        {onClear && typeof value === 'string' && value.length > 0 && !disabled ? (
+          <TouchableOpacity
+            onPress={onClear}
+            accessibilityRole="button"
+            accessibilityLabel="Clear input"
+            style={styles.clearBtn}
+          >
+            <Ionicons name="close-circle" size={18} color={colors.textTertiary} />
+          </TouchableOpacity>
+        ) : null}
         {rightAccessory ? <View style={styles.accessory}>{rightAccessory}</View> : null}
       </View>
       {errorText ? (
-        <Text style={[ styles.helper, { color: colors.danger } ]}>{errorText}</Text>
+        <Text style={[ styles.helper, { color: colors.danger } ]} accessibilityLiveRegion="polite">
+          {errorText}
+        </Text>
+      ) : successText ? (
+        <Text style={[ styles.helper, { color: colors.success } ]} accessibilityLiveRegion="polite">
+          {successText}
+        </Text>
       ) : helperText ? (
         <Text style={[ styles.helper, { color: colors.textSecondary } ]}>{helperText}</Text>
       ) : null}
@@ -107,6 +142,12 @@ const styles = StyleSheet.create( {
     fontSize: Typography.fontSize.sm,
     minHeight: 46,
     paddingVertical: Spacing.sm,
+  },
+  clearBtn: {
+    minWidth: 36,
+    minHeight: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   accessory: {
     marginLeft: Spacing.sm,

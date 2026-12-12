@@ -50,7 +50,7 @@ export function SegmentedControl<T extends string>( {
       style={[
         styles.container,
         {
-          backgroundColor: colors.surfaceSecondary,
+          backgroundColor: colors.surface,
           borderColor: colors.borderSubtle,
         },
         style,
@@ -70,7 +70,7 @@ export function SegmentedControl<T extends string>( {
               isSelected && [
                 styles.segmentSelected,
                 {
-                  backgroundColor: colors.surface,
+                  backgroundColor: colors.surfaceSecondary,
                   shadowColor: colors.shadow,
                 },
               ],

@@ -104,6 +104,26 @@ const studyTaskSchema = z.object( {
 	estimated_minutes: z.number().int().min( 1 ).max( 1440 ),
 	completed_at: z.string().nullable(),
 	sort_order: z.number().int(),
+	goal_id: z.string().uuid().nullable().optional(),
+	scheduled_start: z.string().nullable().optional(),
+	scheduled_end: z.string().nullable().optional(),
+	recurrence_rule: z.string().nullable().optional(),
+	created_at: z.string(),
+	updated_at: z.string(),
+} );
+
+const longTermGoalSchema = z.object( {
+	id: z.string().uuid(),
+	user_id: z.string().uuid(),
+	parent_goal_id: z.string().uuid().nullable(),
+	level: z.enum( [ 'annual', 'quarterly', 'monthly', 'weekly' ] ),
+	title: z.string().min( 1 ).max( 160 ),
+	description: z.string().nullable(),
+	category: z.string().min( 1 ).max( 40 ),
+	subject_id: z.string().uuid().nullable(),
+	period_key: z.string().min( 4 ).max( 20 ),
+	target_minutes: z.number().int().nonnegative(),
+	status: z.enum( [ 'active', 'completed', 'archived' ] ),
 	created_at: z.string(),
 	updated_at: z.string(),
 } );
@@ -187,6 +207,7 @@ const restrictionScheduleSchema = z.object( {
 type LearningTable =
 	| 'study_plans'
 	| 'study_plan_tasks'
+	| 'long_term_goals'
 	| 'exams'
 	| 'exam_topics'
 	| 'flashcards'
@@ -232,6 +253,7 @@ async function syncLearningRecord(
 		switch ( tableName ) {
 			case 'study_plans': return ( await supabase.from( 'study_plans' ).delete().eq( 'id', id ).eq( 'user_id', userId ) ).error;
 			case 'study_plan_tasks': return ( await supabase.from( 'study_plan_tasks' ).delete().eq( 'id', id ).eq( 'user_id', userId ) ).error;
+			case 'long_term_goals': return ( await supabase.from( 'long_term_goals' ).delete().eq( 'id', id ).eq( 'user_id', userId ) ).error;
 			case 'exams': return ( await supabase.from( 'exams' ).delete().eq( 'id', id ).eq( 'user_id', userId ) ).error;
 			case 'exam_topics': return ( await supabase.from( 'exam_topics' ).delete().eq( 'id', id ).eq( 'user_id', userId ) ).error;
 			case 'flashcards': return ( await supabase.from( 'flashcards' ).delete().eq( 'id', id ).eq( 'user_id', userId ) ).error;
@@ -249,6 +271,11 @@ async function syncLearningRecord(
 			const parsed = studyTaskSchema.safeParse( payload );
 			if ( !parsed.success ) return { message: 'Invalid queued study task payload.' };
 			return ( await supabase.from( 'study_plan_tasks' ).upsert( parsed.data, { onConflict: 'id' } ) ).error;
+		}
+		case 'long_term_goals': {
+			const parsed = longTermGoalSchema.safeParse( payload );
+			if ( !parsed.success ) return { message: 'Invalid queued long-term goal payload.' };
+			return ( await supabase.from( 'long_term_goals' ).upsert( parsed.data, { onConflict: 'id' } ) ).error;
 		}
 		case 'exams': {
 			const parsed = examSchema.safeParse( payload );
@@ -372,6 +399,7 @@ export async function syncPendingChanges(
 			} else if ( [
 				'study_plans',
 				'study_plan_tasks',
+				'long_term_goals',
 				'exams',
 				'exam_topics',
 				'flashcards',
@@ -392,7 +420,7 @@ export async function syncPendingChanges(
 				);
 			} else if ( change.table_name === 'subjects' ) {
 				if ( change.action === 'delete' && id ) {
-					( { error } = await supabase.from( 'subjects' ).delete().eq( 'id', id ).eq( 'user_id', userId ) );
+					( { error } = await supabase.rpc( 'remove_subject', { p_subject: id, p_strategy: payload.strategy ?? 'unlink', p_target: payload.target_id ?? null } ) );
 				} else if ( change.action === 'insert' ) {
 					const parsed = subjectSchema.safeParse( payload );
 					if ( !parsed.success ) throw new Error( 'Invalid queued subject payload' );

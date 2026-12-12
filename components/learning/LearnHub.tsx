@@ -14,17 +14,38 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { Card } from '../ui/Card';
+import { FlowCard } from '../ui/FlowCard';
 import { Button } from '../ui/Button';
 import { Chip } from '../ui/Chip';
 import { Badge } from '../ui/Badge';
 import { EmptyState } from '../ui/EmptyState';
 import { ProgressBar } from '../ui/ProgressBar';
+import { SegmentedControl } from '../ui/SegmentedControl';
+import { GuideBanner } from '../ui/GuideBanner';
+import { clearDraft, loadDraft, saveDraft } from '../../utils/draftStorage';
 import { learningRepository } from '../../repositories/learningRepository';
+import { plannerRepository } from '../../repositories/plannerRepository';
 import { sessionRepository } from '../../repositories/sessionRepository';
 import { useSettingsStore } from '../../stores/settingsStore';
+import { useTimerStore } from '../../stores/timerStore';
+import { YearlyGoalsPanel } from './YearlyGoalsPanel';
+import { DailyTimelineView } from './DailyTimelineView';
+import { shareText } from '../../utils/shareText';
+import {
+  exportFlashcardsToCsv,
+  exportFlashcardsToJson,
+  parseFlashcardImport,
+} from '../../utils/flashcardImportExport';
 import { isSupabaseConfigured, supabase } from '../../services/supabase/client';
 import { isUuid } from '../../utils/idUtils';
+import { buildExamBackwardPlan } from '../../utils/examPlanner';
 import { calculateMastery, calculateSM2, type SM2Rating } from '../../utils/spacedRepetition';
+import {
+  formatDueStatus,
+  formatHumanDate,
+  formatWeekRangeLabel,
+  stripMarkdownPreview,
+} from '../../utils/timeUtils';
 import type {
   ExamAttempt,
   ExamQuestion,
@@ -34,6 +55,7 @@ import type {
   FocusSession,
   JournalMood,
   LearningNote,
+  LongTermGoal,
   StudyExam,
   StudyPlan,
   StudyPriority,
@@ -43,16 +65,21 @@ import type {
 import { BorderRadius, Spacing } from '../../theme/spacing';
 import { Typography } from '../../theme/typography';
 
-type LearnSection = 'cards' | 'exams' | 'journal' | 'planner';
-type PlannerCalendarView = 'day' | 'week' | 'month';
+type LearnSection = 'cards' | 'exams' | 'journal' | 'planner' | 'coach';
+type PlannerCalendarView = 'day' | 'week' | 'month' | 'year';
 type PlannerSort = 'priority' | 'due' | 'duration';
 type FormKind = 'plan' | 'card' | 'deck';
 
 interface LearnHubProps {
   initialSection?: LearnSection;
+  hideSectionTabs?: boolean;
+  externalFilterOpen?: boolean;
+  onCloseExternalFilter?: () => void;
+  externalCardFormOpen?: boolean;
+  onCloseExternalCardForm?: () => void;
   userId: string;
   subjects: Subject[];
-  onManageSubjects: () => void;
+  onManageSubjects?: () => void;
 }
 
 interface StudyCoachTask {
@@ -67,13 +94,6 @@ interface StudyCoachResponse {
   plan_title: string;
   tasks: StudyCoachTask[];
 }
-
-const SECTIONS: { id: LearnSection; label: string }[] = [
-  { id: 'cards', label: 'Cards' },
-  { id: 'exams', label: 'Exams' },
-  { id: 'journal', label: 'Journal' },
-  { id: 'planner', label: 'Planner' },
-];
 
 const MOODS: { id: JournalMood; label: string; emoji: string }[] = [
   { id: 'focused', label: 'Focused', emoji: '🎯' },
@@ -145,14 +165,25 @@ function isStudyCoachResponse( value: unknown ): value is StudyCoachResponse {
     );
 }
 
-export function LearnHub( { userId, subjects, onManageSubjects, initialSection }: LearnHubProps ) {
+export function LearnHub( {
+  userId,
+  subjects,
+  initialSection,
+  hideSectionTabs = false,
+  externalFilterOpen = false,
+  onCloseExternalFilter,
+  externalCardFormOpen = false,
+  onCloseExternalCardForm,
+}: LearnHubProps ) {
   const router = useRouter();
   const { colors, reducedMotion, systemReducedMotion, journalLockPin } = useSettingsStore();
   const isReduced = reducedMotion || systemReducedMotion;
 
   const [ section, setSection ] = useState<LearnSection>( initialSection ?? 'cards' );
-  const [ showCoach, setShowCoach ] = useState( false );
   const [ form, setForm ] = useState<FormKind | null>( null );
+  const [ showFilterSheet, setShowFilterSheet ] = useState( false );
+  const [ showQuickAdd, setShowQuickAdd ] = useState( false );
+  const activeForm: FormKind | null = form ?? ( externalCardFormOpen ? 'card' : null );
   const [ plans, setPlans ] = useState<StudyPlan[]>( [] );
   const [ tasks, setTasks ] = useState<StudyTask[]>( [] );
   const [ focusSessions, setFocusSessions ] = useState<FocusSession[]>( [] );
@@ -170,23 +201,42 @@ export function LearnHub( { userId, subjects, onManageSubjects, initialSection }
   const [ cardSearch, setCardSearch ] = useState( '' );
   const [ revealedCardId, setRevealedCardId ] = useState<string | null>( null );
   const [ editingCardId, setEditingCardId ] = useState<string | null>( null );
+  const [ importModalOpen, setImportModalOpen ] = useState( false );
+  const [ importDraft, setImportDraft ] = useState( '' );
 
   // Planner state
   const [ taskSearch, setTaskSearch ] = useState( '' );
   const [ taskSort, setTaskSort ] = useState<PlannerSort>( 'priority' );
   const [ selectedAgendaDate, setSelectedAgendaDate ] = useState( () => dateKey( new Date() ) );
-  const [ calendarView, setCalendarView ] = useState<PlannerCalendarView>( 'week' );
+  const [ calendarView, setCalendarView ] = useState<PlannerCalendarView>( 'month' );
   const [ calendarMonth, setCalendarMonth ] = useState( () => new Date( new Date().getFullYear(), new Date().getMonth(), 1 ) );
+  const [ plannerYear, setPlannerYear ] = useState( () => new Date().getFullYear() );
+  const [ longTermGoals, setLongTermGoals ] = useState<LongTermGoal[]>( [] );
+  const [ quickTaskTitle, setQuickTaskTitle ] = useState( '' );
   const [ subjectFilterId, setSubjectFilterId ] = useState<string | null>( null );
   const [ priorityFilter, setPriorityFilter ] = useState<StudyPriority | null>( null );
   const [ reschedulingTaskId, setReschedulingTaskId ] = useState<string | null>( null );
+  const [ expandedTaskMenuId, setExpandedTaskMenuId ] = useState<string | null>( null );
 
-  // Study Coach state
+  // Study Coach & Exam-Backward Planner state
+  const [ coachMode, setCoachMode ] = useState<'exam' | 'ai'>( 'exam' );
+  const [ selectedCoachExamId, setSelectedCoachExamId ] = useState<string | null>( null );
+  const [ examCoachTitle, setExamCoachTitle ] = useState( '' );
+  const [ examCoachDate, setExamCoachDate ] = useState( () => {
+    const d = new Date();
+    d.setDate( d.getDate() + 14 );
+    return dateKey( d );
+  } );
+  const [ examCoachTopicsText, setExamCoachTopicsText ] = useState( '' );
+  const [ examCoachHoursPerDay, setExamCoachHoursPerDay ] = useState( '2' );
+  const [ examCoachMinutesPerTopic, setExamCoachMinutesPerTopic ] = useState( '60' );
+  const [ coachWarning, setCoachWarning ] = useState<string | null>( null );
   const [ aiObjective, setAiObjective ] = useState( '' );
   const [ aiDays, setAiDays ] = useState( '7' );
   const [ aiIncludeContext, setAiIncludeContext ] = useState( true );
   const [ pendingPlanPreview, setPendingPlanPreview ] = useState<{
     title: string;
+    warningMessage?: string | null;
     tasks: { title: string; details: string; dueDate: string; estimatedMinutes: number; priority: StudyPriority; subjectId?: string | null }[];
   } | null>( null );
 
@@ -218,7 +268,7 @@ export function LearnHub( { userId, subjects, onManageSubjects, initialSection }
     try {
       setError( null );
       setCurrentTime( Date.now() );
-      const [ nextPlans, nextTasks, nextExams, nextDecks, nextCards, nextNotes, nextSessions ] = await Promise.all( [
+      const [ nextPlans, nextTasks, nextExams, nextDecks, nextCards, nextNotes, nextSessions, nextGoals ] = await Promise.all( [
         learningRepository.getPlans( userId ),
         learningRepository.getTasks( userId ),
         learningRepository.getExams( userId ),
@@ -226,6 +276,7 @@ export function LearnHub( { userId, subjects, onManageSubjects, initialSection }
         learningRepository.getFlashcards( userId ),
         learningRepository.getNotes( userId ),
         sessionRepository.getAll( userId ),
+        plannerRepository.getGoals( userId ),
       ] );
       setPlans( nextPlans );
       setTasks( nextTasks );
@@ -234,6 +285,7 @@ export function LearnHub( { userId, subjects, onManageSubjects, initialSection }
       setCards( nextCards );
       setNotes( nextNotes );
       setFocusSessions( nextSessions.filter( ( s ) => s.status === 'completed' ) );
+      setLongTermGoals( nextGoals );
       const topicEntries = await Promise.all(
         nextExams.map( async ( exam ) => [
           exam.id,
@@ -253,8 +305,48 @@ export function LearnHub( { userId, subjects, onManageSubjects, initialSection }
     }, [ loadData ] )
   );
 
+  const generateOfflineExamPlan = () => {
+    const selectedExam = exams.find( ( e ) => e.id === selectedCoachExamId ) ?? null;
+    const titleVal = ( selectedExam?.title ?? examCoachTitle ).trim();
+    if ( !titleVal ) {
+      Alert.alert( 'Exam title required', 'Select an exam or enter an exam title.' );
+      return;
+    }
+    const targetDate = selectedExam ? selectedExam.exam_date.slice( 0, 10 ) : examCoachDate.trim();
+    if ( !/^\d{4}-\d{2}-\d{2}$/.test( targetDate ) ) {
+      Alert.alert( 'Valid date required', 'Enter the exam date as YYYY-MM-DD.' );
+      return;
+    }
+    const hours = Number( examCoachHoursPerDay );
+    if ( !Number.isFinite( hours ) || hours <= 0 || hours > 16 ) {
+      Alert.alert( 'Valid hours required', 'Enter daily available study hours between 0.5 and 16.' );
+      return;
+    }
+    const topicLines = examCoachTopicsText
+      .split( /[\n,]+/ )
+      .map( ( t ) => t.trim() )
+      .filter( Boolean );
+
+    const result = buildExamBackwardPlan( {
+      examTitle: titleVal,
+      examDateIso: targetDate,
+      topics: topicLines,
+      hoursFreePerDay: hours,
+      minutesPerTopic: Number( examCoachMinutesPerTopic ) || 60,
+      subjectId: selectedExam?.subject_id ?? null,
+    } );
+
+    setCoachWarning( result.warningMessage );
+    setPendingPlanPreview( {
+      title: result.planTitle,
+      warningMessage: result.warningMessage,
+      tasks: result.tasks,
+    } );
+  };
+
   const resetForm = () => {
     setForm( null );
+    onCloseExternalCardForm?.();
     setTitle( '' );
     setDetails( '' );
     setDueDate( '' );
@@ -270,27 +362,28 @@ export function LearnHub( { userId, subjects, onManageSubjects, initialSection }
   };
 
   const handleSave = async () => {
-    if ( !form ) return;
+    if ( !activeForm ) return;
     if ( !title.trim() ) {
       Alert.alert( 'Title required', 'Enter a title before saving.' );
       return;
     }
-    const titleLimit = form === 'card' ? 5000 : 160;
+    const titleLimit = activeForm === 'card' ? 5000 : 160;
     if ( title.trim().length > titleLimit ) {
       Alert.alert( 'Title too long', `Keep this field under ${ titleLimit } characters.` );
       return;
     }
     setBusy( true );
     try {
-      if ( form === 'plan' ) {
+      if ( activeForm === 'plan' ) {
         await learningRepository.createPlan( userId, title, details );
-      } else if ( form === 'deck' ) {
+        await clearDraft( 'study_plan', userId, 'new' );
+      } else if ( activeForm === 'deck' ) {
         await learningRepository.createDeck( userId, {
           title,
           description: details || null,
           subjectId: selectedSubjectId,
         } );
-      } else if ( form === 'card' ) {
+      } else if ( activeForm === 'card' ) {
         if ( !details.trim() ) {
           Alert.alert( 'Answer required', 'Enter the answer for this card.' );
           return;
@@ -525,10 +618,13 @@ export function LearnHub( { userId, subjects, onManageSubjects, initialSection }
   const visibleTasks = useMemo( () => {
     const q = taskSearch.trim().toLowerCase();
     const list = tasks.filter( ( task ) => {
+      if ( selectedPlanId && task.plan_id !== selectedPlanId ) return false;
       if ( subjectFilterId && task.subject_id !== subjectFilterId ) return false;
       if ( priorityFilter && task.priority !== priorityFilter ) return false;
       if ( q && !task.title.toLowerCase().includes( q ) && !( task.details ?? '' ).toLowerCase().includes( q ) ) return false;
-      if ( calendarView === 'day' ) return taskDueOn( task, new Date( `${ selectedAgendaDate }T12:00:00` ) );
+      if ( calendarView === 'day' || calendarView === 'month' ) {
+        return taskDueOn( task, new Date( `${ selectedAgendaDate }T12:00:00` ) );
+      }
       if ( calendarView === 'week' ) {
         const weekStart = startOfWeek( new Date( `${ selectedAgendaDate }T12:00:00` ) );
         const nextWeek = new Date( weekStart );
@@ -545,7 +641,28 @@ export function LearnHub( { userId, subjects, onManageSubjects, initialSection }
       if ( taskSort === 'duration' ) return b.estimated_minutes - a.estimated_minutes;
       return ( a.due_at ?? '9999' ).localeCompare( b.due_at ?? '9999' );
     } );
-  }, [ calendarMonth, calendarView, priorityFilter, selectedAgendaDate, subjectFilterId, taskSearch, taskSort, tasks ] );
+  }, [ calendarMonth, calendarView, priorityFilter, selectedAgendaDate, selectedPlanId, subjectFilterId, taskSearch, taskSort, tasks ] );
+
+  const monthGoalStats = useMemo( () => {
+    const targetYear = calendarMonth.getFullYear();
+    const targetMonth = calendarMonth.getMonth();
+    const monthlySeconds = focusSessions
+      .filter( ( s ) => {
+        const dt = new Date( s.end_time || s.start_time );
+        return dt.getFullYear() === targetYear && dt.getMonth() === targetMonth;
+      } )
+      .reduce( ( sum, s ) => sum + ( s.duration_seconds ?? 0 ), 0 );
+    const monthlyHours = Math.floor( monthlySeconds / 3600 );
+    const monthGoal = longTermGoals.find( ( g ) => g.level === 'monthly' && g.status !== 'archived' );
+    const targetHours = monthGoal && monthGoal.target_minutes > 0 ? Math.max( 1, Math.round( monthGoal.target_minutes / 60 ) ) : 60;
+    const progressPct = Math.min( 100, Math.round( ( monthlyHours / targetHours ) * 100 ) );
+    return {
+      title: monthGoal?.title || 'Month goal',
+      doneHours: monthlyHours,
+      targetHours,
+      progressPct,
+    };
+  }, [ calendarMonth, focusSessions, longTermGoals ] );
 
   const taskFocusSeconds = useMemo( () => {
     const totals = new Map<string, number>();
@@ -629,40 +746,61 @@ export function LearnHub( { userId, subjects, onManageSubjects, initialSection }
     );
   }, [ noteSearch, notes ] );
 
+  const closeFilterSheet = () => {
+    setShowFilterSheet( false );
+    onCloseExternalFilter?.();
+  };
+
+  const activeFilterCount =
+    ( taskSearch.trim() ? 1 : 0 ) +
+    ( subjectFilterId ? 1 : 0 ) +
+    ( priorityFilter ? 1 : 0 ) +
+    ( selectedPlanId ? 1 : 0 );
+
+  const sectionsList: { id: LearnSection; label: string }[] = [
+    { id: 'cards', label: 'Cards' },
+    { id: 'exams', label: 'Exams' },
+    { id: 'journal', label: 'Journal' },
+    { id: 'planner', label: 'Planner' },
+    { id: 'coach', label: 'Coach' },
+  ];
+
   return (
     <View style={styles.container}>
-      <View style={styles.nav}>
-        {SECTIONS.map( ( item ) => {
-          const active = section === item.id;
-          return (
-            <TouchableOpacity
-              key={item.id}
-              onPress={() => setSection( item.id )}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: active }}
-              style={[
-                styles.navItem,
-                {
-                  backgroundColor: active ? colors.accent : colors.surfaceSecondary,
-                  borderColor: active ? colors.accent : colors.borderSubtle,
-                },
-              ]}
-            >
-              <Text
-                style={{
-                  color: active ? colors.onAccent : colors.text,
-                  fontWeight: '600',
-                  fontSize: 13,
-                  textAlign: 'center',
-                }}
-                numberOfLines={1}
+      {!hideSectionTabs && (
+        <View style={styles.nav}>
+          {sectionsList.slice( 0, 4 ).map( ( item ) => {
+            const active = section === item.id;
+            return (
+              <TouchableOpacity
+                key={item.id}
+                onPress={() => setSection( item.id )}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: active }}
+                style={[
+                  styles.navItem,
+                  {
+                    backgroundColor: active ? colors.accent : colors.surfaceSecondary,
+                    borderColor: active ? colors.accent : colors.borderSubtle,
+                  },
+                ]}
               >
-                {item.label}
-              </Text>
-            </TouchableOpacity>
-          );
-        } )}
-      </View>
+                <Text
+                  style={{
+                    color: active ? colors.onAccent : colors.text,
+                    fontWeight: '600',
+                    fontSize: 13,
+                    textAlign: 'center',
+                  }}
+                  numberOfLines={1}
+                >
+                  {item.label}
+                </Text>
+              </TouchableOpacity>
+            );
+          } )}
+        </View>
+      )}
 
       {error ? (
         <Card variant="flat" style={styles.messageCard}>
@@ -672,29 +810,126 @@ export function LearnHub( { userId, subjects, onManageSubjects, initialSection }
         </Card>
       ) : null}
 
-      {section === 'planner' && (
-        <View>
-          <TouchableOpacity
-            onPress={() => setShowCoach( ( prev ) => !prev )}
-            accessibilityRole="button"
-            style={[
-              styles.coachCollapsedRow,
-              { backgroundColor: colors.surfaceSecondary, borderColor: colors.borderSubtle },
+      {section === 'coach' && (
+        <View style={{ paddingTop: Spacing.xs }}>
+          <SegmentedControl
+            options={[
+              { id: 'exam', label: 'Exam-Backward Plan' },
+              { id: 'ai', label: 'AI Roadmap' },
             ]}
-          >
-            <View style={{ flex: 1 }}>
-              <Text style={[ styles.cardTitle, { color: colors.text } ]}>✨ AI Study Coach</Text>
-              <Text style={[ styles.caption, { color: colors.textSecondary, marginTop: 1 } ]}>
-                {showCoach ? 'Hide roadmap generator' : 'Generate an editable study roadmap'}
-              </Text>
-            </View>
-            <Ionicons name={showCoach ? 'chevron-up' : 'chevron-down'} size={18} color={colors.textSecondary} />
-          </TouchableOpacity>
+            selectedId={coachMode}
+            onSelect={( next ) => setCoachMode( next as 'exam' | 'ai' )}
+          />
 
-          {showCoach && (
-            <Card variant="flat" style={styles.messageCard}>
+          {coachMode === 'exam' ? (
+            <View style={{ marginTop: Spacing.md, gap: Spacing.xs }}>
               <Text style={[ styles.body, { color: colors.textSecondary } ]}>
-                Review every suggested task before adding it to your planner.
+                Work backward from your exam date. Works completely offline—checks if your daily hours cover every topic before adding tasks.
+              </Text>
+              {exams.length > 0 && (
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
+                  <Chip
+                    label="Custom exam"
+                    selected={!selectedCoachExamId}
+                    onPress={() => {
+                      setSelectedCoachExamId( null );
+                      setCoachWarning( null );
+                    }}
+                  />
+                  {exams.map( ( exam ) => (
+                    <Chip
+                      key={exam.id}
+                      label={exam.title}
+                      selected={selectedCoachExamId === exam.id}
+                      onPress={() => {
+                        setSelectedCoachExamId( exam.id );
+                        setExamCoachTitle( exam.title );
+                        setExamCoachDate( exam.exam_date.slice( 0, 10 ) );
+                        const pendingTopics = ( topics[ exam.id ] ?? [] )
+                          .filter( ( t ) => !t.is_completed )
+                          .map( ( t ) => t.title );
+                        setExamCoachTopicsText( pendingTopics.join( '\n' ) );
+                        setCoachWarning( null );
+                      }}
+                    />
+                  ) )}
+                </ScrollView>
+              )}
+
+              {!selectedCoachExamId && (
+                <>
+                  <Text style={[ styles.inputFieldLabel, { color: colors.textSecondary } ]}>EXAM TITLE</Text>
+                  <TextInput
+                    value={examCoachTitle}
+                    onChangeText={setExamCoachTitle}
+                    placeholder="e.g. Data Structures Final"
+                    placeholderTextColor={colors.textTertiary}
+                    style={inputStyle}
+                  />
+                  <Text style={[ styles.inputFieldLabel, { color: colors.textSecondary } ]}>EXAM DATE (YYYY-MM-DD)</Text>
+                  <TextInput
+                    value={examCoachDate}
+                    onChangeText={setExamCoachDate}
+                    placeholder="2026-12-30"
+                    placeholderTextColor={colors.textTertiary}
+                    style={inputStyle}
+                  />
+                </>
+              )}
+
+              <Text style={[ styles.inputFieldLabel, { color: colors.textSecondary } ]}>SYLLABUS TOPICS (ONE PER LINE OR COMMA-SEPARATED)</Text>
+              <TextInput
+                value={examCoachTopicsText}
+                onChangeText={setExamCoachTopicsText}
+                placeholder={'Trees & Graphs\nDynamic Programming\nSorting & Searching'}
+                placeholderTextColor={colors.textTertiary}
+                multiline
+                style={[ inputStyle, styles.multilineInput ]}
+              />
+
+              <View style={styles.twoColRow}>
+                <View style={styles.flex}>
+                  <Text style={[ styles.inputFieldLabel, { color: colors.textSecondary } ]}>HOURS FREE / DAY</Text>
+                  <TextInput
+                    value={examCoachHoursPerDay}
+                    onChangeText={setExamCoachHoursPerDay}
+                    keyboardType="decimal-pad"
+                    placeholder="2"
+                    placeholderTextColor={colors.textTertiary}
+                    style={inputStyle}
+                  />
+                </View>
+                <View style={styles.flex}>
+                  <Text style={[ styles.inputFieldLabel, { color: colors.textSecondary } ]}>MIN / TOPIC</Text>
+                  <TextInput
+                    value={examCoachMinutesPerTopic}
+                    onChangeText={setExamCoachMinutesPerTopic}
+                    keyboardType="number-pad"
+                    placeholder="60"
+                    placeholderTextColor={colors.textTertiary}
+                    style={inputStyle}
+                  />
+                </View>
+              </View>
+
+              {coachWarning ? (
+                <Card variant="flat" style={{ padding: Spacing.md, marginTop: Spacing.xs, borderWidth: 1, borderColor: colors.warning }}>
+                  <Text style={{ color: colors.warning, fontSize: Typography.fontSize.xs, fontWeight: '600', lineHeight: 18 }}>
+                    {coachWarning}
+                  </Text>
+                </Card>
+              ) : null}
+
+              <Button
+                title="Preview Editable Plan"
+                onPress={generateOfflineExamPlan}
+                style={{ marginTop: Spacing.sm }}
+              />
+            </View>
+          ) : (
+            <View style={{ marginTop: Spacing.md, gap: Spacing.xs }}>
+              <Text style={[ styles.body, { color: colors.textSecondary } ]}>
+                Describe any goal and get a multi-day roadmap powered by Study Coach. Review every suggested task before saving.
               </Text>
               <Text style={[ styles.inputFieldLabel, { color: colors.textSecondary } ]}>LEARNING OBJECTIVE</Text>
               <TextInput
@@ -731,295 +966,509 @@ export function LearnHub( { userId, subjects, onManageSubjects, initialSection }
               ) : (
                 <Button title="Sign In to Use AI Study Coach" onPress={() => router.push( '/(auth)/login' )} variant="outline" />
               )}
-            </Card>
-          )}
-
-          <View style={styles.headingRow}>
-            <View style={styles.flex}>
-              <Text style={[ styles.sectionTitle, { color: colors.text } ]}>Study planner</Text>
-              <Text style={[ styles.body, { color: colors.textSecondary } ]}>
-                {tasks.filter( ( task ) => !task.completed_at ).length} tasks remaining
-              </Text>
             </View>
-            <Button title="New plan" onPress={() => openForm( 'plan' )} variant="outline" size="sm" />
-          </View>
-
-          {plans.length > 0 && (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: Spacing.sm }}>
-              {plans.map( ( plan ) => (
-                <Chip
-                  key={plan.id}
-                  label={plan.title}
-                  selected={selectedPlanId === plan.id}
-                  onPress={() => setSelectedPlanId( selectedPlanId === plan.id ? null : plan.id )}
-                  style={{ marginRight: Spacing.xs }}
-                />
-              ) )}
-            </ScrollView>
           )}
+        </View>
+      )}
 
-          {tasks.length > 0 && (
-            <Button
-              title="Add task"
-              onPress={() => router.push( '/planner/task-editor' as never )}
-            />
-          )}
-
-          <TextInput
-            value={taskSearch}
-            onChangeText={setTaskSearch}
-            placeholder="Search tasks..."
-            placeholderTextColor={colors.textTertiary}
-            style={inputStyle}
-          />
-
-          <View style={styles.sortRow}>
-            {( [
-              { id: 'priority', label: 'Priority' },
-              { id: 'due', label: 'Due Date' },
-              { id: 'duration', label: 'Duration' },
-            ] as const ).map( ( opt ) => (
-              <Chip key={opt.id} label={`Sort: ${ opt.label }`} selected={taskSort === opt.id} onPress={() => setTaskSort( opt.id )} />
-            ) )}
-          </View>
-
-          <View style={[ styles.calendarModes, { backgroundColor: colors.surfaceSecondary } ]}>
-            {( [ 'day', 'week', 'month' ] as PlannerCalendarView[] ).map( ( view ) => (
+      {section === 'planner' && (
+        <View>
+          <View style={styles.plannerTopRow}>
+            <View style={styles.flex}>
+              <SegmentedControl
+                options={[
+                  { id: 'day', label: 'Day' },
+                  { id: 'week', label: 'Week' },
+                  { id: 'month', label: 'Month' },
+                  { id: 'year', label: 'Year' },
+                ]}
+                selectedId={calendarView}
+                onSelect={( view ) => setCalendarView( view as PlannerCalendarView )}
+              />
+            </View>
+            {!hideSectionTabs && (
               <TouchableOpacity
-                key={view}
+                onPress={() => setShowFilterSheet( true )}
                 accessibilityRole="button"
-                accessibilityState={{ selected: calendarView === view }}
-                onPress={() => setCalendarView( view )}
-                style={[ styles.calendarMode, { backgroundColor: calendarView === view ? colors.surface : 'transparent' } ]}
+                accessibilityLabel="Planner filters and options"
+                style={[ styles.filterIconBtn, { backgroundColor: colors.surfaceSecondary, borderColor: activeFilterCount > 0 ? colors.accent : colors.borderSubtle } ]}
               >
-                <Text style={{ color: calendarView === view ? colors.text : colors.textSecondary, fontWeight: '600' }}>
-                  {view.charAt( 0 ).toUpperCase() + view.slice( 1 )}
-                </Text>
+                <Ionicons name="options-outline" size={18} color={activeFilterCount > 0 ? colors.accent : colors.text} />
               </TouchableOpacity>
-            ) )}
+            )}
           </View>
 
-          <View style={styles.calendarHeading}>
-            <TouchableOpacity
-              accessibilityLabel="Previous calendar period"
-              onPress={() => {
-                if ( calendarView === 'month' ) {
-                  setCalendarMonth( new Date( calendarMonth.getFullYear(), calendarMonth.getMonth() - 1, 1 ) );
-                } else {
-                  const date = new Date( `${ selectedAgendaDate }T12:00:00` );
-                  date.setDate( date.getDate() - ( calendarView === 'week' ? 7 : 1 ) );
-                  setSelectedAgendaDate( dateKey( date ) );
-                }
-              }}
-              style={styles.calendarArrow}
-            >
-              <Ionicons name="chevron-back" size={20} color={colors.text} />
-            </TouchableOpacity>
-            <Text style={[ styles.calendarTitle, { color: colors.text } ]}>
-              {calendarView === 'month'
-                ? calendarMonth.toLocaleDateString( undefined, { month: 'long', year: 'numeric' } )
-                : calendarView === 'week'
-                  ? `Week of ${ new Date( `${ selectedAgendaDate }T12:00:00` ).toLocaleDateString( undefined, { month: 'short', day: 'numeric' } ) }`
-                  : new Date( `${ selectedAgendaDate }T12:00:00` ).toLocaleDateString( undefined, { weekday: 'long', month: 'long', day: 'numeric' } )}
-            </Text>
-            <TouchableOpacity
-              accessibilityLabel="Next calendar period"
-              onPress={() => {
-                if ( calendarView === 'month' ) {
-                  setCalendarMonth( new Date( calendarMonth.getFullYear(), calendarMonth.getMonth() + 1, 1 ) );
-                } else {
-                  const date = new Date( `${ selectedAgendaDate }T12:00:00` );
-                  date.setDate( date.getDate() + ( calendarView === 'week' ? 7 : 1 ) );
-                  setSelectedAgendaDate( dateKey( date ) );
-                  setCalendarMonth( new Date( date.getFullYear(), date.getMonth(), 1 ) );
-                }
-              }}
-              style={styles.calendarArrow}
-            >
-              <Ionicons name="chevron-forward" size={20} color={colors.text} />
-            </TouchableOpacity>
-          </View>
+          {activeFilterCount > 0 && (
+            <View style={styles.activeFilterStrip}>
+              <Text style={{ color: colors.textSecondary, fontSize: Typography.fontSize.xs }}>
+                {activeFilterCount} filter{activeFilterCount > 1 ? 's' : ''} active · Sorted by {taskSort}
+              </Text>
+              <TouchableOpacity
+                onPress={() => {
+                  setTaskSearch( '' );
+                  setSubjectFilterId( null );
+                  setPriorityFilter( null );
+                  setSelectedPlanId( null );
+                }}
+                hitSlop={8}
+              >
+                <Text style={{ color: colors.accent, fontSize: Typography.fontSize.xs, fontWeight: '600' }}>Clear</Text>
+              </TouchableOpacity>
+            </View>
+          )}
 
-          {calendarView === 'month' ? (
-            <View>
-              <View style={styles.monthWeekdayRow}>
-                {[ 'M', 'T', 'W', 'T', 'F', 'S', 'S' ].map( ( day, index ) => (
-                  <Text key={`${ day }-${ index }`} style={[ styles.monthWeekday, { color: colors.textTertiary } ]}>{day}</Text>
-                ) )}
-              </View>
-              <View style={styles.monthGrid}>
-                {monthGridDates.map( ( date ) => {
-                  const key = dateKey( date );
-                  const dayTasks = tasks.filter( ( task ) => taskDueOn( task, date ) );
-                  const isOutsideMonth = date.getMonth() !== calendarMonth.getMonth();
-                  const active = selectedAgendaDate === key;
-                  const overdue = dayTasks.some( ( task ) => !task.completed_at && new Date( task.due_at ?? 0 ) < new Date( currentTime ) );
-                  const completed = dayTasks.length > 0 && dayTasks.every( ( task ) => Boolean( task.completed_at ) );
-                  return (
-                    <TouchableOpacity
-                      key={key}
-                      onPress={() => {
-                        if ( reschedulingTaskId ) {
-                          const task = tasks.find( ( item ) => item.id === reschedulingTaskId );
-                          if ( task ) void rescheduleTask( task, date );
-                          return;
-                        }
-                        setSelectedAgendaDate( key );
-                        if ( isOutsideMonth ) setCalendarMonth( new Date( date.getFullYear(), date.getMonth(), 1 ) );
-                      }}
-                      style={[
-                        styles.monthCell,
-                        active ? { backgroundColor: colors.accent } : null,
-                        isOutsideMonth ? styles.monthCellOutside : null,
-                      ]}
-                    >
-                      <Text style={[ styles.monthDayNumber, { color: active ? colors.onAccent : isOutsideMonth ? colors.textTertiary : colors.text } ]}>
-                        {date.getDate()}
-                      </Text>
-                      {dayTasks.length > 0 && (
-                        <View style={[ styles.calendarIndicator, {
-                          backgroundColor: overdue ? colors.danger : completed ? colors.success : active ? colors.onAccent : colors.accent,
-                        } ]} />
-                      )}
-                    </TouchableOpacity>
-                  );
-                } )}
-              </View>
+          {calendarView === 'year' ? (
+            <View style={{ marginTop: Spacing.md }}>
+              <YearlyGoalsPanel
+                userId={userId}
+                year={plannerYear}
+                onChangeYear={setPlannerYear}
+                goals={longTermGoals}
+                tasks={tasks}
+                sessions={focusSessions}
+                subjects={subjects}
+                onRefresh={loadData}
+                onOpenMonth={( y, monthIdx ) => {
+                  setCalendarMonth( new Date( y, monthIdx, 1 ) );
+                  setSelectedAgendaDate( `${ y }-${ String( monthIdx + 1 ).padStart( 2, '0' ) }-01` );
+                  setCalendarView( 'month' );
+                }}
+                onQuickCreateTaskForGoal={async ( goal ) => {
+                  await learningRepository.createTask( userId, {
+                    title: `${ goal.title } — Action step`,
+                    goalId: goal.id,
+                    subjectId: goal.subject_id,
+                    dueAt: new Date( `${ selectedAgendaDate }T18:00:00` ).toISOString(),
+                    priority: 2,
+                    estimatedMinutes: 30,
+                  } );
+                  await loadData();
+                  setCalendarView( 'day' );
+                }}
+              />
             </View>
           ) : (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.agendaRow}>
-              {agendaDates.map( ( date ) => {
-                const key = dateKey( date );
-                const dayTasks = tasks.filter( ( task ) => taskDueOn( task, date ) );
-                const active = selectedAgendaDate === key;
-                return (
+            <>
+              <View style={[ styles.calendarShell, { backgroundColor: colors.surface, borderColor: colors.borderSubtle } ]}>
+                <View style={styles.calendarHeading}>
                   <TouchableOpacity
-                    key={key}
+                    accessibilityLabel="Previous calendar period"
                     onPress={() => {
-                      if ( reschedulingTaskId ) {
-                        const task = tasks.find( ( item ) => item.id === reschedulingTaskId );
-                        if ( task ) void rescheduleTask( task, date );
+                      if ( calendarView === 'month' ) {
+                        setCalendarMonth( new Date( calendarMonth.getFullYear(), calendarMonth.getMonth() - 1, 1 ) );
                       } else {
-                        setSelectedAgendaDate( key );
+                        const date = new Date( `${ selectedAgendaDate }T12:00:00` );
+                        date.setDate( date.getDate() - ( calendarView === 'week' ? 7 : 1 ) );
+                        setSelectedAgendaDate( dateKey( date ) );
                       }
                     }}
-                    style={[ styles.agendaDay, { backgroundColor: active ? colors.accent : colors.surfaceSecondary } ]}
+                    style={styles.calendarArrow}
                   >
-                    <Text style={{ color: active ? colors.onAccent : colors.text, fontWeight: '600' }}>
-                      {date.toLocaleDateString( undefined, { weekday: 'short' } )}
-                    </Text>
-                    <Text style={{ color: active ? colors.onAccent : colors.textSecondary, fontSize: Typography.fontSize.xs }}>
-                      {date.getDate()} · {dayTasks.length}
-                    </Text>
+                    <Ionicons name="chevron-back" size={18} color={colors.text} />
                   </TouchableOpacity>
-                );
-              } )}
-            </ScrollView>
-          )}
-
-          {reschedulingTaskId ? (
-            <View style={[ styles.rescheduleBanner, { backgroundColor: colors.surfaceSecondary } ]}>
-              <Text style={[ styles.body, styles.flex, { color: colors.text } ]}>
-                Tap a date to reschedule “{tasks.find( ( task ) => task.id === reschedulingTaskId )?.title}”.
-              </Text>
-              <TouchableOpacity onPress={() => setReschedulingTaskId( null )}>
-                <Ionicons name="close-circle-outline" size={22} color={colors.textSecondary} />
-              </TouchableOpacity>
-            </View>
-          ) : null}
-
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
-            <Chip label="All subjects" selected={!subjectFilterId} onPress={() => setSubjectFilterId( null )} />
-            {subjects.map( ( subject ) => (
-              <Chip
-                key={subject.id}
-                label={subject.name}
-                selected={subjectFilterId === subject.id}
-                onPress={() => setSubjectFilterId( subjectFilterId === subject.id ? null : subject.id )}
-              />
-            ) )}
-          </ScrollView>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
-            <Chip label="All priorities" selected={priorityFilter === null} onPress={() => setPriorityFilter( null )} />
-            {( [ 1, 2, 3, 4 ] as StudyPriority[] ).map( ( value ) => (
-              <Chip
-                key={value}
-                label={`P${ value }`}
-                selected={priorityFilter === value}
-                onPress={() => setPriorityFilter( priorityFilter === value ? null : value )}
-              />
-            ) )}
-          </ScrollView>
-
-          {tasks.length === 0 ? (
-            <EmptyState icon="🗓️" title="Plan your next study block" description="Add a task with a due date, priority, and time estimate." actionLabel="Create a task" onAction={() => router.push( '/planner/task-editor' as never )} />
-          ) : visibleTasks.length === 0 ? (
-            <EmptyState icon="🗓️" title="Nothing scheduled" description="No tasks match this date or filter." actionLabel="Add a task" onAction={() => router.push( '/planner/task-editor' as never )} />
-          ) : visibleTasks.map( ( task ) => {
-            const subject = subjects.find( ( item ) => item.id === task.subject_id );
-            const focusedMinutes = Math.floor( ( taskFocusSeconds.get( task.id ) ?? 0 ) / 60 );
-            const isOverdue = Boolean( task.due_at && !task.completed_at && new Date( task.due_at ).getTime() < currentTime );
-            return (
-              <Card key={task.id} variant="outlined" style={[ styles.itemCard, task.parent_task_id ? styles.subtaskCard : null ]}>
-                <View style={styles.headingRow}>
+                  <View style={{ alignItems: 'center', flex: 1 }}>
+                    <Text style={[ styles.calendarTitle, { color: colors.text } ]} numberOfLines={1}>
+                      {calendarView === 'month'
+                        ? calendarMonth.toLocaleDateString( undefined, { month: 'long', year: 'numeric' } )
+                        : calendarView === 'week'
+                          ? formatWeekRangeLabel( selectedAgendaDate )
+                          : formatHumanDate( selectedAgendaDate )}
+                    </Text>
+                  </View>
                   <TouchableOpacity
-                    onPress={() => void runStudyAction( 'Update task', () => learningRepository.toggleTask( userId, task.id, !task.completed_at ) )}
-                    style={styles.flex}
+                    onPress={() => {
+                      const nowD = new Date();
+                      setSelectedAgendaDate( dateKey( nowD ) );
+                      setCalendarMonth( new Date( nowD.getFullYear(), nowD.getMonth(), 1 ) );
+                    }}
+                    style={{ paddingHorizontal: 8, paddingVertical: 6 }}
                   >
-                    <Text style={[ styles.cardTitle, { color: task.completed_at ? colors.textTertiary : colors.text } ]}>
-                      {task.completed_at ? '✓ ' : '○ '}{task.title}
-                    </Text>
-                    <Text style={[ styles.body, { color: colors.textSecondary } ]}>
-                      {subject?.name ?? 'General'} · {task.estimated_minutes}m · P{task.priority}
-                      {focusedMinutes > 0 ? ` · ${ focusedMinutes }m focused` : ''}
-                    </Text>
-                    {isOverdue && <Text style={[ styles.caption, { color: colors.danger } ]}>Overdue</Text>}
-                    {task.due_at && <Text style={[ styles.caption, { color: colors.textSecondary } ]}>Due {dateKey( new Date( task.due_at ) )}</Text>}
+                    <Text style={{ color: colors.accent, fontSize: 12, fontWeight: '700' }}>Today</Text>
                   </TouchableOpacity>
                   <TouchableOpacity
-                    onPress={() => router.push( `/planner/task-editor?id=${ task.id }` as never )}
-                    style={styles.taskAction}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Edit ${ task.title }`}
+                    accessibilityLabel="Next calendar period"
+                    onPress={() => {
+                      if ( calendarView === 'month' ) {
+                        setCalendarMonth( new Date( calendarMonth.getFullYear(), calendarMonth.getMonth() + 1, 1 ) );
+                      } else {
+                        const date = new Date( `${ selectedAgendaDate }T12:00:00` );
+                        date.setDate( date.getDate() + ( calendarView === 'week' ? 7 : 1 ) );
+                        setSelectedAgendaDate( dateKey( date ) );
+                        setCalendarMonth( new Date( date.getFullYear(), date.getMonth(), 1 ) );
+                      }
+                    }}
+                    style={styles.calendarArrow}
                   >
-                    <Ionicons name="pencil-outline" size={18} color={colors.textSecondary} />
-                  </TouchableOpacity>
-                  {!task.parent_task_id && (
-                    <TouchableOpacity
-                      onPress={() => router.push( `/planner/task-editor?parentTaskId=${ task.id }` as never )}
-                      style={styles.taskAction}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Add subtask for ${ task.title }`}
-                    >
-                      <Ionicons name="git-branch-outline" size={18} color={colors.accent} />
-                    </TouchableOpacity>
-                  )}
-                  <TouchableOpacity onPress={() => setReschedulingTaskId( task.id )} style={styles.taskAction}>
-                    <Ionicons name="calendar-outline" size={18} color={colors.accent} />
-                  </TouchableOpacity>
-                  <TouchableOpacity onPress={() => void runStudyAction( 'Delete task', () => learningRepository.deleteTask( userId, task.id ) )} style={styles.taskAction}>
-                    <Ionicons name="trash-outline" size={18} color={colors.danger} />
+                    <Ionicons name="chevron-forward" size={18} color={colors.text} />
                   </TouchableOpacity>
                 </View>
-              </Card>
-            );
-          } )}
+
+                {calendarView === 'month' ? (
+                  <View>
+                    <View style={styles.monthWeekdayRow}>
+                      {[ 'M', 'T', 'W', 'T', 'F', 'S', 'S' ].map( ( day, index ) => (
+                        <Text key={`${ day }-${ index }`} style={[ styles.monthWeekday, { color: colors.textTertiary } ]}>{day}</Text>
+                      ) )}
+                    </View>
+                    <View style={styles.monthGrid}>
+                      {monthGridDates.map( ( date ) => {
+                        const key = dateKey( date );
+                        const dayTasks = tasks.filter( ( task ) => taskDueOn( task, date ) );
+                        const isOutsideMonth = date.getMonth() !== calendarMonth.getMonth();
+                        const active = selectedAgendaDate === key;
+                        const overdue = dayTasks.some( ( task ) => !task.completed_at && new Date( task.due_at ?? 0 ) < new Date( currentTime ) );
+                        const completed = dayTasks.length > 0 && dayTasks.every( ( task ) => Boolean( task.completed_at ) );
+                        return (
+                          <TouchableOpacity
+                            key={key}
+                            onLongPress={() => router.push( `/planner/task-editor?dueDate=${ key }` as never )}
+                            onPress={() => {
+                              if ( reschedulingTaskId ) {
+                                const task = tasks.find( ( item ) => item.id === reschedulingTaskId );
+                                if ( task ) void rescheduleTask( task, date );
+                                return;
+                              }
+                              setSelectedAgendaDate( key );
+                              if ( isOutsideMonth ) setCalendarMonth( new Date( date.getFullYear(), date.getMonth(), 1 ) );
+                            }}
+                            style={[
+                              styles.monthCell,
+                              active ? { backgroundColor: colors.accent } : null,
+                              isOutsideMonth ? styles.monthCellOutside : null,
+                            ]}
+                          >
+                            <Text style={[ styles.monthDayNumber, { color: active ? colors.onAccent : isOutsideMonth ? colors.textTertiary : colors.text } ]}>
+                              {date.getDate()}
+                            </Text>
+                            {dayTasks.length > 0 && (
+                              <View style={[ styles.calendarIndicator, {
+                                backgroundColor: overdue ? colors.danger : completed ? colors.success : active ? colors.onAccent : colors.accent,
+                              } ]} />
+                            )}
+                          </TouchableOpacity>
+                        );
+                      } )}
+                    </View>
+                  </View>
+                ) : calendarView === 'week' ? (
+                  <View style={styles.weekGridRow}>
+                    {agendaDates.map( ( date ) => {
+                      const key = dateKey( date );
+                      const dayTasks = tasks.filter( ( task ) => taskDueOn( task, date ) );
+                      const active = selectedAgendaDate === key;
+                      return (
+                        <TouchableOpacity
+                          key={key}
+                          onLongPress={() => router.push( `/planner/task-editor?dueDate=${ key }` as never )}
+                          onPress={() => {
+                            if ( reschedulingTaskId ) {
+                              const task = tasks.find( ( item ) => item.id === reschedulingTaskId );
+                              if ( task ) void rescheduleTask( task, date );
+                            } else {
+                              setSelectedAgendaDate( key );
+                            }
+                          }}
+                          accessibilityRole="button"
+                          accessibilityLabel={`${ date.toLocaleDateString( undefined, { weekday: 'long', month: 'short', day: 'numeric' } ) }, ${ dayTasks.length } tasks`}
+                          style={[ styles.weekDayCell, { backgroundColor: active ? colors.accent : colors.surfaceSecondary } ]}
+                        >
+                          <Text style={{ color: active ? colors.onAccent : colors.textSecondary, fontWeight: '600', fontSize: 11 }}>
+                            {date.toLocaleDateString( undefined, { weekday: 'narrow' } )}
+                          </Text>
+                          <Text style={{ color: active ? colors.onAccent : colors.text, fontWeight: '700', fontSize: 14 }}>
+                            {date.getDate()}
+                          </Text>
+                          {dayTasks.length > 0 ? (
+                            <View
+                              style={[
+                                styles.calendarIndicator,
+                                { backgroundColor: active ? colors.onAccent : colors.accent },
+                              ]}
+                            />
+                          ) : (
+                            <View style={{ height: 5 }} />
+                          )}
+                        </TouchableOpacity>
+                      );
+                    } )}
+                  </View>
+                ) : null}
+              </View>
+
+              {calendarView === 'day' && (
+                <DailyTimelineView
+                  userId={userId}
+                  dateKey={selectedAgendaDate}
+                  tasks={tasks}
+                  sessions={focusSessions}
+                  exams={exams}
+                  subjects={subjects}
+                  onRefresh={loadData}
+                />
+              )}
+
+              {( calendarView === 'month' || calendarView === 'week' ) && (
+                <Card variant="flat" style={[ styles.monthGoalCard, { borderColor: colors.borderSubtle } ]}>
+                  <View style={styles.monthGoalHeader}>
+                    <View style={styles.flex}>
+                      <Text style={{ color: colors.text, fontSize: Typography.fontSize.sm, fontWeight: '600' }} numberOfLines={1}>
+                        {monthGoalStats.title}
+                      </Text>
+                      <Text style={{ color: colors.textSecondary, fontSize: Typography.fontSize.xs, marginTop: 2 }}>
+                        {monthGoalStats.doneHours} of {monthGoalStats.targetHours} study hours
+                      </Text>
+                    </View>
+                    <Text style={{ color: colors.text, fontSize: Typography.fontSize.sm, fontWeight: '600', fontVariant: [ 'tabular-nums' ] }}>
+                      {monthGoalStats.progressPct}%
+                    </Text>
+                  </View>
+                  <View style={{ marginTop: Spacing.xs }}>
+                    <ProgressBar progress={monthGoalStats.progressPct / 100} height={6} />
+                  </View>
+                </Card>
+              )}
+
+              {reschedulingTaskId ? (
+                <View style={[ styles.rescheduleBanner, { backgroundColor: colors.surfaceSecondary } ]}>
+                  <Text style={[ styles.body, styles.flex, { color: colors.text, marginBottom: 0 } ]}>
+                    Tap a date above to reschedule “{tasks.find( ( task ) => task.id === reschedulingTaskId )?.title}”.
+                  </Text>
+                  <TouchableOpacity onPress={() => setReschedulingTaskId( null )}>
+                    <Ionicons name="close-circle-outline" size={22} color={colors.textSecondary} />
+                  </TouchableOpacity>
+                </View>
+              ) : null}
+
+              <View style={styles.agendaHeaderRow}>
+                <Text style={[ styles.agendaHeadingTitle, { color: colors.text } ]} numberOfLines={1}>
+                  {calendarView === 'week' ? `${ formatWeekRangeLabel( selectedAgendaDate ) } · Tasks` : `${ formatHumanDate( selectedAgendaDate ) } · Agenda`}
+                </Text>
+                <TouchableOpacity
+                  onPress={() => setShowQuickAdd( ( cur ) => !cur )}
+                  accessibilityRole="button"
+                  hitSlop={8}
+                >
+                  <Text style={{ color: colors.accent, fontSize: Typography.fontSize.sm, fontWeight: '600' }}>
+                    {showQuickAdd ? 'Done' : '+ Add'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+
+              {showQuickAdd && (
+                <View style={styles.actionsRow}>
+                  <TextInput
+                    value={quickTaskTitle}
+                    onChangeText={setQuickTaskTitle}
+                    placeholder={`Quick task for ${ formatHumanDate( selectedAgendaDate ) }…`}
+                    placeholderTextColor={colors.textTertiary}
+                    style={[ inputStyle, styles.inlineInput ]}
+                  />
+                  <Button
+                    title="Add"
+                    size="sm"
+                    disabled={!quickTaskTitle.trim() || busy}
+                    onPress={() => {
+                      const titleToAdd = quickTaskTitle.trim();
+                      if ( !titleToAdd ) return;
+                      setQuickTaskTitle( '' );
+                      setShowQuickAdd( false );
+                      void runStudyAction( 'Add task', async () => {
+                        await learningRepository.createTask( userId, {
+                          title: titleToAdd,
+                          planId: selectedPlanId,
+                          subjectId: subjectFilterId,
+                          dueAt: new Date( `${ selectedAgendaDate }T18:00:00` ).toISOString(),
+                          priority: 2,
+                          estimatedMinutes: 30,
+                        } );
+                      } );
+                    }}
+                  />
+                </View>
+              )}
+
+              {exams
+                .filter( ( e ) => e.exam_date.slice( 0, 10 ) === selectedAgendaDate )
+                .map( ( exam ) => (
+                  <View key={`due-exam-${ exam.id }`} style={[ styles.flatTaskRow, { borderBottomColor: colors.borderSubtle } ]}>
+                    <Ionicons name="school-outline" size={20} color={colors.accent} />
+                    <View style={styles.flex}>
+                      <Text style={{ color: colors.text, fontSize: Typography.fontSize.sm, fontWeight: '600' }}>
+                        Exam: {exam.title}
+                      </Text>
+                      <Text style={{ color: colors.textSecondary, fontSize: Typography.fontSize.xs, marginTop: 2 }}>
+                        {exam.start_time ? `Scheduled at ${ exam.start_time }` : 'Scheduled today'}
+                      </Text>
+                    </View>
+                  </View>
+                ) )}
+
+              {tasks.length === 0 ? (
+                <EmptyState icon="🗓️" title="Plan your next study block" description="Add a task with a due date, priority, and time estimate." actionLabel="Create a task" onAction={() => router.push( '/planner/task-editor' as never )} />
+              ) : visibleTasks.length === 0 ? (
+                <EmptyState icon="🗓️" title="Nothing scheduled" description="No tasks scheduled for this date." actionLabel="Add a task" onAction={() => router.push( `/planner/task-editor?dueDate=${ selectedAgendaDate }` as never )} />
+              ) : (
+                <View style={{ marginTop: Spacing.xs }}>
+                  {visibleTasks.map( ( task ) => {
+                    const subject = subjects.find( ( item ) => item.id === task.subject_id );
+                    const focusedMinutes = Math.floor( ( taskFocusSeconds.get( task.id ) ?? 0 ) / 60 );
+                    const isOverdue = Boolean( task.due_at && !task.completed_at && new Date( task.due_at ).getTime() < currentTime );
+                    const menuOpen = expandedTaskMenuId === task.id;
+                    return (
+                      <View
+                        key={task.id}
+                        style={[
+                          styles.flatTaskWrapper,
+                          { borderBottomColor: colors.borderSubtle },
+                          task.parent_task_id ? styles.subtaskCard : null,
+                        ]}
+                      >
+                        <View style={styles.flatTaskRow}>
+                          <TouchableOpacity
+                            onPress={() => void runStudyAction( 'Update task', () => learningRepository.toggleTask( userId, task.id, !task.completed_at ) )}
+                            accessibilityRole="checkbox"
+                            accessibilityState={{ checked: Boolean( task.completed_at ) }}
+                            hitSlop={8}
+                            style={[
+                              styles.taskCheckCircle,
+                              {
+                                borderColor: task.completed_at ? colors.accent : colors.border,
+                                backgroundColor: task.completed_at ? colors.accent : 'transparent',
+                              },
+                            ]}
+                          >
+                            {task.completed_at ? (
+                              <Ionicons name="checkmark" size={14} color={colors.onAccent} />
+                            ) : null}
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            onPress={() => void runStudyAction( 'Update task', () => learningRepository.toggleTask( userId, task.id, !task.completed_at ) )}
+                            style={styles.flex}
+                          >
+                            <Text
+                              style={[
+                                { color: task.completed_at ? colors.textTertiary : colors.text, fontSize: Typography.fontSize.base, fontWeight: '500' },
+                                task.completed_at ? { textDecorationLine: 'line-through' } : null,
+                              ]}
+                              numberOfLines={1}
+                            >
+                              {task.title}
+                            </Text>
+                            <Text style={{ color: isOverdue ? colors.danger : colors.textSecondary, fontSize: Typography.fontSize.xs, marginTop: 2 }} numberOfLines={1}>
+                              {subject?.name ?? 'General'} · {task.estimated_minutes} min
+                              {focusedMinutes > 0 ? ` · ${ focusedMinutes }m focused` : ''}
+                              {isOverdue && task.due_at ? ` · ${ formatDueStatus( task.due_at, new Date( currentTime ) ) }` : ''}
+                            </Text>
+                          </TouchableOpacity>
+                          {!task.completed_at && (
+                            <TouchableOpacity
+                              onPress={() => {
+                                useTimerStore.getState().selectTask( task.id );
+                                useTimerStore.getState().selectSubject( task.subject_id );
+                                router.push( '/(tabs)/timer' );
+                              }}
+                              style={styles.taskAction}
+                              accessibilityRole="button"
+                              accessibilityLabel={`Start focus session for ${ task.title }`}
+                            >
+                              <Ionicons name="play-circle-outline" size={20} color={colors.accent} />
+                            </TouchableOpacity>
+                          )}
+                          <TouchableOpacity
+                            onPress={() => setExpandedTaskMenuId( menuOpen ? null : task.id )}
+                            style={styles.taskAction}
+                            accessibilityRole="button"
+                            accessibilityLabel={`More options for ${ task.title }`}
+                          >
+                            <Ionicons name="ellipsis-horizontal" size={18} color={colors.textTertiary} />
+                          </TouchableOpacity>
+                        </View>
+                        {menuOpen && (
+                          <View style={[ styles.actionsRow, { paddingBottom: Spacing.sm } ]}>
+                            <Button
+                              title="Edit"
+                              size="sm"
+                              variant="outline"
+                              onPress={() => {
+                                setExpandedTaskMenuId( null );
+                                router.push( `/planner/task-editor?id=${ task.id }` as never );
+                              }}
+                            />
+                            {!task.parent_task_id && (
+                              <Button
+                                title="Subtask"
+                                size="sm"
+                                variant="outline"
+                                onPress={() => {
+                                  setExpandedTaskMenuId( null );
+                                  router.push( `/planner/task-editor?parentTaskId=${ task.id }` as never );
+                                }}
+                              />
+                            )}
+                            <Button
+                              title="Reschedule"
+                              size="sm"
+                              variant="outline"
+                              onPress={() => {
+                                setExpandedTaskMenuId( null );
+                                setReschedulingTaskId( task.id );
+                              }}
+                            />
+                            <Button
+                              title="Delete"
+                              size="sm"
+                              variant="ghost"
+                              onPress={() => {
+                                Alert.alert( 'Delete task?', `Remove "${ task.title }" from your planner?`, [
+                                  { text: 'Cancel', style: 'cancel' },
+                                  {
+                                    text: 'Delete',
+                                    style: 'destructive',
+                                    onPress: () => {
+                                      setExpandedTaskMenuId( null );
+                                      void runStudyAction( 'Delete task', () => learningRepository.deleteTask( userId, task.id ) );
+                                    },
+                                  },
+                                ] );
+                              }}
+                            />
+                          </View>
+                        )}
+                      </View>
+                    );
+                  } )}
+                </View>
+              )}
+            </>
+          )}
         </View>
       )}
 
       {section === 'cards' && (
         <View>
-          <View style={styles.headingRow}>
-            <View style={styles.flex}>
-              <Text style={[ styles.sectionTitle, { color: colors.text } ]}>Revision center</Text>
-              <Text style={[ styles.body, { color: colors.textSecondary } ]}>
-                {deckStats.due} due · {deckStats.total} cards · {deckStats.mastery}% mastery
-              </Text>
+          <GuideBanner
+            guideKey="flashcards_sm2_intro"
+            userId={userId}
+            icon="albums-outline"
+            title="Spaced repetition review"
+            description="Tap a card to reveal its answer, then rate Again, Hard, Good, or Easy. 7ask schedules the next review interval automatically."
+          />
+          <FlowCard variant="aurora" radius="standard" accentColor="#8B5CF6" style={{ marginBottom: Spacing.md }}>
+            <View style={styles.headingRow}>
+              <View style={styles.flex}>
+                <Text style={[ styles.sectionTitle, { color: colors.text } ]}>Revision center</Text>
+                <Text style={[ styles.body, { color: colors.textSecondary } ]}>
+                  {deckStats.due} due · {deckStats.total} cards · {deckStats.mastery}% mastery
+                </Text>
+              </View>
+              <View style={{ flexDirection: 'row', gap: Spacing.xs }}>
+                <Button title="Import/Export" onPress={() => setImportModalOpen( true )} variant="ghost" size="sm" />
+                {cards.length > 0 && (
+                  <Button title="Add card" onPress={() => openForm( 'card' )} variant="outline" size="sm" />
+                )}
+              </View>
             </View>
-            {cards.length > 0 && (
-              <Button title="Add card" onPress={() => openForm( 'card' )} variant="outline" size="sm" />
-            )}
-          </View>
+          </FlowCard>
 
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
             <Chip label={`All (${ cards.length })`} selected={!selectedDeckId} onPress={() => setSelectedDeckId( null )} />
@@ -1042,11 +1491,19 @@ export function LearnHub( { userId, subjects, onManageSubjects, initialSection }
             style={inputStyle}
           />
 
-          {reviewQueue.length === 0 ? (
+          {cards.length === 0 ? (
+            <EmptyState
+              icon="🧠"
+              title="No cards yet"
+              description="Create your first flashcard to begin spaced repetition."
+              actionLabel="Create flashcard"
+              onAction={() => openForm( 'card' )}
+            />
+          ) : reviewQueue.length === 0 ? (
             <EmptyState
               icon="🧠"
               title="You’re up to date"
-              description={filteredCards.length ? `Next review: ${ new Date( Math.min( ...filteredCards.map( ( c ) => Date.parse( c.due_at ) ) ) ).toLocaleDateString() }.` : 'Create your first question and answer to start practicing.'}
+              description={filteredCards.length ? `Next review: ${ formatHumanDate( new Date( Math.min( ...filteredCards.map( ( c ) => Date.parse( c.due_at ) ) ) ) ) }.` : 'No matching cards match this search or deck.'}
               actionLabel="Create flashcard"
               onAction={() => openForm( 'card' )}
             />
@@ -1112,14 +1569,16 @@ export function LearnHub( { userId, subjects, onManageSubjects, initialSection }
             );
           } )}
 
-          <Text style={[ styles.sectionTitle, { color: colors.text, marginTop: Spacing.md } ]}>Manage flashcards ({filteredCards.length})</Text>
+          {filteredCards.length > 0 && (
+            <Text style={[ styles.sectionTitle, { color: colors.text, marginTop: Spacing.md } ]}>Manage flashcards ({filteredCards.length})</Text>
+          )}
           {filteredCards.map( ( card ) => (
             <Card key={`manage-${ card.id }`} variant="outlined" style={styles.itemCard}>
               <View style={styles.headingRow}>
                 <View style={styles.flex}>
                   <Text style={[ styles.cardTitle, { color: colors.text } ]} numberOfLines={2}>{card.question}</Text>
                   <Text style={[ styles.caption, { color: colors.textSecondary } ]}>
-                    {card.topic ?? 'No topic'} · {card.interval_days}d interval · due {new Date( card.due_at ).toLocaleDateString()}
+                    {card.topic ?? 'No topic'} · {card.interval_days}d interval · {formatDueStatus( card.due_at )}
                   </Text>
                 </View>
                 <TouchableOpacity
@@ -1172,12 +1631,12 @@ export function LearnHub( { userId, subjects, onManageSubjects, initialSection }
             const completed = examTopics.filter( ( topic ) => topic.is_completed ).length;
             const syllabusRatio = examTopics.length > 0 ? completed / examTopics.length : 0;
             return (
-              <Card key={exam.id} variant="outlined" style={styles.itemCard}>
+              <FlowCard key={exam.id} variant="contour" radius="standard" accentColor="#D97706" style={styles.itemCard}>
                 <View style={styles.headingRow}>
                   <View style={styles.flex}>
                     <Text style={[ styles.cardTitle, { color: colors.text } ]}>{exam.title}</Text>
                     <Text style={[ styles.body, { color: colors.accent } ]}>
-                      {daysUntil( exam.exam_date )} days left · {exam.exam_date.slice( 0, 10 )}
+                      {daysUntil( exam.exam_date )} days left · {formatHumanDate( exam.exam_date )}
                       {exam.start_time ? ` · ${ exam.start_time }${ exam.end_time ? `–${ exam.end_time }` : '' }` : ''}
                     </Text>
                   </View>
@@ -1224,6 +1683,22 @@ export function LearnHub( { userId, subjects, onManageSubjects, initialSection }
                   <Button title="Suggest Study Plan" onPress={() => openExamPlanPreview( exam )} variant="outline" size="sm" />
                   <Button title="Practice Quiz" onPress={() => void openQuizModal( exam )} variant="outline" size="sm" />
                 </View>
+                {exam.subject_id ? (
+                  <View style={[ styles.actionsRow, { marginTop: Spacing.xs, flexWrap: 'wrap' } ]}>
+                    <Chip
+                      label={`${ tasks.filter( ( t ) => !t.completed_at && t.subject_id === exam.subject_id ).length } tasks`}
+                      onPress={() => router.push( '/planner' as never )}
+                    />
+                    <Chip
+                      label={`${ cards.filter( ( c ) => c.subject_id === exam.subject_id ).length } cards`}
+                      onPress={() => router.push( '/learn/cards' as never )}
+                    />
+                    <Chip
+                      label={`${ notes.filter( ( n ) => n.subject_id === exam.subject_id ).length } notes`}
+                      onPress={() => router.push( '/learn/journal' as never )}
+                    />
+                  </View>
+                ) : null}
                 <TouchableOpacity
                   onPress={() => Alert.alert( 'Delete exam?', 'The exam and its syllabus topics will be removed.', [
                     { text: 'Cancel', style: 'cancel' },
@@ -1233,7 +1708,7 @@ export function LearnHub( { userId, subjects, onManageSubjects, initialSection }
                 >
                   <Text style={[ styles.caption, { color: colors.danger } ]}>Delete exam</Text>
                 </TouchableOpacity>
-              </Card>
+              </FlowCard>
             );
           } )}
         </View>
@@ -1290,7 +1765,7 @@ export function LearnHub( { userId, subjects, onManageSubjects, initialSection }
                 style={inputStyle}
               />
               {filteredNotes.length === 0 ? (
-                <EmptyState icon="✍️" title="Capture what you learn" description="Record reflections, tough concepts, mood, and tomorrow's priorities." actionLabel="Write a note" onAction={() => router.push( '/journal/editor' as never )} />
+                <EmptyState icon="✍️" title="Capture what you learn" description="Record reflections, tough concepts, mood, and tomorrow's priorities." actionLabel="Write note" onAction={() => router.push( '/journal/editor' as never )} />
               ) : filteredNotes.map( ( note ) => (
                 <Card key={note.id} variant="outlined" style={styles.itemCard}>
                   <TouchableOpacity
@@ -1304,9 +1779,9 @@ export function LearnHub( { userId, subjects, onManageSubjects, initialSection }
                         </Text>
                       ) : null}
                     </View>
-                    <Text style={[ styles.body, { color: colors.textSecondary } ]} numberOfLines={4}>{note.content}</Text>
+                    <Text style={[ styles.body, { color: colors.textSecondary } ]} numberOfLines={4}>{stripMarkdownPreview( note.content )}</Text>
                     <Text style={[ styles.caption, { color: colors.textTertiary } ]}>
-                      {note.entry_date ?? note.created_at.slice( 0, 10 )}
+                      {formatHumanDate( note.entry_date ?? note.created_at )}
                       {note.tags?.length ? ` · #${ note.tags.join( ' #' ) }` : ''}
                     </Text>
                   </TouchableOpacity>
@@ -1327,14 +1802,14 @@ export function LearnHub( { userId, subjects, onManageSubjects, initialSection }
       )}
 
       {/* Create / Edit Contextual Modal (Plan / Flashcard / Deck) */}
-      <Modal visible={form !== null} transparent animationType={isReduced ? 'none' : 'slide'} onRequestClose={resetForm}>
+      <Modal visible={activeForm !== null} transparent animationType={isReduced ? 'none' : 'slide'} onRequestClose={resetForm}>
         <View style={[ styles.modalBackdrop, { backgroundColor: colors.overlay } ]}>
           <View style={[ styles.modal, { backgroundColor: colors.surface } ]}>
             <ScrollView keyboardShouldPersistTaps="handled">
               <Text style={[ styles.sectionTitle, { color: colors.text } ]}>
-                {form === 'plan'
+                {activeForm === 'plan'
                   ? 'New study plan'
-                  : form === 'deck'
+                  : activeForm === 'deck'
                     ? 'New flashcard deck'
                     : editingCardId
                       ? 'Edit flashcard'
@@ -1342,22 +1817,27 @@ export function LearnHub( { userId, subjects, onManageSubjects, initialSection }
               </Text>
               <TextInput
                 value={title}
-                onChangeText={setTitle}
-                placeholder={form === 'card' ? 'Question' : form === 'deck' ? 'Deck title' : 'Title'}
+                onChangeText={( txt ) => {
+                  setTitle( txt );
+                  if ( activeForm === 'plan' ) {
+                    void saveDraft( 'study_plan', userId, 'new', { title: txt, details } );
+                  }
+                }}
+                placeholder={activeForm === 'card' ? 'Question' : activeForm === 'deck' ? 'Deck title' : 'Title'}
                 placeholderTextColor={colors.textTertiary}
                 style={inputStyle}
               />
-              {form !== 'plan' && (
+              {activeForm !== 'plan' && (
                 <TextInput
                   value={details}
                   onChangeText={setDetails}
-                  placeholder={form === 'card' ? 'Answer' : 'Description (optional)'}
+                  placeholder={activeForm === 'card' ? 'Answer' : 'Description (optional)'}
                   placeholderTextColor={colors.textTertiary}
-                  multiline={form === 'card'}
-                  style={[ inputStyle, form === 'card' ? styles.multilineInput : null ]}
+                  multiline={activeForm === 'card'}
+                  style={[ inputStyle, activeForm === 'card' ? styles.multilineInput : null ]}
                 />
               )}
-              {form === 'card' && (
+              {activeForm === 'card' && (
                 <>
                   <TextInput value={dueDate} onChangeText={setDueDate} placeholder="Topic (optional)" placeholderTextColor={colors.textTertiary} style={inputStyle} />
                   {decks.length > 0 && (
@@ -1369,7 +1849,7 @@ export function LearnHub( { userId, subjects, onManageSubjects, initialSection }
                   )}
                 </>
               )}
-              {( form === 'card' || form === 'deck' ) && subjects.length > 0 && (
+              {( activeForm === 'card' || activeForm === 'deck' ) && subjects.length > 0 && (
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: Spacing.sm }}>
                   {subjects.map( ( subject ) => (
                     <Chip
@@ -1385,9 +1865,240 @@ export function LearnHub( { userId, subjects, onManageSubjects, initialSection }
               <View style={styles.actionsRow}>
                 <Button title="Cancel" onPress={resetForm} variant="outline" style={styles.flex} />
                 <Button
-                  title={form === 'card' && editingCardId ? 'Save changes' : 'Save'}
+                  title={activeForm === 'card' && editingCardId ? 'Save changes' : 'Save'}
                   onPress={() => void handleSave()}
                   loading={busy}
+                  style={styles.flex}
+                />
+              </View>
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Planner Filters & Options Bottom Sheet */}
+      <Modal
+        visible={showFilterSheet || externalFilterOpen}
+        transparent
+        animationType={isReduced ? 'none' : 'slide'}
+        onRequestClose={closeFilterSheet}
+      >
+        <View style={[ styles.modalBackdrop, { backgroundColor: colors.overlay } ]}>
+          <View style={[ styles.modal, { backgroundColor: colors.surface } ]}>
+            <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+              <View style={[ styles.headingRow, { marginBottom: Spacing.sm } ]}>
+                <Text style={[ styles.sectionTitle, { color: colors.text, marginBottom: 0 } ]}>Planner options</Text>
+                <TouchableOpacity onPress={closeFilterSheet} hitSlop={8}>
+                  <Ionicons name="close" size={22} color={colors.textSecondary} />
+                </TouchableOpacity>
+              </View>
+
+              <Text style={[ styles.inputFieldLabel, { color: colors.textSecondary } ]}>SEARCH TASKS</Text>
+              <TextInput
+                value={taskSearch}
+                onChangeText={setTaskSearch}
+                placeholder="Search by title or notes…"
+                placeholderTextColor={colors.textTertiary}
+                style={inputStyle}
+              />
+
+              <Text style={[ styles.inputFieldLabel, { color: colors.textSecondary, marginTop: Spacing.md } ]}>SORT BY</Text>
+              <View style={styles.sortRow}>
+                {( [
+                  { id: 'priority', label: 'Priority' },
+                  { id: 'due', label: 'Due Date' },
+                  { id: 'duration', label: 'Duration' },
+                ] as const ).map( ( opt ) => (
+                  <Chip key={opt.id} label={opt.label} selected={taskSort === opt.id} onPress={() => setTaskSort( opt.id )} />
+                ) )}
+              </View>
+
+              <Text style={[ styles.inputFieldLabel, { color: colors.textSecondary, marginTop: Spacing.md } ]}>SUBJECT FILTER</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
+                <Chip label="All subjects" selected={!subjectFilterId} onPress={() => setSubjectFilterId( null )} />
+                {subjects.map( ( subject ) => (
+                  <Chip
+                    key={subject.id}
+                    label={subject.name}
+                    selected={subjectFilterId === subject.id}
+                    onPress={() => setSubjectFilterId( subjectFilterId === subject.id ? null : subject.id )}
+                  />
+                ) )}
+              </ScrollView>
+
+              <Text style={[ styles.inputFieldLabel, { color: colors.textSecondary, marginTop: Spacing.sm } ]}>PRIORITY FILTER</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
+                <Chip label="All" selected={priorityFilter === null} onPress={() => setPriorityFilter( null )} />
+                {( [ 1, 2, 3, 4 ] as StudyPriority[] ).map( ( value ) => (
+                  <Chip
+                    key={value}
+                    label={`P${ value }`}
+                    selected={priorityFilter === value}
+                    onPress={() => setPriorityFilter( priorityFilter === value ? null : value )}
+                  />
+                ) )}
+              </ScrollView>
+
+              {plans.length > 0 && (
+                <>
+                  <Text style={[ styles.inputFieldLabel, { color: colors.textSecondary, marginTop: Spacing.sm } ]}>STUDY PLAN</Text>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
+                    <Chip label="All plans" selected={!selectedPlanId} onPress={() => setSelectedPlanId( null )} />
+                    {plans.map( ( plan ) => (
+                      <Chip
+                        key={plan.id}
+                        label={plan.title}
+                        selected={selectedPlanId === plan.id}
+                        onPress={() => setSelectedPlanId( selectedPlanId === plan.id ? null : plan.id )}
+                      />
+                    ) )}
+                  </ScrollView>
+                </>
+              )}
+
+              <View style={[ styles.actionsRow, { marginTop: Spacing.md } ]}>
+                <Button
+                  title="New study plan"
+                  variant="outline"
+                  size="sm"
+                  onPress={() => {
+                    closeFilterSheet();
+                    void loadDraft<{ title?: string; details?: string }>( 'study_plan', userId, 'new' ).then( ( draft ) => {
+                      openForm( 'plan' );
+                      if ( draft?.title ) {
+                        setTitle( draft.title );
+                        setDetails( draft.details ?? '' );
+                      }
+                    } );
+                  }}
+                />
+                {( calendarView === 'week' || calendarView === 'month' ) && (
+                  <Button
+                    title={calendarView === 'week' ? 'Copy prev week' : 'Copy prev month'}
+                    variant="outline"
+                    size="sm"
+                    onPress={() => {
+                      closeFilterSheet();
+                      void runStudyAction( 'Copy schedule', async () => {
+                        const copied = calendarView === 'week'
+                          ? await plannerRepository.copyPreviousWeek( userId, startOfWeek( new Date( `${ selectedAgendaDate }T12:00:00` ) ) )
+                          : await plannerRepository.copyPreviousMonth( userId, calendarMonth.getFullYear(), calendarMonth.getMonth() );
+                        Alert.alert(
+                          copied > 0 ? 'Schedule Copied' : 'Nothing to Copy',
+                          copied > 0 ? `Added ${ copied } task(s) from the previous period.` : 'No dated tasks existed in the previous period.'
+                        );
+                      } );
+                    }}
+                  />
+                )}
+                <Button
+                  title="Study Coach"
+                  variant="outline"
+                  size="sm"
+                  onPress={() => {
+                    closeFilterSheet();
+                    router.push( '/learn/coach' as never );
+                  }}
+                />
+                {userId !== 'guest_user' && (
+                  <Button
+                    title="Shared plans"
+                    variant="outline"
+                    size="sm"
+                    onPress={() => {
+                      closeFilterSheet();
+                      router.push( '/planner/shared' as never );
+                    }}
+                  />
+                )}
+              </View>
+
+              <View style={[ styles.actionsRow, { marginTop: Spacing.md } ]}>
+                <Button
+                  title="Reset filters"
+                  variant="ghost"
+                  onPress={() => {
+                    setTaskSearch( '' );
+                    setSubjectFilterId( null );
+                    setPriorityFilter( null );
+                    setSelectedPlanId( null );
+                  }}
+                  style={styles.flex}
+                />
+                <Button title="Done" onPress={closeFilterSheet} style={styles.flex} />
+              </View>
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Flashcards Import / Export Modal */}
+      <Modal visible={importModalOpen} transparent animationType={isReduced ? 'none' : 'fade'} onRequestClose={() => setImportModalOpen( false )}>
+        <View style={[ styles.modalBackdrop, { backgroundColor: colors.overlay } ]}>
+          <View style={[ styles.modal, { backgroundColor: colors.surface } ]}>
+            <ScrollView keyboardShouldPersistTaps="handled">
+              <Text style={[ styles.sectionTitle, { color: colors.text } ]}>Import & export flashcards</Text>
+              <Text style={[ styles.caption, { color: colors.textSecondary, marginBottom: Spacing.sm } ]}>
+                Paste CSV, TSV (Anki tab-separated), or JSON (question, answer, topic). Duplicate questions are automatically skipped.
+              </Text>
+              <TextInput
+                value={importDraft}
+                onChangeText={setImportDraft}
+                placeholder={'question,answer,topic\nWhat is O(log n)?,Binary search,Algorithms'}
+                placeholderTextColor={colors.textTertiary}
+                multiline
+                style={[ inputStyle, styles.multilineInput ]}
+              />
+              <View style={[ styles.actionsRow, { marginTop: Spacing.sm } ]}>
+                <Button
+                  title="Export JSON"
+                  variant="outline"
+                  size="sm"
+                  disabled={cards.length === 0}
+                  onPress={() => void shareText( '7ask Flashcards JSON', exportFlashcardsToJson( filteredCards ) )}
+                  style={styles.flex}
+                />
+                <Button
+                  title="Export CSV"
+                  variant="outline"
+                  size="sm"
+                  disabled={cards.length === 0}
+                  onPress={() => void shareText( '7ask Flashcards CSV', exportFlashcardsToCsv( filteredCards ) )}
+                  style={styles.flex}
+                />
+              </View>
+              <View style={[ styles.actionsRow, { marginTop: Spacing.md } ]}>
+                <Button title="Cancel" variant="ghost" onPress={() => setImportModalOpen( false )} style={styles.flex} />
+                <Button
+                  title="Import valid cards"
+                  disabled={!importDraft.trim() || busy}
+                  loading={busy}
+                  onPress={() => {
+                    const parsed = parseFlashcardImport( importDraft, cards );
+                    if ( parsed.validRows.length === 0 ) {
+                      Alert.alert(
+                        'Nothing to import',
+                        `Found 0 new valid cards (${ parsed.skippedDuplicates } duplicates, ${ parsed.invalidRows } invalid rows).`
+                      );
+                      return;
+                    }
+                    void runStudyAction( 'Import flashcards', async () => {
+                      for ( const row of parsed.validRows ) {
+                        await learningRepository.createFlashcard( userId, {
+                          question: row.question,
+                          answer: row.answer,
+                          topic: row.topic ?? 'Imported',
+                          deckId: selectedDeckId,
+                        } );
+                      }
+                      setImportDraft( '' );
+                      setImportModalOpen( false );
+                      Alert.alert(
+                        'Import complete',
+                        `Added ${ parsed.validRows.length } card(s). Skipped ${ parsed.skippedDuplicates } duplicate(s) and ${ parsed.invalidRows } invalid row(s).`
+                      );
+                    } );
+                  }}
                   style={styles.flex}
                 />
               </View>
@@ -1402,6 +2113,11 @@ export function LearnHub( { userId, subjects, onManageSubjects, initialSection }
           <View style={[ styles.modal, { backgroundColor: colors.surface } ]}>
             <ScrollView>
               <Text style={[ styles.sectionTitle, { color: colors.text } ]}>{pendingPlanPreview?.title}</Text>
+              {pendingPlanPreview?.warningMessage ? (
+                <Text style={{ color: colors.warning, fontSize: Typography.fontSize.xs, fontWeight: '600', marginBottom: Spacing.xs }}>
+                  {pendingPlanPreview.warningMessage}
+                </Text>
+              ) : null}
               <Text style={[ styles.body, { color: colors.textSecondary } ]}>
                 Review or remove tasks below before adding them to your planner.
               </Text>
@@ -1562,9 +2278,19 @@ const styles = StyleSheet.create( {
   subtaskCard: { marginLeft: Spacing.lg },
   messageCard: { padding: Spacing.md, marginVertical: Spacing.sm, gap: Spacing.xs },
   cardTitle: { fontSize: Typography.fontSize.base, fontWeight: '600', marginBottom: 2 },
-  calendarModes: { flexDirection: 'row', borderRadius: BorderRadius.lg, padding: 3, marginTop: Spacing.md },
-  calendarMode: { flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: 44, paddingVertical: Spacing.sm, borderRadius: BorderRadius.md },
-  calendarHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: Spacing.md, marginBottom: Spacing.sm },
+  plannerTopRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.xs, marginBottom: Spacing.sm },
+  filterIconBtn: { width: 40, height: 40, borderRadius: BorderRadius.md, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  activeFilterStrip: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: Spacing.xs },
+  twoColRow: { flexDirection: 'row', gap: Spacing.sm },
+  calendarShell: { borderRadius: BorderRadius.xl, borderWidth: 1, paddingHorizontal: Spacing.sm, paddingBottom: Spacing.sm },
+  calendarHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: Spacing.xs, marginBottom: Spacing.xs },
+  monthGoalCard: { padding: Spacing.md, marginTop: Spacing.sm, borderWidth: 1 },
+  monthGoalHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.sm },
+  agendaHeaderRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: Spacing.lg, marginBottom: Spacing.xs },
+  agendaHeadingTitle: { fontSize: Typography.fontSize.md, fontWeight: '700' },
+  flatTaskWrapper: { borderBottomWidth: StyleSheet.hairlineWidth, paddingVertical: Spacing.xs },
+  flatTaskRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, paddingVertical: 6 },
+  taskCheckCircle: { width: 22, height: 22, borderRadius: 11, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
   calendarArrow: { padding: Spacing.sm, minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   calendarTitle: { fontSize: Typography.fontSize.md, fontWeight: '700' },
   monthWeekdayRow: { flexDirection: 'row' },
@@ -1578,6 +2304,16 @@ const styles = StyleSheet.create( {
   filterRow: { gap: Spacing.xs, paddingVertical: Spacing.xs },
   actionsRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: Spacing.sm, marginTop: Spacing.sm },
   agendaRow: { gap: Spacing.sm, paddingBottom: Spacing.xs },
+  weekGridRow: { flexDirection: 'row', gap: 4, paddingBottom: Spacing.xs },
+  weekDayCell: {
+    flex: 1,
+    minHeight: 54,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: BorderRadius.md,
+    paddingVertical: 6,
+    gap: 2,
+  },
   agendaDay: { minWidth: 74, alignItems: 'center', justifyContent: 'center', paddingHorizontal: Spacing.md, paddingVertical: Spacing.sm, borderRadius: BorderRadius.md, gap: 2 },
   taskAction: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   topicRow: { paddingVertical: Spacing.sm },

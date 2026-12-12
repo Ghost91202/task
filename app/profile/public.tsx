@@ -20,9 +20,10 @@ import { Typography } from '../../theme/typography';
 import type { PublicProfileData } from '../../types/social';
 
 export default function PublicProfileScreen() {
-  const { userId: paramUserId, username: paramUsername } = useLocalSearchParams<{
+  const { userId: paramUserId, username: paramUsername, preview } = useLocalSearchParams<{
     userId?: string;
     username?: string;
+    preview?: string;
   }>();
   const router = useRouter();
   const { user } = useAuthStore();
@@ -38,7 +39,7 @@ export default function PublicProfileScreen() {
     try {
       const data = await socialProfileRepository.getPublicProfile( {
         userId: paramUserId || ( !paramUsername ? user?.id : undefined ),
-        username: paramUsername,
+        username: paramUsername, preview:preview === '1',
       } );
       setProfile( data );
     } catch ( error ) {
@@ -47,7 +48,7 @@ export default function PublicProfileScreen() {
     } finally {
       setLoading( false );
     }
-  }, [ paramUserId, paramUsername, user ] );
+  }, [ paramUserId, paramUsername, preview, user ] );
 
   useFocusEffect(
     useCallback( () => {
@@ -88,7 +89,7 @@ export default function PublicProfileScreen() {
         await socialProfileRepository.removeFriend( user.id, profile.id );
         useToastStore.getState().show( 'Removed friend connection.', 'info' );
       } else {
-        await socialProfileRepository.sendFriendRequest( user.id, profile.id );
+        await socialProfileRepository.sendFriendRequest( profile.id );
         useToastStore.getState().show( 'Friend request sent.', 'success' );
       }
       await loadProfile();
@@ -105,13 +106,14 @@ export default function PublicProfileScreen() {
   const handleReportProfile = async () => {
     if ( !profile || !user?.id ) return;
     try {
-      await supabase.from( 'content_reports' ).insert( {
+      const { error } = await supabase.from( 'content_reports' ).insert( {
         reporter_id: user.id,
         target_type: 'profile',
         target_id: profile.id,
         reason: 'other',
         details: 'User reported profile',
       } );
+      if (error) throw new Error(error.message);
       useToastStore.getState().show( 'Profile reported for review.', 'info' );
     } catch {
       useToastStore.getState().show( 'Could not submit report right now.', 'error' );
@@ -174,11 +176,11 @@ export default function PublicProfileScreen() {
         </View>
       ) : (
         <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-          {profile.is_self && (
+          {preview === '1' && (
             <View style={[ styles.previewBanner, { backgroundColor: colors.accentLight, borderColor: colors.border } ]}>
               <Ionicons name="eye-outline" size={16} color={colors.accent} />
               <Text style={[ styles.previewText, { color: colors.text } ]}>
-                Viewing your profile with server-enforced visibility rules.
+                This is what someone outside your connections can see.
               </Text>
             </View>
           )}
@@ -251,7 +253,7 @@ export default function PublicProfileScreen() {
               </View>
             </View>
 
-            {!profile.is_self && user?.id && (
+            {preview !== '1' && !profile.is_self && user?.id && (
               <View style={styles.actionsRow}>
                 <Button
                   title={profile.is_following ? 'Following' : 'Follow'}
@@ -305,7 +307,7 @@ export default function PublicProfileScreen() {
             </Card>
           )}
 
-          {!profile.is_self && user?.id && (
+          {preview !== '1' && !profile.is_self && user?.id && (
             <View style={styles.safetyRow}>
               <Button title="Report User" variant="ghost" onPress={() => void handleReportProfile()} />
               <Button title="Block User" variant="danger" onPress={() => setBlockDialogVisible( true )} />

@@ -1,27 +1,33 @@
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import React from 'react';
-import { View, StyleSheet, Platform } from 'react-native';
+import { View, StyleSheet, Platform, useWindowDimensions } from 'react-native';
 import { Tabs } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useSettingsStore } from '../../stores/settingsStore';
+import { MiniFocusTimer } from '../../components/timer/MiniFocusTimer';
 import { BorderRadius } from '../../theme/spacing';
 
 export default function TabLayout() {
   const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
   const { colors } = useSettingsStore();
   const bottomPad = Math.max( insets.bottom, 8 );
 
+  const tabHeight = Platform.OS === 'web' ? 76 : 68 + bottomPad;
+  const labelFontSize = width < 360 ? 9 : 10;
+
   return (
-    <Tabs
-      backBehavior="history"
-      screenOptions={{
-        headerShown: false,
-        tabBarStyle: {
-          backgroundColor: colors.tabBar,
-          borderTopColor: colors.tabBarBorder,
-          borderTopWidth: 1,
-          height: Platform.OS === 'web' ? 74 : 66 + bottomPad,
-          paddingBottom: Platform.OS === 'web' ? 10 : bottomPad,
+    <View style={{ flex: 1 }}>
+      <Tabs
+        backBehavior="history"
+        screenOptions={{
+          headerShown: false,
+          tabBarStyle: {
+            backgroundColor: colors.tabBar,
+            borderTopColor: colors.tabBarBorder,
+            borderTopWidth: 1,
+            height: tabHeight,
+          paddingBottom: Platform.OS === 'web' ? 12 : bottomPad,
           paddingTop: 6,
           elevation: 8,
           shadowColor: colors.shadow,
@@ -32,15 +38,17 @@ export default function TabLayout() {
         tabBarActiveTintColor: colors.accent,
         tabBarInactiveTintColor: colors.textTertiary,
         tabBarLabelPosition: 'below-icon',
+        tabBarAllowFontScaling: false,
         tabBarLabelStyle: {
-          fontSize: 11,
-          lineHeight: 15,
+          fontSize: labelFontSize,
+          lineHeight: 13,
           fontWeight: '600',
           marginTop: 2,
-          marginBottom: 2,
+          marginBottom: 0,
         },
         tabBarItemStyle: {
           paddingVertical: 2,
+          paddingHorizontal: 0,
           minHeight: 56,
           justifyContent: 'center',
         },
@@ -96,10 +104,10 @@ export default function TabLayout() {
         }}
       />
       <Tabs.Screen
-        name="settings"
+        name="profile"
         options={{
           title: 'Profile',
-          tabBarAccessibilityLabel: 'Profile and settings',
+          tabBarAccessibilityLabel: 'Profile and account',
           tabBarIcon: ( { color, focused } ) => (
             <View style={[ styles.iconWrapper, focused && { backgroundColor: colors.tabBarActivePill } ]}>
               <Ionicons name={focused ? 'person' : 'person-outline'} size={20} color={color as string} />
@@ -107,7 +115,9 @@ export default function TabLayout() {
           ),
         }}
       />
-    </Tabs>
+      </Tabs>
+      <MiniFocusTimer bottomOffset={tabHeight + 8} />
+    </View>
   );
 }
 

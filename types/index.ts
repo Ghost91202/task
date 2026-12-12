@@ -7,6 +7,7 @@ export type SessionId = string;
 // ─── Auth ────────────────────────────────────────────────────────────────────
 export interface UserProfile {
   id: UserId;
+  username?: string | null;
   display_name: string | null;
   avatar_url: string | null;
   daily_goal_minutes: number;
@@ -51,6 +52,7 @@ export interface SubjectAssociations {
   flashcardsCount: number;
   notesCount: number;
   goalsCount: number;
+  decksCount: number;
 }
 
 // ─── Session ─────────────────────────────────────────────────────────────────
@@ -300,6 +302,23 @@ export interface WellbeingSummary {
 // ─── Planning & Learning ─────────────────────────────────────────────────────
 export type StudyPriority = 1 | 2 | 3 | 4;
 export type StudyPlanStatus = 'active' | 'completed' | 'archived';
+export type LongTermGoalLevel = 'annual' | 'quarterly' | 'monthly' | 'weekly';
+
+export interface LongTermGoal {
+  id: string;
+  user_id: UserId;
+  parent_goal_id: string | null;
+  level: LongTermGoalLevel;
+  title: string;
+  description: string | null;
+  category: string;
+  subject_id: SubjectId | null;
+  period_key: string; // '2026', '2026-Q4', '2026-12', '2026-W50'
+  target_minutes: number;
+  status: StudyPlanStatus;
+  created_at: string;
+  updated_at: string;
+}
 
 export interface StudyPlan {
   id: string;
@@ -317,9 +336,13 @@ export interface StudyTask {
   plan_id: string | null;
   parent_task_id: string | null;
   subject_id: SubjectId | null;
+  goal_id?: string | null;
   title: string;
   details: string | null;
   due_at: string | null;
+  scheduled_start?: string | null;
+  scheduled_end?: string | null;
+  recurrence_rule?: string | null;
   priority: StudyPriority;
   estimated_minutes: number;
   completed_at: string | null;

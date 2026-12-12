@@ -43,7 +43,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ( {
       onRequestClose={onClose}
     >
       <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={styles.flex}
       >
         <View style={[ styles.backdrop, { backgroundColor: colors.overlay } ]}>
@@ -144,5 +144,6 @@ const styles = StyleSheet.create( {
   },
   footer: {
     paddingTop: Spacing.sm,
+    zIndex: 2,
   },
 } );

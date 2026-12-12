@@ -96,11 +96,10 @@ export default function RegisterScreen() {
         }
 
         await setAuthenticatedUser( data.user );
-        await socialProfileRepository.claimUsername( fmt.normalized ).catch( () => {} );
         await setOnboardingCompleted();
         Alert.alert(
           'Account Created',
-          'Your account has been successfully created. Welcome to Focus!'
+          'Your account has been successfully created. Welcome to 7ask!'
         );
         router.replace( '/(tabs)' );
       }
@@ -121,6 +120,15 @@ export default function RegisterScreen() {
         style={styles.keyboardView}
       >
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+          <TouchableOpacity
+            onPress={() => ( router.canGoBack() ? router.back() : router.replace( '/(auth)/login' ) )}
+            style={styles.backRow}
+            accessibilityRole="button"
+            accessibilityLabel="Back to sign in"
+          >
+            <Ionicons name="arrow-back" size={18} color={colors.accent} />
+            <Text style={[ styles.backText, { color: colors.accent } ]}>Back to Sign In</Text>
+          </TouchableOpacity>
           <View style={styles.header}>
             <Text style={styles.logo}>✨</Text>
             <Text style={[ styles.title, { color: colors.text } ]}>Create Account</Text>
@@ -136,7 +144,7 @@ export default function RegisterScreen() {
                 style={[
                   styles.input,
                   {
-                    backgroundColor: colors.surface,
+                    backgroundColor: colors.surfaceSecondary,
                     color: colors.text,
                     borderColor: colors.border,
                   },
@@ -161,7 +169,7 @@ export default function RegisterScreen() {
                 style={[
                   styles.input,
                   {
-                    backgroundColor: colors.surface,
+                    backgroundColor: colors.surfaceSecondary,
                     color: colors.text,
                     borderColor: colors.border,
                   },
@@ -183,7 +191,7 @@ export default function RegisterScreen() {
                     styles.input,
                     styles.passwordInput,
                     {
-                      backgroundColor: colors.surface,
+                      backgroundColor: colors.surfaceSecondary,
                       color: colors.text,
                       borderColor: colors.border,
                     },
@@ -242,6 +250,19 @@ const styles = StyleSheet.create( {
     justifyContent: 'center',
     paddingHorizontal: Spacing.xl,
     paddingVertical: Spacing[ '2xl' ],
+  },
+  backRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 6,
+    minHeight: 48,
+    paddingRight: Spacing.md,
+    marginBottom: Spacing.sm,
+  },
+  backText: {
+    fontSize: Typography.fontSize.sm,
+    fontWeight: '600',
   },
   passwordWrap: {
     position: 'relative',

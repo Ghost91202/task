@@ -211,7 +211,7 @@ export default function PrivacySafetyScreen() {
             title="Data Export & Account Controls"
             subtitle="Export JSON/CSV study history or manage your account"
             icon="download-outline"
-            onPress={() => router.push( '/(tabs)/settings' )}
+            onPress={() => router.push( '/preferences' as never )}
           />
         </Card>
       </ScrollView>

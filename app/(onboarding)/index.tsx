@@ -114,7 +114,7 @@ export default function OnboardingScreen() {
       router.replace( '/(tabs)' );
       return;
     }
-    await setGuestMode( true );
+    if ( !user ) await setGuestMode( true );
     await setOnboardingCompleted();
     router.replace( '/(tabs)' );
   };
@@ -184,7 +184,7 @@ export default function OnboardingScreen() {
         {step === 1 && (
           <View style={styles.slide}>
             <Text style={[ styles.title, { color: colors.text } ]}>
-              What brings you to Focus?
+              What brings you to 7ask?
             </Text>
             <Text style={[ styles.subtitle, { color: colors.textSecondary } ]}>
               Choose your primary focus so we can highlight the most useful tools.

@@ -1,9 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { StyleSheet, TouchableOpacity, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { AppText as Text } from '../../components/ui/AppText';
-import { Button } from '../../components/ui/Button';
+import { EmptyState } from '../../components/ui/EmptyState';
+import { subjectRepository } from '../../repositories/subjectRepository';
+import type { Subject } from '../../types';
 import { DurationPickerField } from '../../components/ui/DurationPickerField';
 import { FullScreenEditor } from '../../components/ui/FullScreenEditor';
 import { TextInputField } from '../../components/ui/TextInput';
@@ -19,22 +21,35 @@ const EMOJI_OPTIONS = [ '📚', '💻', '📐', '🔬', '🎨', '📝', '🌍', 
 
 export default function SubjectEditorScreen() {
   const { id } = useLocalSearchParams<{ id?: string }>();
+  const userId = useAuthStore( state => state.user?.id || 'guest_user' );
+  return <SubjectLoader key={userId + (id ?? 'new')} userId={userId} id={id} />;
+}
+
+function SubjectLoader({userId, id}: {userId: string; id?: string}) {
   const router = useRouter();
-  const { user } = useAuthStore();
+  const [existing, setExisting] = useState<Subject | null | undefined>(undefined);
+  useEffect(() => {
+    if (!id) return;
+    let active = true;
+    void subjectRepository.getById(userId, id).then(subject => {
+      if (active) setExisting(subject);
+    }).catch(() => { if (active) setExisting(null); });
+    return () => { active = false; };
+  }, [userId, id]);
+  if (id && !existing) return <EmptyState title={existing === undefined ? 'Loading subject…' : 'Subject unavailable'}
+    description="" actionLabel="Back to subjects" onAction={() => router.replace('/subjects/manage')} />;
+  return <SubjectForm userId={userId} existing={existing ?? null} />;
+}
+
+function SubjectForm({userId, existing}: {userId: string; existing: Subject | null}) {
+  const router = useRouter();
   const { colors } = useSettingsStore();
-  const { allSubjects, createSubject, updateSubject } = useSubjectStore();
-
-  const userId = user?.id || 'guest_user';
-  const existing = useMemo(
-    () => ( id ? allSubjects.find( ( s ) => s.id === id ) ?? null : null ),
-    [ allSubjects, id ]
-  );
-
+  const { createSubject, updateSubject } = useSubjectStore();
   const [ name, setName ] = useState( existing?.name ?? '' );
   const [ description, setDescription ] = useState( existing?.description ?? '' );
   const [ icon, setIcon ] = useState( existing?.icon || '📚' );
   const [ color, setColor ] = useState( existing?.color || SUBJECT_COLORS[ 0 ] );
-  const [ goalMinutes, setGoalMinutes ] = useState( existing?.goal_minutes_per_week || 300 );
+  const [ goalMinutes, setGoalMinutes ] = useState( existing?.goal_minutes_per_week ?? 300 );
   const [ nameError, setNameError ] = useState<string | null>( null );
   const [ saving, setSaving ] = useState( false );
 
@@ -88,7 +103,6 @@ export default function SubjectEditorScreen() {
   return (
     <FullScreenEditor
       title={existing ? 'Edit Subject' : 'New Subject'}
-      subtitle="Customize icon, color, description, and weekly goal"
       primaryLabel={existing ? 'Save' : 'Create'}
       onBack={() => router.back()}
       onPrimaryAction={handleSave}
@@ -183,20 +197,14 @@ export default function SubjectEditorScreen() {
         unit="hours"
       />
 
-      <Button
-        title={existing ? 'Save Changes' : 'Create Subject'}
-        onPress={() => void handleSave()}
-        loading={saving}
-        style={{ width: '100%', marginTop: Spacing.sm }}
-      />
     </FullScreenEditor>
   );
 }
 
 const styles = StyleSheet.create( {
-  section: { gap: 8 },
+  section: { gap: 8, width: '100%' },
   sectionLabel: { fontSize: Typography.fontSize.xs, fontWeight: '700', letterSpacing: 0.4 },
-  iconGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm },
+  iconGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm, width: '100%' },
   iconChip: {
     width: TouchTarget.minimum,
     height: TouchTarget.minimum,
@@ -205,7 +213,7 @@ const styles = StyleSheet.create( {
     justifyContent: 'center',
   },
   emojiText: { fontSize: 22 },
-  colorGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm },
+  colorGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm, width: '100%' },
   colorDot: {
     width: TouchTarget.minimum,
     height: TouchTarget.minimum,

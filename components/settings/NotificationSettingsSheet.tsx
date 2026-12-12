@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
+import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { AppText as Text } from '../ui/AppText';
 import { BottomSheet } from '../ui/BottomSheet';
@@ -11,6 +12,11 @@ import { useToastStore } from '../ui/Toast';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { requestStudyNotifications } from '../../utils/deviceNotifications';
 import { refreshLearningReminders } from '../../utils/learningNotifications';
+import { DatePickerField } from '../ui/DatePickerField';
+import { TimePickerField } from '../ui/TimePickerField';
+import { getCurrentLocalDate } from '../../utils/dateUtils';
+import { scheduleLocalReminder, type ReminderRecurrence } from '../../utils/reminderEngine';
+import * as Crypto from 'expo-crypto';
 import { BorderRadius, Spacing } from '../../theme/spacing';
 import { Typography } from '../../theme/typography';
 
@@ -33,6 +39,7 @@ export const NotificationSettingsSheet: React.FC<NotificationSettingsSheetProps>
   onClose,
   userId,
 } ) => {
+  const router = useRouter();
   const {
     colors,
     notificationsEnabled,
@@ -47,6 +54,11 @@ export const NotificationSettingsSheet: React.FC<NotificationSettingsSheetProps>
   const [ startDraft, setStartDraft ] = useState( quietHoursStart );
   const [ endDraft, setEndDraft ] = useState( quietHoursEnd );
   const [ timeError, setTimeError ] = useState<string | null>( null );
+  const [ alarmName, setAlarmName ] = useState( '' );
+  const [ alarmDate, setAlarmDate ] = useState<string>( getCurrentLocalDate() );
+  const [ alarmTime, setAlarmTime ] = useState<string>( '09:00' );
+  const [ alarmRecurrence, setAlarmRecurrence ] = useState<ReminderRecurrence>( 'ONCE' );
+  const [ alarmBusy, setAlarmBusy ] = useState( false );
 
   useEffect( () => {
     if ( !visible ) return;
@@ -84,6 +96,59 @@ export const NotificationSettingsSheet: React.FC<NotificationSettingsSheetProps>
     );
     if ( Platform.OS !== 'web' && ( key === 'tasks' || key === 'exams' ) ) {
       void refreshLearningReminders( userId );
+    }
+  };
+
+  const createCustomAlarm = async () => {
+    const name = alarmName.trim();
+    if ( !name ) {
+      useToastStore.getState().show( 'Enter a name for your alarm.', 'warning' );
+      return;
+    }
+    if ( !/^\d{4}-\d{2}-\d{2}$/.test( alarmDate ) || !/^([01]\d|2[0-3]):([0-5]\d)$/.test( alarmTime ) ) {
+      useToastStore.getState().show( 'Choose a valid date and time.', 'warning' );
+      return;
+    }
+    if ( Platform.OS === 'web' ) {
+      useToastStore.getState().show( 'Custom alarms require an Android or iOS build.', 'warning' );
+      return;
+    }
+
+    setAlarmBusy( true );
+    try {
+      const granted = await requestStudyNotifications();
+      if ( !granted ) {
+        useToastStore.getState().show( 'Notification permission is required for alarms.', 'warning' );
+        return;
+      }
+      const scheduledAt = new Date( `${ alarmDate }T${ alarmTime }:00` );
+      if ( scheduledAt.getTime() <= Date.now() ) {
+        useToastStore.getState().show( 'Choose a future date and time.', 'warning' );
+        return;
+      }
+      const id = `custom-alarm-${ Crypto.randomUUID() }`;
+      const identifiers = await scheduleLocalReminder( {
+        id,
+        userId,
+        sourceType: 'alarm',
+        sourceId: null,
+        title: name,
+        body: 'Study alarm',
+        scheduledAt,
+        recurrence: alarmRecurrence,
+        mode: 'alarm',
+        vibrate: true,
+        snoozeMinutes: 10,
+      } );
+      useToastStore.getState().show(
+        identifiers.length > 0 ? 'Study alarm scheduled.' : 'No notification permissions or a valid time is available.',
+        identifiers.length > 0 ? 'success' : 'warning'
+      );
+      if ( identifiers.length > 0 ) setAlarmName( '' );
+    } catch {
+      useToastStore.getState().show( 'Alarm could not be scheduled.', 'error' );
+    } finally {
+      setAlarmBusy( false );
     }
   };
 
@@ -182,12 +247,78 @@ export const NotificationSettingsSheet: React.FC<NotificationSettingsSheetProps>
             disabled={!notificationsEnabled}
             onValueChange={( val ) => void toggleCategory( 'wellbeing', val )}
           />
+          <SettingsRow
+            title="Social & Connections"
+            subtitle="Follows, friend requests, replies, and mentions (paused during Offline Focus)"
+            value={notificationCategories.social ?? true}
+            disabled={!notificationsEnabled}
+            onValueChange={( val ) => void toggleCategory( 'social', val )}
+          />
+          <SettingsRow
+            title="Study Room Invites"
+            subtitle="Room starts and group study activity"
+            value={notificationCategories.studyRooms ?? true}
+            disabled={!notificationsEnabled}
+            onValueChange={( val ) => void toggleCategory( 'studyRooms', val )}
+          />
+        </View>
+
+        <Text style={[ styles.sectionLabel, { color: colors.textSecondary } ]}>CUSTOM STUDY ALARM</Text>
+        <View style={[ styles.cardGroup, { backgroundColor: colors.surfaceSecondary, borderColor: colors.border } ]}>
+          <TextInputField
+            label="Alarm name"
+            value={alarmName}
+            onChangeText={setAlarmName}
+            placeholder="Study session"
+            maxLength={100}
+          />
+          <DatePickerField
+            label="Date"
+            value={alarmDate}
+            onChange={( next ) => setAlarmDate( next ?? getCurrentLocalDate() )}
+          />
+          <TimePickerField
+            label="Time"
+            value={alarmTime}
+            onChange={( next ) => setAlarmTime( next ?? '09:00' )}
+          />
+          <View style={styles.presetRow}>
+            {( [
+              [ 'ONCE', 'Once' ],
+              [ 'DAILY', 'Every day' ],
+              [ 'WEEKDAYS', 'Weekdays' ],
+              [ 'WEEKLY', 'Every week' ],
+            ] as [ ReminderRecurrence, string ][] ).map( ( [ value, label ] ) => (
+              <Chip
+                key={value}
+                label={label}
+                selected={alarmRecurrence === value}
+                onPress={() => setAlarmRecurrence( value )}
+              />
+            ) )}
+          </View>
+          <Button
+            title="Create Alarm"
+            onPress={() => void createCustomAlarm()}
+            loading={alarmBusy}
+            disabled={!notificationsEnabled}
+            style={{ marginTop: Spacing.sm }}
+          />
+          <Button
+            title="Open Full Alarm & Reminder Manager"
+            variant="outline"
+            onPress={() => {
+              onClose();
+              router.push( '/notifications-settings' as never );
+            }}
+            style={{ marginTop: Spacing.xs }}
+          />
         </View>
 
         <Text style={[ styles.sectionLabel, { color: colors.textSecondary } ]}>QUIET HOURS</Text>
         <SettingsRow
           title="Quiet Hours"
-          subtitle={quietHoursEnabled ? `Rescheduled outside ${quietHoursStart} – ${quietHoursEnd}` : 'Pause non-urgent reminders overnight'}
+          subtitle={quietHoursEnabled ? `Rescheduled outside ${ quietHoursStart } – ${ quietHoursEnd }` : 'Pause non-urgent reminders overnight'}
           icon="moon-outline"
           value={quietHoursEnabled}
           disabled={!notificationsEnabled}

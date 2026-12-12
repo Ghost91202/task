@@ -52,6 +52,7 @@ export const UsernameInput: React.FC<UsernameInputProps> = ( {
       return () => clearTimeout(invalidTimer);
     }
 
+    onValidationChange?.(false);
     let active = true;
     const checkingTimer = setTimeout(() => setChecking(true), 0);
     const timer = setTimeout( () => {
@@ -66,6 +67,9 @@ export const UsernameInput: React.FC<UsernameInputProps> = ( {
           } );
           onValidationChange?.( res.valid && res.available );
         } )
+        .catch(() => {
+          if (active) setStatus({valid: true, available: false, message: 'Connect to check availability.'});
+        })
         .finally( () => {
           if ( active ) setChecking( false );
         } );

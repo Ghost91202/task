@@ -105,10 +105,7 @@ export const DatePickerField: React.FC<DatePickerFieldProps> = ( {
   return (
     <View style={styles.wrap}>
       <Text style={[ styles.label, { color: colors.textSecondary } ]}>{label}</Text>
-      <TouchableOpacity
-        onPress={openPicker}
-        accessibilityRole="button"
-        accessibilityLabel={`${ label }: ${ value ? formatDisplayDate( value ) : placeholder }`}
+      <View
         style={[
           styles.trigger,
           {
@@ -117,32 +114,37 @@ export const DatePickerField: React.FC<DatePickerFieldProps> = ( {
           },
         ]}
       >
-        <Ionicons name="calendar-outline" size={18} color={colors.accent} />
-        <Text
-          style={[
-            styles.triggerText,
-            { color: value ? colors.text : colors.textTertiary },
-          ]}
-          numberOfLines={1}
+        <TouchableOpacity
+          onPress={openPicker}
+          accessibilityRole="button"
+          accessibilityLabel={`${ label }: ${ value ? formatDisplayDate( value ) : placeholder }`}
+          style={styles.triggerMain}
         >
-          {value ? formatDisplayDate( value ) : placeholder}
-        </Text>
+          <Ionicons name="calendar-outline" size={18} color={colors.accent} />
+          <Text
+            style={[
+              styles.triggerText,
+              { color: value ? colors.text : colors.textTertiary },
+            ]}
+            numberOfLines={1}
+          >
+            {value ? formatDisplayDate( value ) : placeholder}
+          </Text>
+          {!( allowClear && value ) && (
+            <Ionicons name="chevron-down" size={18} color={colors.textTertiary} />
+          )}
+        </TouchableOpacity>
         {allowClear && value ? (
           <TouchableOpacity
-            onPress={( e ) => {
-              e.stopPropagation();
-              onChange( null );
-            }}
+            onPress={() => onChange( null )}
             accessibilityRole="button"
             accessibilityLabel={`Clear ${ label }`}
             style={styles.clearInline}
           >
             <Ionicons name="close-circle" size={18} color={colors.textTertiary} />
           </TouchableOpacity>
-        ) : (
-          <Ionicons name="chevron-down" size={18} color={colors.textTertiary} />
-        )}
-      </TouchableOpacity>
+        ) : null}
+      </View>
       {errorText ? (
         <Text style={[ styles.error, { color: colors.danger } ]}>{errorText}</Text>
       ) : helperText ? (
@@ -272,9 +274,18 @@ const styles = StyleSheet.create( {
     flexDirection: 'row',
     alignItems: 'center',
     minHeight: TouchTarget.minimum,
-    paddingHorizontal: Spacing.md,
+    paddingLeft: Spacing.md,
+    paddingRight: Spacing.xs,
     borderRadius: BorderRadius.lg,
     borderWidth: 1,
+    gap: Spacing.xs,
+  },
+  triggerMain: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: TouchTarget.minimum,
+    paddingRight: Spacing.xs,
     gap: Spacing.sm,
   },
   triggerText: { flex: 1, fontSize: Typography.fontSize.sm, fontWeight: '500' },

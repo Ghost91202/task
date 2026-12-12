@@ -1,3 +1,5 @@
+import { transferGuestProgress } from './guestProgress';
+import { openPersistentWebDatabase } from '../utils/persistentDatabase';
 import { randomUUID } from 'expo-crypto';
 import { Platform } from 'react-native';
 import * as SQLite from 'expo-sqlite';
@@ -72,27 +74,9 @@ export async function getDb(): Promise<SQLite.SQLiteDatabase> {
 
   if ( !dbPromise ) {
     dbPromise = ( async () => {
-      let db: SQLite.SQLiteDatabase;
-      try {
-        db = await SQLite.openDatabaseAsync( 'focus_minimalist.db' );
-        await initTables( db );
-      } catch ( error ) {
-        if ( Platform.OS === 'web' ) {
-          // On Web, OPFS SyncAccessHandle can be locked by another tab or fast refresh.
-          // Retry briefly once, then fall back to an in-memory database so UI never locks up.
-          await new Promise( ( resolve ) => setTimeout( resolve, 120 ) );
-          try {
-            db = await SQLite.openDatabaseAsync( 'focus_minimalist.db' );
-            await initTables( db );
-          } catch ( retryError ) {
-            console.warn( '[SQLite] Web OPFS busy; falling back to in-memory database:', retryError );
-            db = await SQLite.openDatabaseAsync( ':memory:' );
-            await initTables( db );
-          }
-        } else {
-          throw error;
-        }
-      }
+      const open = () => SQLite.openDatabaseAsync( 'focus_minimalist.db' );
+      const db = Platform.OS === 'web' ? await openPersistentWebDatabase( open ) : await open();
+      await initTables( db );
       dbInstance = db;
       return db;
     } )().catch( ( error: unknown ) => {
@@ -123,6 +107,9 @@ async function initTables( db: SQLite.SQLiteDatabase ): Promise<void> {
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS subject_seed_history (user_id TEXT PRIMARY KEY);
+    INSERT OR IGNORE INTO subject_seed_history SELECT DISTINCT user_id FROM local_subjects;
 
     CREATE TABLE IF NOT EXISTS local_sessions (
       id TEXT PRIMARY KEY,
@@ -437,15 +424,15 @@ async function initTables( db: SQLite.SQLiteDatabase ): Promise<void> {
     await db.execAsync( 'ALTER TABLE local_study_exams ADD COLUMN prep_start_date TEXT' );
   }
 
-  const cardColumns = await db.getAllAsync<{name: string}>('PRAGMA table_info(local_flashcards)');
-  if (!cardColumns.some(column => column.name === 'repetitions')) await db.execAsync('ALTER TABLE local_flashcards ADD COLUMN repetitions INTEGER');
-  if (!cardColumns.some(column => column.name === 'ease_factor')) await db.execAsync('ALTER TABLE local_flashcards ADD COLUMN ease_factor REAL');
-  if (!cardColumns.some(column => column.name === 'deck_id')) await db.execAsync('ALTER TABLE local_flashcards ADD COLUMN deck_id TEXT');
+  const cardColumns = await db.getAllAsync<{ name: string }>( 'PRAGMA table_info(local_flashcards)' );
+  if ( !cardColumns.some( column => column.name === 'repetitions' ) ) await db.execAsync( 'ALTER TABLE local_flashcards ADD COLUMN repetitions INTEGER' );
+  if ( !cardColumns.some( column => column.name === 'ease_factor' ) ) await db.execAsync( 'ALTER TABLE local_flashcards ADD COLUMN ease_factor REAL' );
+  if ( !cardColumns.some( column => column.name === 'deck_id' ) ) await db.execAsync( 'ALTER TABLE local_flashcards ADD COLUMN deck_id TEXT' );
 
-  const noteColumns = await db.getAllAsync<{name: string}>('PRAGMA table_info(local_learning_notes)');
-  if (!noteColumns.some(column => column.name === 'mood')) await db.execAsync('ALTER TABLE local_learning_notes ADD COLUMN mood TEXT');
-  if (!noteColumns.some(column => column.name === 'tags')) await db.execAsync("ALTER TABLE local_learning_notes ADD COLUMN tags TEXT DEFAULT '[]'");
-  if (!noteColumns.some(column => column.name === 'entry_date')) await db.execAsync('ALTER TABLE local_learning_notes ADD COLUMN entry_date TEXT');
+  const noteColumns = await db.getAllAsync<{ name: string }>( 'PRAGMA table_info(local_learning_notes)' );
+  if ( !noteColumns.some( column => column.name === 'mood' ) ) await db.execAsync( 'ALTER TABLE local_learning_notes ADD COLUMN mood TEXT' );
+  if ( !noteColumns.some( column => column.name === 'tags' ) ) await db.execAsync( "ALTER TABLE local_learning_notes ADD COLUMN tags TEXT DEFAULT '[]'" );
+  if ( !noteColumns.some( column => column.name === 'entry_date' ) ) await db.execAsync( 'ALTER TABLE local_learning_notes ADD COLUMN entry_date TEXT' );
 
   const sessionColumns = await db.getAllAsync<{ name: string }>( 'PRAGMA table_info(local_sessions)' );
   if ( !sessionColumns.some( ( column ) => column.name === 'task_id' ) ) {
@@ -490,6 +477,23 @@ async function initTables( db: SQLite.SQLiteDatabase ): Promise<void> {
     'CREATE INDEX IF NOT EXISTS idx_sync_queue_ready ON sync_queue(user_id, sync_status, next_attempt_at, created_at)'
   );
   await db.execAsync( `
+    CREATE TABLE IF NOT EXISTS local_long_term_goals (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      parent_goal_id TEXT,
+      level TEXT NOT NULL,
+      title TEXT NOT NULL,
+      description TEXT,
+      category TEXT NOT NULL DEFAULT 'study',
+      subject_id TEXT,
+      period_key TEXT NOT NULL,
+      target_minutes INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'active',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_local_lt_goals_user_level
+      ON local_long_term_goals(user_id, level, period_key);
     CREATE INDEX IF NOT EXISTS idx_local_tasks_user_due
       ON local_study_tasks(user_id, completed_at, due_at, priority);
     CREATE INDEX IF NOT EXISTS idx_local_cards_user_due
@@ -498,7 +502,58 @@ async function initTables( db: SQLite.SQLiteDatabase ): Promise<void> {
       ON local_study_exams(user_id, exam_date);
     CREATE INDEX IF NOT EXISTS idx_local_notes_user_updated
       ON local_learning_notes(user_id, updated_at);
+    CREATE INDEX IF NOT EXISTS idx_local_sessions_user_start
+      ON local_sessions(user_id, start_time DESC);
+    CREATE INDEX IF NOT EXISTS idx_local_sessions_user_status
+      ON local_sessions(user_id, status, session_type);
+    CREATE INDEX IF NOT EXISTS idx_local_habits_user
+      ON local_habits(user_id, is_archived);
+    CREATE INDEX IF NOT EXISTS idx_local_habit_completions_user_date
+      ON local_habit_completions(user_id, completed_date);
+    CREATE INDEX IF NOT EXISTS idx_local_xp_events_user_created
+      ON local_xp_events(user_id, created_at DESC);
+    CREATE TABLE IF NOT EXISTS local_reminders (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      source_type TEXT NOT NULL,
+      source_id TEXT,
+      title TEXT NOT NULL,
+      body TEXT NOT NULL,
+      scheduled_at TEXT NOT NULL,
+      timezone TEXT,
+      recurrence_rule TEXT,
+      notification_mode TEXT NOT NULL DEFAULT 'reminder',
+      sound TEXT NOT NULL DEFAULT 'default',
+      vibrate INTEGER NOT NULL DEFAULT 1,
+      snooze_minutes INTEGER NOT NULL DEFAULT 10,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      os_identifier TEXT,
+      next_occurrence TEXT,
+      last_occurrence TEXT,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_local_reminders_user_next
+      ON local_reminders(user_id, enabled, next_occurrence);
+    CREATE TABLE IF NOT EXISTS local_reminder_occurrences (
+      id TEXT PRIMARY KEY,
+      reminder_id TEXT NOT NULL,
+      scheduled_at TEXT NOT NULL,
+      delivered_at TEXT,
+      dismissed_at TEXT,
+      snoozed_until TEXT,
+      status TEXT NOT NULL DEFAULT 'scheduled',
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_local_reminder_occurrences_due
+      ON local_reminder_occurrences(reminder_id, scheduled_at, status);
   ` );
+
+  const taskColumns = await db.getAllAsync<{ name: string }>( 'PRAGMA table_info(local_study_tasks)' );
+  const taskCols = new Set( taskColumns.map( ( c ) => c.name ) );
+  if ( !taskCols.has( 'goal_id' ) ) await db.execAsync( 'ALTER TABLE local_study_tasks ADD COLUMN goal_id TEXT' );
+  if ( !taskCols.has( 'scheduled_start' ) ) await db.execAsync( 'ALTER TABLE local_study_tasks ADD COLUMN scheduled_start TEXT' );
+  if ( !taskCols.has( 'scheduled_end' ) ) await db.execAsync( 'ALTER TABLE local_study_tasks ADD COLUMN scheduled_end TEXT' );
+  if ( !taskCols.has( 'recurrence_rule' ) ) await db.execAsync( 'ALTER TABLE local_study_tasks ADD COLUMN recurrence_rule TEXT' );
 
   const legacyChanges = await db.getAllAsync<{
     id: string;
@@ -544,54 +599,19 @@ export async function getLocalSubjects( userId: string, includeArchived: boolean
   } ) );
 }
 
-export async function deduplicateLocalSubjects( userId: string ): Promise<void> {
-  const db = await getDb();
-  const rows = await db.getAllAsync<Subject>(
-    'SELECT * FROM local_subjects WHERE user_id = ? ORDER BY created_at ASC, id ASC',
-    [ userId ]
-  );
-  const canonicalByName = new Map<string, Subject>();
-  const duplicates: Array<{ duplicate: Subject; canonicalId: string }> = [];
-
-  for ( const row of rows ) {
-    const key = row.name.trim().toLowerCase();
-    const existing = canonicalByName.get( key );
-    if ( !existing ) {
-      canonicalByName.set( key, row );
-    } else {
-      duplicates.push( { duplicate: row, canonicalId: existing.id } );
-    }
-  }
-
-  if ( duplicates.length === 0 ) return;
-
-  await accountTransaction( async ( tx ) => {
-    for ( const { duplicate, canonicalId } of duplicates ) {
-      await tx.runAsync( 'UPDATE local_sessions SET subject_id = ? WHERE subject_id = ? AND user_id = ?', [ canonicalId, duplicate.id, userId ] );
-      await tx.runAsync( 'UPDATE local_goals SET subject_id = ? WHERE subject_id = ? AND user_id = ?', [ canonicalId, duplicate.id, userId ] );
-      await tx.runAsync( 'UPDATE local_study_tasks SET subject_id = ? WHERE subject_id = ? AND user_id = ?', [ canonicalId, duplicate.id, userId ] );
-      await tx.runAsync( 'UPDATE local_study_exams SET subject_id = ? WHERE subject_id = ? AND user_id = ?', [ canonicalId, duplicate.id, userId ] );
-      await tx.runAsync( 'UPDATE local_flashcards SET subject_id = ? WHERE subject_id = ? AND user_id = ?', [ canonicalId, duplicate.id, userId ] );
-      await tx.runAsync( 'UPDATE local_learning_notes SET subject_id = ? WHERE subject_id = ? AND user_id = ?', [ canonicalId, duplicate.id, userId ] );
-      await tx.runAsync( 'DELETE FROM local_subjects WHERE id = ? AND user_id = ?', [ duplicate.id, userId ] );
-    }
-    for ( const canonical of canonicalByName.values() ) {
-      await tx.runAsync(
-        `UPDATE local_subjects
-         SET total_seconds = (
-           SELECT COALESCE(SUM(duration_seconds), 0)
-           FROM local_sessions
-           WHERE user_id = ? AND subject_id = ? AND status = 'completed'
-         )
-         WHERE id = ? AND user_id = ?`,
-        [ userId, canonical.id, canonical.id, userId ]
-      );
+export async function seedGuestSubjects( userId: string, starters: Subject[] ): Promise<void> {
+  await accountTransaction( async tx => {
+    const claimed = await tx.runAsync(
+      'INSERT OR IGNORE INTO subject_seed_history(user_id) VALUES (?)', [ userId ]
+    );
+    if ( claimed.changes ) {
+      for ( const subject of starters ) await insertLocalSubject( subject, tx );
     }
   } );
 }
 
-export async function insertLocalSubject( subject: Subject ): Promise<void> {
-  const db = await getDb();
+export async function insertLocalSubject( subject: Subject, connection?: SQLite.SQLiteDatabase ): Promise<void> {
+  const db = connection ?? await getDb();
   await db.runAsync(
     `INSERT OR REPLACE INTO local_subjects
      (id, user_id, name, description, color, icon, goal_minutes_per_week, total_seconds, is_archived, archived_at, created_at, updated_at)
@@ -635,15 +655,17 @@ export async function getLocalSubjectAssociations(
   subjectId: string
 ): Promise<SubjectAssociations> {
   const db = await getDb();
-  const [ sessionsRow, tasksRow, examsRow, flashcardsRow, notesRow, goalsRow ] = await Promise.all( [
+  const [ sessionsRow, tasksRow, examsRow, flashcardsRow, notesRow, goalsRow, decksRow ] = await Promise.all( [
     db.getFirstAsync<{ cnt: number }>( 'SELECT COUNT(*) AS cnt FROM local_sessions WHERE user_id = ? AND subject_id = ?', [ userId, subjectId ] ),
     db.getFirstAsync<{ cnt: number }>( 'SELECT COUNT(*) AS cnt FROM local_study_tasks WHERE user_id = ? AND subject_id = ?', [ userId, subjectId ] ),
     db.getFirstAsync<{ cnt: number }>( 'SELECT COUNT(*) AS cnt FROM local_study_exams WHERE user_id = ? AND subject_id = ?', [ userId, subjectId ] ),
     db.getFirstAsync<{ cnt: number }>( 'SELECT COUNT(*) AS cnt FROM local_flashcards WHERE user_id = ? AND subject_id = ?', [ userId, subjectId ] ),
     db.getFirstAsync<{ cnt: number }>( 'SELECT COUNT(*) AS cnt FROM local_learning_notes WHERE user_id = ? AND subject_id = ?', [ userId, subjectId ] ),
     db.getFirstAsync<{ cnt: number }>( 'SELECT COUNT(*) AS cnt FROM local_goals WHERE user_id = ? AND subject_id = ?', [ userId, subjectId ] ),
+    db.getFirstAsync<{ cnt: number }>( 'SELECT COUNT(*) AS cnt FROM local_flashcard_decks WHERE user_id = ? AND subject_id = ?', [ userId, subjectId ] ),
   ] );
   return {
+    decksCount: decksRow?.cnt ?? 0,
     sessionsCount: sessionsRow?.cnt ?? 0,
     tasksCount: tasksRow?.cnt ?? 0,
     examsCount: examsRow?.cnt ?? 0,
@@ -659,64 +681,26 @@ export async function deleteLocalSubject(
   strategy: SubjectDeleteStrategy = 'unlink',
   reassignSubjectId: string | null = null
 ): Promise<void> {
-  const db = await getDb();
-  const targetId = strategy === 'reassign' && reassignSubjectId && reassignSubjectId !== id
-    ? reassignSubjectId
-    : null;
-
-  await db.withTransactionAsync( async () => {
-    // Always preserve historical focus sessions and exam records (reassign or set subject_id = NULL)
-    await db.runAsync(
-      'UPDATE local_sessions SET subject_id = ? WHERE subject_id = ? AND user_id = ?',
-      [ targetId, id, userId ]
-    );
-    await db.runAsync(
-      'UPDATE local_study_exams SET subject_id = ? WHERE subject_id = ? AND user_id = ?',
-      [ targetId, id, userId ]
-    );
-    await db.runAsync(
-      'UPDATE local_flashcards SET subject_id = ? WHERE subject_id = ? AND user_id = ?',
-      [ targetId, id, userId ]
-    );
-    await db.runAsync(
-      'UPDATE local_learning_notes SET subject_id = ? WHERE subject_id = ? AND user_id = ?',
-      [ targetId, id, userId ]
-    );
+  const targetId = strategy === 'reassign' ? reassignSubjectId : null;
+  await accountTransaction( async tx => {
+    if ( strategy === 'reassign' && ( !targetId || targetId === id || !await tx.getFirstAsync(
+      'SELECT id FROM local_subjects WHERE id = ? AND user_id = ? AND is_archived = 0', [ targetId, userId ]
+    ) ) ) throw new Error( 'Select an active destination subject.' );
 
     if ( strategy === 'delete_tasks' ) {
-      await db.runAsync(
-        'DELETE FROM local_study_tasks WHERE subject_id = ? AND user_id = ? AND completed_at IS NULL',
-        [ id, userId ]
+      await tx.runAsync(
+        'UPDATE local_study_tasks SET parent_task_id = NULL WHERE user_id = ? AND parent_task_id IN (SELECT id FROM local_study_tasks WHERE user_id = ? AND subject_id = ? AND completed_at IS NULL)', [ userId, userId, id ]
       );
-      await db.runAsync(
-        'UPDATE local_study_tasks SET subject_id = NULL WHERE subject_id = ? AND user_id = ?',
-        [ id, userId ]
-      );
-      await db.runAsync(
-        'DELETE FROM local_goals WHERE subject_id = ? AND user_id = ?',
-        [ id, userId ]
-      );
-    } else if ( targetId ) {
-      await db.runAsync(
-        'UPDATE local_study_tasks SET subject_id = ? WHERE subject_id = ? AND user_id = ?',
-        [ targetId, id, userId ]
-      );
-      await db.runAsync(
-        'UPDATE local_goals SET subject_id = ? WHERE subject_id = ? AND user_id = ?',
-        [ targetId, id, userId ]
-      );
-    } else {
-      await db.runAsync(
-        'UPDATE local_study_tasks SET subject_id = NULL WHERE subject_id = ? AND user_id = ?',
-        [ id, userId ]
-      );
-      await db.runAsync(
-        'DELETE FROM local_goals WHERE subject_id = ? AND user_id = ?',
-        [ id, userId ]
-      );
+      await tx.runAsync( 'DELETE FROM local_study_tasks WHERE subject_id = ? AND user_id = ? AND completed_at IS NULL', [ id, userId ] );
     }
-
-    await db.runAsync( 'DELETE FROM local_subjects WHERE id = ? AND user_id = ?', [ id, userId ] );
+    for ( const table of [ 'local_sessions', 'local_goals', 'local_study_tasks', 'local_study_exams',
+      'local_flashcards', 'local_flashcard_decks', 'local_learning_notes' ] ) {
+      await tx.runAsync( `UPDATE ${ table } SET subject_id = ? WHERE subject_id = ? AND user_id = ?`, [ targetId, id, userId ] );
+    }
+    await tx.runAsync( 'DELETE FROM local_subjects WHERE id = ? AND user_id = ?', [ id, userId ] );
+    if ( userId !== 'guest_user' ) {
+      await enqueueSync( 'delete', 'subjects', { id, user_id: userId, strategy, target_id: targetId }, tx );
+    }
   } );
 
   if ( targetId ) {
@@ -1343,11 +1327,11 @@ export async function getLocalExamQuestions( examId: string ): Promise<ExamQuest
     'SELECT * FROM local_exam_questions WHERE exam_id = ? ORDER BY sort_order ASC, id ASC',
     [ examId ]
   );
-  return rows.map( ( row ) => ({
+  return rows.map( ( row ) => ( {
     ...row,
     options: row.options ? JSON.parse( row.options ) : [],
     correct_answers: row.correct_answers ? JSON.parse( row.correct_answers ) : [],
-  }) );
+  } ) );
 }
 
 export async function saveLocalExamQuestion( question: ExamQuestion ): Promise<void> {
@@ -1407,16 +1391,22 @@ export async function getLocalExamAttempts( userId: string, examId?: string ): P
     time_spent_seconds: number;
     created_at: string;
   }>( query, params );
-  return rows.map( ( row ) => ({
+  return rows.map( ( row ) => ( {
     ...row,
     passed: Boolean( row.passed ),
-  }) );
+  } ) );
 }
 
-async function accountTransaction(work: (tx: SQLite.SQLiteDatabase) => Promise<void>) {
-  const db = await getDb();
-  if (Platform.OS === 'web') await db.withTransactionAsync(() => work(db));
-  else await db.withExclusiveTransactionAsync(work);
+let txQueue: Promise<void> = Promise.resolve();
+
+export function accountTransaction( work: ( tx: SQLite.SQLiteDatabase ) => Promise<void> ): Promise<void> {
+  const run = txQueue.catch( () => { } ).then( async () => {
+    const db = await getDb();
+    if ( Platform.OS === 'web' ) await db.withTransactionAsync( () => work( db ) );
+    else await db.withExclusiveTransactionAsync( work );
+  } );
+  txQueue = run.catch( () => { } );
+  return run;
 }
 
 export async function hasGuestData(): Promise<boolean> {
@@ -1429,27 +1419,35 @@ export async function hasGuestData(): Promise<boolean> {
     db.getFirstAsync<{ c: number }>( "SELECT COUNT(*) AS c FROM local_learning_notes WHERE user_id = 'guest_user'" ),
     db.getFirstAsync<{ c: number }>( "SELECT COUNT(*) AS c FROM local_blocked_apps WHERE user_id = 'guest_user' AND is_deleted = 0" ),
     db.getFirstAsync<{ c: number }>( "SELECT COUNT(*) AS c FROM local_restriction_schedules WHERE user_id = 'guest_user' AND is_deleted = 0" ),
+    db.getFirstAsync<{ c: number }>( "SELECT 1 AS c FROM local_xp_events WHERE user_id = 'guest_user' LIMIT 1" ),
+    db.getFirstAsync<{ c: number }>( "SELECT 1 AS c FROM local_user_achievements WHERE user_id = 'guest_user' LIMIT 1" ),
+    db.getFirstAsync<{ c: number }>( "SELECT 1 AS c FROM local_habits WHERE user_id = 'guest_user' LIMIT 1" ),
+    db.getFirstAsync<{ c: number }>( "SELECT 1 AS c FROM local_habit_completions WHERE user_id = 'guest_user' LIMIT 1" ),
+    db.getFirstAsync<{ c: number }>( "SELECT 1 AS c FROM local_flashcard_decks WHERE user_id = 'guest_user' LIMIT 1" ),
+    db.getFirstAsync<{ c: number }>( "SELECT 1 AS c FROM local_study_plans WHERE user_id = 'guest_user' LIMIT 1" ),
+    db.getFirstAsync<{ c: number }>( "SELECT 1 AS c FROM local_long_term_goals WHERE user_id = 'guest_user' LIMIT 1" ),
+    db.getFirstAsync<{ c: number }>( "SELECT 1 AS c FROM local_goals WHERE user_id = 'guest_user' LIMIT 1" ),
     db.getFirstAsync<{ c: number }>( "SELECT COUNT(*) AS c FROM local_detox_sessions WHERE user_id = 'guest_user'" ),
   ] );
   return checks.some( ( r ) => ( r?.c ?? 0 ) > 0 );
 }
 
-export async function importGuestHistory(userId: string, dailyGoalMinutes: number) {
-  if (!userId || userId === 'guest_user') throw new Error('Sign in to import guest history.');
+export async function importGuestHistory( userId: string, dailyGoalMinutes: number ) {
+  if ( !userId || userId === 'guest_user' ) throw new Error( 'Sign in to import guest history.' );
   let count = 0;
-  await accountTransaction(async tx => {
+  await accountTransaction( async tx => {
     const subjectIds = new Map<string, string>();
     const guestSubjects = await tx.getAllAsync<Subject>(
       "SELECT * FROM local_subjects WHERE user_id = 'guest_user'"
     );
-    for (const subject of guestSubjects) {
+    for ( const subject of guestSubjects ) {
       const match = await tx.getFirstAsync<{ id: string }>(
         'SELECT id FROM local_subjects WHERE user_id = ? AND name = ? COLLATE NOCASE LIMIT 1',
         userId,
         subject.name
       );
-      if (match) {
-        subjectIds.set(subject.id, match.id);
+      if ( match ) {
+        subjectIds.set( subject.id, match.id );
       } else {
         const destination = randomUUID();
         const copy: Subject = { ...subject, id: destination, user_id: userId, total_seconds: 0 };
@@ -1457,165 +1455,160 @@ export async function importGuestHistory(userId: string, dailyGoalMinutes: numbe
           'INSERT INTO local_subjects (id,user_id,name,color,icon,goal_minutes_per_week,total_seconds,created_at,updated_at) VALUES (?,?,?,?,?,?,0,?,?)',
           destination, userId, copy.name, copy.color, copy.icon ?? null, copy.goal_minutes_per_week, copy.created_at, copy.updated_at
         );
-        await enqueueSync('insert', 'subjects', copy, tx);
-        subjectIds.set(subject.id, destination);
+        await enqueueSync( 'insert', 'subjects', copy, tx );
+        subjectIds.set( subject.id, destination );
       }
     }
 
     const planIds = new Map<string, string>();
-    const guestPlans = await tx.getAllAsync<StudyPlan>("SELECT * FROM local_study_plans WHERE user_id = 'guest_user'");
-    for (const plan of guestPlans) {
-      await tx.runAsync('UPDATE local_study_plans SET user_id = ? WHERE id = ?', userId, plan.id);
-      await enqueueSync('insert', 'study_plans', { ...plan, user_id: userId }, tx);
-      planIds.set(plan.id, plan.id);
+    const guestPlans = await tx.getAllAsync<StudyPlan>( "SELECT * FROM local_study_plans WHERE user_id = 'guest_user'" );
+    for ( const plan of guestPlans ) {
+      await tx.runAsync( 'UPDATE local_study_plans SET user_id = ? WHERE id = ?', userId, plan.id );
+      await enqueueSync( 'insert', 'study_plans', { ...plan, user_id: userId }, tx );
+      planIds.set( plan.id, plan.id );
     }
 
-    const guestTasks = await tx.getAllAsync<StudyTask>("SELECT * FROM local_study_tasks WHERE user_id = 'guest_user'");
-    for (const task of guestTasks) {
-      const nextSub = task.subject_id ? (subjectIds.get(task.subject_id) ?? null) : null;
-      const nextPlan = task.plan_id ? (planIds.get(task.plan_id) ?? task.plan_id) : null;
+    const guestTasks = await tx.getAllAsync<StudyTask>( "SELECT * FROM local_study_tasks WHERE user_id = 'guest_user'" );
+    for ( const task of guestTasks ) {
+      const nextSub = task.subject_id ? ( subjectIds.get( task.subject_id ) ?? null ) : null;
+      const nextPlan = task.plan_id ? ( planIds.get( task.plan_id ) ?? task.plan_id ) : null;
       await tx.runAsync(
         'UPDATE local_study_tasks SET user_id = ?, subject_id = ?, plan_id = ? WHERE id = ?',
         userId, nextSub, nextPlan, task.id
       );
-      await enqueueSync('insert', 'study_plan_tasks', { ...task, user_id: userId, subject_id: nextSub, plan_id: nextPlan }, tx);
+      await enqueueSync( 'insert', 'study_plan_tasks', { ...task, user_id: userId, subject_id: nextSub, plan_id: nextPlan }, tx );
       count++;
     }
 
-    const guestGoals = await tx.getAllAsync<StudyGoal>("SELECT * FROM local_goals WHERE user_id = 'guest_user'");
-    for (const goal of guestGoals) {
-      const nextSub = goal.subject_id ? (subjectIds.get(goal.subject_id) ?? null) : null;
-      await tx.runAsync('UPDATE local_goals SET user_id = ?, subject_id = ? WHERE id = ?', userId, nextSub, goal.id);
-      await enqueueSync('insert', 'study_goals', { ...goal, user_id: userId, subject_id: nextSub }, tx);
+    const guestGoals = await tx.getAllAsync<StudyGoal>( "SELECT * FROM local_goals WHERE user_id = 'guest_user'" );
+    for ( const goal of guestGoals ) {
+      const nextSub = goal.subject_id ? ( subjectIds.get( goal.subject_id ) ?? null ) : null;
+      await tx.runAsync( 'UPDATE local_goals SET user_id = ?, subject_id = ? WHERE id = ?', userId, nextSub, goal.id );
+      await enqueueSync( 'insert', 'study_goals', { ...goal, user_id: userId, subject_id: nextSub }, tx );
+    }
+
+    const guestLongTermGoals = await tx.getAllAsync<Record<string, unknown>>( "SELECT * FROM local_long_term_goals WHERE user_id = 'guest_user'" );
+    for ( const ltGoal of guestLongTermGoals ) {
+      const rawSub = ltGoal.subject_id ? String( ltGoal.subject_id ) : null;
+      const nextSub = rawSub ? ( subjectIds.get( rawSub ) ?? null ) : null;
+      await tx.runAsync( 'UPDATE local_long_term_goals SET user_id = ?, subject_id = ? WHERE id = ?', userId, nextSub, String( ltGoal.id ) );
+      await enqueueSync( 'insert', 'long_term_goals', {
+        ...ltGoal,
+        user_id: userId,
+        subject_id: nextSub,
+      }, tx );
     }
 
     const sessions = await tx.getAllAsync<FocusSession>(
       "SELECT * FROM local_sessions WHERE user_id = 'guest_user' AND status <> 'active'"
     );
     const dates = new Set<string>();
-    for (const session of sessions) {
-      const subjectId = session.subject_id ? (subjectIds.get(session.subject_id) ?? null) : null;
+    for ( const session of sessions ) {
+      const subjectId = session.subject_id ? ( subjectIds.get( session.subject_id ) ?? null ) : null;
       await tx.runAsync(
         'UPDATE local_sessions SET user_id = ?, subject_id = ?, synced = 0 WHERE id = ?',
         userId, subjectId, session.id
       );
-      await enqueueSync('insert', 'focus_sessions', { ...session, user_id: userId, subject_id: subjectId }, tx);
+      await enqueueSync( 'insert', 'focus_sessions', { ...session, user_id: userId, subject_id: subjectId }, tx );
       const interruptions = await tx.getAllAsync<FocusInterruption>(
         "SELECT * FROM local_focus_interruptions WHERE session_id = ? AND user_id = 'guest_user'",
         session.id
       );
-      for (const entry of interruptions) {
-        await tx.runAsync('UPDATE local_focus_interruptions SET user_id = ? WHERE id = ?', userId, entry.id);
-        await enqueueSync('insert', 'focus_interruptions', { ...entry, user_id: userId }, tx);
+      for ( const entry of interruptions ) {
+        await tx.runAsync( 'UPDATE local_focus_interruptions SET user_id = ? WHERE id = ?', userId, entry.id );
+        await enqueueSync( 'insert', 'focus_interruptions', { ...entry, user_id: userId }, tx );
       }
-      dates.add(toLocalDateKey(new Date(session.start_time)));
+      dates.add( toLocalDateKey( new Date( session.start_time ) ) );
       count++;
     }
 
-    const guestExams = await tx.getAllAsync<StudyExam>("SELECT * FROM local_study_exams WHERE user_id = 'guest_user'");
-    for (const exam of guestExams) {
-      const nextSub = exam.subject_id ? (subjectIds.get(exam.subject_id) ?? null) : null;
-      await tx.runAsync('UPDATE local_study_exams SET user_id = ?, subject_id = ? WHERE id = ?', userId, nextSub, exam.id);
-      await enqueueSync('insert', 'exams', { ...exam, user_id: userId, subject_id: nextSub }, tx);
+    const guestExams = await tx.getAllAsync<StudyExam>( "SELECT * FROM local_study_exams WHERE user_id = 'guest_user'" );
+    for ( const exam of guestExams ) {
+      const nextSub = exam.subject_id ? ( subjectIds.get( exam.subject_id ) ?? null ) : null;
+      await tx.runAsync( 'UPDATE local_study_exams SET user_id = ?, subject_id = ? WHERE id = ?', userId, nextSub, exam.id );
+      await enqueueSync( 'insert', 'exams', { ...exam, user_id: userId, subject_id: nextSub }, tx );
       count++;
     }
-    const guestTopics = await tx.getAllAsync<ExamTopic>("SELECT * FROM local_exam_topics WHERE user_id = 'guest_user'");
-    for (const topic of guestTopics) {
-      await tx.runAsync('UPDATE local_exam_topics SET user_id = ? WHERE id = ?', userId, topic.id);
-      await enqueueSync('insert', 'exam_topics', { ...topic, user_id: userId, is_completed: Boolean(topic.is_completed) }, tx);
+    const guestTopics = await tx.getAllAsync<ExamTopic>( "SELECT * FROM local_exam_topics WHERE user_id = 'guest_user'" );
+    for ( const topic of guestTopics ) {
+      await tx.runAsync( 'UPDATE local_exam_topics SET user_id = ? WHERE id = ?', userId, topic.id );
+      await enqueueSync( 'insert', 'exam_topics', { ...topic, user_id: userId, is_completed: Boolean( topic.is_completed ) }, tx );
     }
-    await tx.runAsync("UPDATE local_exam_attempts SET user_id = ? WHERE user_id = 'guest_user'", userId);
+    await tx.runAsync( "UPDATE local_exam_attempts SET user_id = ? WHERE user_id = 'guest_user'", userId );
 
-    const guestCards = await tx.getAllAsync<Flashcard>("SELECT * FROM local_flashcards WHERE user_id = 'guest_user'");
-    for (const card of guestCards) {
-      const nextSub = card.subject_id ? (subjectIds.get(card.subject_id) ?? null) : null;
-      await tx.runAsync('UPDATE local_flashcards SET user_id = ?, subject_id = ? WHERE id = ?', userId, nextSub, card.id);
-      await enqueueSync('insert', 'flashcards', {
+    const guestCards = await tx.getAllAsync<Flashcard>( "SELECT * FROM local_flashcards WHERE user_id = 'guest_user'" );
+    for ( const card of guestCards ) {
+      const nextSub = card.subject_id ? ( subjectIds.get( card.subject_id ) ?? null ) : null;
+      await tx.runAsync( 'UPDATE local_flashcards SET user_id = ?, subject_id = ? WHERE id = ?', userId, nextSub, card.id );
+      await enqueueSync( 'insert', 'flashcards', {
         ...card,
         user_id: userId,
         subject_id: nextSub,
-        is_difficult: Boolean(card.is_difficult),
-      }, tx);
+        is_difficult: Boolean( card.is_difficult ),
+      }, tx );
       count++;
     }
 
-    const guestNotes = await tx.getAllAsync<LearningNote>("SELECT * FROM local_learning_notes WHERE user_id = 'guest_user'");
-    for (const note of guestNotes) {
-      const nextSub = note.subject_id ? (subjectIds.get(note.subject_id) ?? null) : null;
-      await tx.runAsync('UPDATE local_learning_notes SET user_id = ?, subject_id = ? WHERE id = ?', userId, nextSub, note.id);
-      await enqueueSync('insert', 'learning_notes', { ...note, user_id: userId, subject_id: nextSub }, tx);
+    const guestNotes = await tx.getAllAsync<LearningNote>( "SELECT * FROM local_learning_notes WHERE user_id = 'guest_user'" );
+    for ( const note of guestNotes ) {
+      const nextSub = note.subject_id ? ( subjectIds.get( note.subject_id ) ?? null ) : null;
+      await tx.runAsync( 'UPDATE local_learning_notes SET user_id = ?, subject_id = ? WHERE id = ?', userId, nextSub, note.id );
+      await enqueueSync( 'insert', 'learning_notes', { ...note, user_id: userId, subject_id: nextSub }, tx );
       count++;
     }
 
     const guestBlocked = await tx.getAllAsync<Record<string, unknown>>(
       "SELECT * FROM local_blocked_apps WHERE user_id = 'guest_user'"
     );
-    for (const row of guestBlocked) {
-      const pkg = String(row.package_name);
+    for ( const row of guestBlocked ) {
+      const pkg = String( row.package_name );
       const existing = await tx.getFirstAsync<{ id: string }>(
         'SELECT id FROM local_blocked_apps WHERE user_id = ? AND package_name = ?',
         userId, pkg
       );
-      if (!existing) {
-        await tx.runAsync('UPDATE local_blocked_apps SET user_id = ? WHERE id = ?', userId, String(row.id));
-        await enqueueSync('insert', 'app_restrictions', {
+      if ( !existing ) {
+        await tx.runAsync( 'UPDATE local_blocked_apps SET user_id = ? WHERE id = ?', userId, String( row.id ) );
+        await enqueueSync( 'insert', 'app_restrictions', {
           ...row,
           user_id: userId,
-          is_active: Boolean(row.is_active),
-          is_deleted: Boolean(row.is_deleted),
-        }, tx);
+          is_active: Boolean( row.is_active ),
+          is_deleted: Boolean( row.is_deleted ),
+        }, tx );
       } else {
-        await tx.runAsync('DELETE FROM local_blocked_apps WHERE id = ?', String(row.id));
+        await tx.runAsync( 'DELETE FROM local_blocked_apps WHERE id = ?', String( row.id ) );
       }
     }
 
     const guestSchedules = await tx.getAllAsync<Record<string, unknown>>(
       "SELECT * FROM local_restriction_schedules WHERE user_id = 'guest_user'"
     );
-    for (const row of guestSchedules) {
-      await tx.runAsync('UPDATE local_restriction_schedules SET user_id = ? WHERE id = ?', userId, String(row.id));
-      await enqueueSync('insert', 'restriction_schedules', {
+    for ( const row of guestSchedules ) {
+      await tx.runAsync( 'UPDATE local_restriction_schedules SET user_id = ? WHERE id = ?', userId, String( row.id ) );
+      await enqueueSync( 'insert', 'restriction_schedules', {
         ...row,
         user_id: userId,
-        days: typeof row.days === 'string' ? JSON.parse(row.days) : row.days,
-        package_names: typeof row.package_names === 'string' ? JSON.parse(row.package_names) : row.package_names,
-        enabled: Boolean(row.enabled),
-        is_deleted: Boolean(row.is_deleted),
-      }, tx);
+        days: typeof row.days === 'string' ? JSON.parse( row.days ) : row.days,
+        package_names: typeof row.package_names === 'string' ? JSON.parse( row.package_names ) : row.package_names,
+        enabled: Boolean( row.enabled ),
+        is_deleted: Boolean( row.is_deleted ),
+      }, tx );
     }
 
-    await tx.runAsync("DELETE FROM local_subjects WHERE user_id = 'guest_user'");
-    await tx.runAsync("UPDATE local_detox_sessions SET user_id = ? WHERE user_id = 'guest_user'", userId);
+    await tx.runAsync( "DELETE FROM local_subjects WHERE user_id = 'guest_user'" );
+    await tx.runAsync( "UPDATE local_detox_sessions SET user_id = ? WHERE user_id = 'guest_user'", userId );
 
-    const guestHabits = await tx.getAllAsync<Record<string, unknown>>("SELECT * FROM local_habits WHERE user_id = 'guest_user'");
-    for (const h of guestHabits) {
-      await tx.runAsync('UPDATE local_habits SET user_id = ? WHERE id = ?', userId, String(h.id));
+    const guestHabits = await tx.getAllAsync<Record<string, unknown>>( "SELECT * FROM local_habits WHERE user_id = 'guest_user'" );
+    for ( const h of guestHabits ) {
+      await tx.runAsync( 'UPDATE local_habits SET user_id = ? WHERE id = ?', userId, String( h.id ) );
     }
-    const guestHabitComps = await tx.getAllAsync<Record<string, unknown>>("SELECT * FROM local_habit_completions WHERE user_id = 'guest_user'");
-    for (const hc of guestHabitComps) {
-      await tx.runAsync(
-        'INSERT OR IGNORE INTO local_habit_completions (id, user_id, habit_id, completed_date, completed_at) VALUES (?, ?, ?, ?, ?)',
-        String(hc.id), userId, String(hc.habit_id), String(hc.completed_date), String(hc.completed_at)
-      );
-      await tx.runAsync('DELETE FROM local_habit_completions WHERE id = ? AND user_id = ?', String(hc.id), 'guest_user');
+    const guestDecks = await tx.getAllAsync<Record<string, unknown>>( "SELECT * FROM local_flashcard_decks WHERE user_id = 'guest_user'" );
+    for ( const d of guestDecks ) {
+      const nextSub = d.subject_id ? ( subjectIds.get( String( d.subject_id ) ) ?? null ) : null;
+      await tx.runAsync( 'UPDATE local_flashcard_decks SET user_id = ?, subject_id = ? WHERE id = ?', userId, nextSub, String( d.id ) );
     }
-    const guestDecks = await tx.getAllAsync<Record<string, unknown>>("SELECT * FROM local_flashcard_decks WHERE user_id = 'guest_user'");
-    for (const d of guestDecks) {
-      const nextSub = d.subject_id ? (subjectIds.get(String(d.subject_id)) ?? null) : null;
-      await tx.runAsync('UPDATE local_flashcard_decks SET user_id = ?, subject_id = ? WHERE id = ?', userId, nextSub, String(d.id));
-    }
-    await tx.runAsync(
-      "INSERT OR IGNORE INTO local_xp_events (id, user_id, source_key, amount, reason, created_at) SELECT id, ?, source_key, amount, reason, created_at FROM local_xp_events WHERE user_id = 'guest_user'",
-      userId
-    );
-    await tx.runAsync("DELETE FROM local_xp_events WHERE user_id = 'guest_user'");
-    await tx.runAsync(
-      "INSERT OR IGNORE INTO local_user_achievements (id, user_id, achievement_id, earned_at) SELECT id, ?, achievement_id, earned_at FROM local_user_achievements WHERE user_id = 'guest_user'",
-      userId
-    );
-    await tx.runAsync("DELETE FROM local_user_achievements WHERE user_id = 'guest_user'");
+    await transferGuestProgress( tx, userId );
 
-    for (const id of new Set(subjectIds.values())) {
+    for ( const id of new Set( subjectIds.values() ) ) {
       await tx.runAsync(
         `UPDATE local_subjects SET total_seconds = (
           SELECT COALESCE(SUM(duration_seconds), 0)
@@ -1624,21 +1617,21 @@ export async function importGuestHistory(userId: string, dailyGoalMinutes: numbe
         id, id
       );
     }
-    for (const date of dates) {
-      await recalculateLocalDailyStat(userId, date, dailyGoalMinutes, tx);
-      await recalculateLocalDailyStat('guest_user', date, dailyGoalMinutes, tx);
+    for ( const date of dates ) {
+      await recalculateLocalDailyStat( userId, date, dailyGoalMinutes, tx );
+      await recalculateLocalDailyStat( 'guest_user', date, dailyGoalMinutes, tx );
     }
-  });
+  } );
   return count;
 }
 
-export async function clearAccountRecords(userId: string) {
-  await accountTransaction(async tx => {
-    await tx.runAsync('DELETE FROM local_exam_questions WHERE exam_id IN (SELECT id FROM local_study_exams WHERE user_id=?)', userId);
-    const tables = ['local_exam_attempts','local_exam_topics','local_study_exams','local_flashcards','local_flashcard_decks','local_learning_notes',
-      'local_study_tasks','local_study_plans','local_focus_interruptions','local_sessions','local_goals','local_subjects',
-      'local_daily_stats','local_preferences','local_blocked_apps','local_restriction_schedules','local_app_usage_logs',
-      'local_detox_sessions','local_habits','local_habit_completions','local_xp_events','local_user_achievements','sync_queue'];
-    for (const table of tables) await tx.runAsync(`DELETE FROM ${table} WHERE user_id=?`, userId);
-  });
+export async function clearAccountRecords( userId: string ) {
+  await accountTransaction( async tx => {
+    await tx.runAsync( 'DELETE FROM local_exam_questions WHERE exam_id IN (SELECT id FROM local_study_exams WHERE user_id=?)', userId );
+    const tables = [ 'local_exam_attempts', 'local_exam_topics', 'local_study_exams', 'local_flashcards', 'local_flashcard_decks', 'local_learning_notes',
+      'local_study_tasks', 'local_study_plans', 'local_long_term_goals', 'local_focus_interruptions', 'local_sessions', 'local_goals', 'local_subjects',
+      'local_daily_stats', 'local_preferences', 'local_blocked_apps', 'local_restriction_schedules', 'local_app_usage_logs',
+      'local_detox_sessions', 'local_habits', 'local_habit_completions', 'local_xp_events', 'local_user_achievements', 'sync_queue' ];
+    for ( const table of tables ) await tx.runAsync( `DELETE FROM ${ table } WHERE user_id=?`, userId );
+  } );
 }

@@ -4,7 +4,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { AppText as Text } from '../../components/ui/AppText';
-import { Button } from '../../components/ui/Button';
+import { JournalSharing } from '../../components/journal/JournalSharing';
 import { Chip } from '../../components/ui/Chip';
 import { FullScreenEditor } from '../../components/ui/FullScreenEditor';
 import { SubjectSelectorSheet } from '../../components/ui/SubjectSelectorSheet';
@@ -70,7 +70,6 @@ export default function JournalEditorScreen() {
           setSubjectId( found.subject_id );
           setMood( found.mood ?? 'focused' );
           setTagsInput( ( found.tags ?? [] ).join( ', ' ) );
-          return;
         }
       }
       try {
@@ -81,12 +80,14 @@ export default function JournalEditorScreen() {
             content?: string;
             mood?: JournalMood;
             tagsInput?: string;
+            subjectId?: string | null;
           };
           if ( parsed.title || parsed.content ) {
             setTitle( parsed.title ?? '' );
             setContent( parsed.content ?? '' );
             if ( parsed.mood ) setMood( parsed.mood );
             if ( parsed.tagsInput ) setTagsInput( parsed.tagsInput );
+            if (parsed.subjectId !== undefined) setSubjectId(parsed.subjectId);
             setDraftRestored( true );
           }
         }
@@ -103,11 +104,11 @@ export default function JournalEditorScreen() {
     const timer = setTimeout( () => {
       void AsyncStorage.setItem(
         draftKey,
-        JSON.stringify( { title, content, mood, tagsInput } )
+        JSON.stringify( { title, content, mood, tagsInput, subjectId } )
       ).catch( () => {} );
     }, 450 );
     return () => clearTimeout( timer );
-  }, [ content, draftKey, mood, tagsInput, title ] );
+  }, [ content, draftKey, mood, tagsInput, title, subjectId ] );
 
   const selectedSubject = useMemo(
     () => subjects.find( ( s ) => s.id === subjectId ) ?? null,
@@ -119,6 +120,7 @@ export default function JournalEditorScreen() {
   };
 
   const handleSave = async () => {
+    if (id && !loadedNote) return;
     if ( !title.trim() ) {
       setTitleError( 'Give your journal entry a short title.' );
       return;
@@ -160,7 +162,7 @@ export default function JournalEditorScreen() {
 
   return (
     <FullScreenEditor
-      title={loadedNote ? 'Edit Journal Entry' : 'New Journal Entry'}
+      title={loadedNote ? 'Edit note' : 'Write note'}
       subtitle="🔒 Private by default · draft autosaves automatically"
       primaryLabel="Save"
       onBack={() => router.back()}
@@ -250,12 +252,7 @@ export default function JournalEditorScreen() {
         placeholder="e.g. algorithms, revision, lecture-4"
       />
 
-      <Button
-        title={loadedNote ? 'Save Changes' : 'Save Entry'}
-        onPress={() => void handleSave()}
-        loading={saving}
-        style={{ width: '100%' }}
-      />
+      {loadedNote && user && <JournalSharing note={loadedNote} dirty={dirty} />}
 
       <SubjectSelectorSheet
         visible={subjectPickerOpen}

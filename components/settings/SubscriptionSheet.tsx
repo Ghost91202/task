@@ -28,22 +28,22 @@ export const SubscriptionSheet: React.FC<SubscriptionSheetProps> = ( {
     if ( !BILLING_CONFIGURATION.isConfigured ) {
       useToastStore.getState().show(
         action === 'upgrade'
-          ? 'Store checkout requires Google Play Billing / RevenueCat credentials.'
-          : 'Purchase restoration is available once store billing is configured.',
+          ? 'In-app upgrades are not active in this preview yet.'
+          : 'Restoring purchases will be available when Google Play checkout is enabled.',
         'info',
         3600
       );
       return;
     }
-    useToastStore.getState().show( 'Connecting to Google Play Billing...', 'info' );
+    useToastStore.getState().show( 'Connecting to Google Play...', 'info' );
   };
 
   return (
     <BottomSheet
       visible={visible}
       onClose={onClose}
-      title="Membership & Entitlements"
-      subtitle="Transparent breakdown of Focus Free and Focus Plus capabilities."
+      title="Membership Plans"
+      subtitle="Compare what is included in 7ask Free and 7ask Plus."
       footer={<Button title="Close" variant="outline" onPress={onClose} style={{ width: '100%' }} />}
     >
       <View style={styles.container}>

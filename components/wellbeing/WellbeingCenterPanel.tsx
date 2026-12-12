@@ -15,6 +15,7 @@ import { Button } from '../ui/Button';
 import { Chip } from '../ui/Chip';
 import { ProgressBar } from '../ui/ProgressBar';
 import { Badge } from '../ui/Badge';
+import { GuideBanner } from '../ui/GuideBanner';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { wellbeingRepository } from '../../repositories/wellbeingRepository';
 import { habitRepository } from '../../repositories/habitRepository';
@@ -421,11 +422,18 @@ export const WellbeingCenterPanel: React.FC<WellbeingCenterPanelProps> = ( { use
           </View>
 
           <Card variant="outlined" style={styles.card}>
-            <Text style={[ styles.cardTitle, { color: colors.text } ]}>Android Permission Health</Text>
+            <GuideBanner
+              guideKey="wellbeing_intro"
+              userId={userId}
+              icon="shield-checkmark-outline"
+              title="How distraction protection works"
+              description="Choose apps to pause during Focus, set daily usage caps, or start a Digital Detox. Permissions stay strictly on your device."
+            />
+            <Text style={[ styles.cardTitle, { color: colors.text } ]}>Permission Health</Text>
             <Text style={[ styles.cardDesc, { color: colors.textSecondary } ]}>
               {isDigitalWellbeingModuleAvailable
-                ? 'Review system access required for app blocking and usage tracking.'
-                : 'Native Android blocking and UsageStats require an Android development build (not available on web or Expo Go).'}
+                ? 'Review permissions needed for app limits, usage insights, and distraction protection.'
+                : 'Distraction blocking and screen-time tracking work on Android devices (not available in web preview).'}
             </Text>
             <View style={styles.healthList}>
               <View style={styles.healthRow}>
@@ -434,9 +442,9 @@ export const WellbeingCenterPanel: React.FC<WellbeingCenterPanelProps> = ( { use
                   size={20}
                   color={permissionHealth.accessibilityEnabled ? colors.success : colors.warning}
                 />
-                <Text style={[ styles.healthText, { color: colors.text } ]}>Accessibility Service</Text>
+                <Text style={[ styles.healthText, { color: colors.text } ]}>Distraction Shield</Text>
                 <Badge
-                  label={permissionHealth.accessibilityEnabled ? 'Active' : isDigitalWellbeingModuleAvailable ? 'Off' : 'Android Build'}
+                  label={permissionHealth.accessibilityEnabled ? 'Active' : isDigitalWellbeingModuleAvailable ? 'Off' : 'Android device'}
                   color={permissionHealth.accessibilityEnabled ? colors.success : colors.textSecondary}
                   backgroundColor={permissionHealth.accessibilityEnabled ? colors.successLight : colors.surfaceSecondary}
                 />
@@ -447,9 +455,9 @@ export const WellbeingCenterPanel: React.FC<WellbeingCenterPanelProps> = ( { use
                   size={20}
                   color={permissionHealth.usageAccessEnabled ? colors.success : colors.warning}
                 />
-                <Text style={[ styles.healthText, { color: colors.text } ]}>Usage Access</Text>
+                <Text style={[ styles.healthText, { color: colors.text } ]}>Screen-Time Tracking</Text>
                 <Badge
-                  label={permissionHealth.usageAccessEnabled ? 'Granted' : isDigitalWellbeingModuleAvailable ? 'Off' : 'Android Build'}
+                  label={permissionHealth.usageAccessEnabled ? 'On' : isDigitalWellbeingModuleAvailable ? 'Off' : 'Android device'}
                   color={permissionHealth.usageAccessEnabled ? colors.success : colors.textSecondary}
                   backgroundColor={permissionHealth.usageAccessEnabled ? colors.successLight : colors.surfaceSecondary}
                 />
@@ -460,9 +468,9 @@ export const WellbeingCenterPanel: React.FC<WellbeingCenterPanelProps> = ( { use
                   size={20}
                   color={notificationsAllowed ? colors.success : colors.textTertiary}
                 />
-                <Text style={[ styles.healthText, { color: colors.text } ]}>Notifications</Text>
+                <Text style={[ styles.healthText, { color: colors.text } ]}>Session Alerts</Text>
                 <Badge
-                  label={notificationsAllowed ? 'Allowed' : Platform.OS === 'web' ? 'Web N/A' : 'Off'}
+                  label={notificationsAllowed ? 'Allowed' : Platform.OS === 'web' ? 'Off on web' : 'Off'}
                   color={notificationsAllowed ? colors.success : colors.textSecondary}
                   backgroundColor={notificationsAllowed ? colors.successLight : colors.surfaceSecondary}
                 />
@@ -473,9 +481,9 @@ export const WellbeingCenterPanel: React.FC<WellbeingCenterPanelProps> = ( { use
                   size={20}
                   color={permissionHealth.ignoringBatteryOptimizations ? colors.success : colors.textSecondary}
                 />
-                <Text style={[ styles.healthText, { color: colors.text } ]}>Background Execution</Text>
+                <Text style={[ styles.healthText, { color: colors.text } ]}>Background Reliability</Text>
                 <Badge
-                  label={permissionHealth.ignoringBatteryOptimizations ? 'Unrestricted' : isDigitalWellbeingModuleAvailable ? 'Optimized' : 'Android Build'}
+                  label={permissionHealth.ignoringBatteryOptimizations ? 'Unrestricted' : isDigitalWellbeingModuleAvailable ? 'Optimized' : 'Android device'}
                   color={permissionHealth.ignoringBatteryOptimizations ? colors.success : colors.textSecondary}
                   backgroundColor={permissionHealth.ignoringBatteryOptimizations ? colors.successLight : colors.surfaceSecondary}
                 />

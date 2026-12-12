@@ -303,7 +303,7 @@ export const statsRepository = {
       return {
         day: dateObj.toLocaleDateString( 'en-US', { weekday: 'short', timeZone: 'UTC' } ),
         date: dateStr,
-        minutes: Math.round( daySeconds / 60 ),
+        minutes: Math.floor( daySeconds / 60 ),
         sessions: daySessions.length,
       };
     } );

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Modal, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { Modal, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { AppText as Text } from './AppText';
@@ -75,10 +75,7 @@ export const TimePickerField: React.FC<TimePickerFieldProps> = ( {
   return (
     <View style={styles.wrap}>
       <Text style={[ styles.label, { color: colors.textSecondary } ]}>{label}</Text>
-      <TouchableOpacity
-        onPress={openPicker}
-        accessibilityRole="button"
-        accessibilityLabel={`${ label }: ${ value ? formatTimeDisplay( value, use24Hour ) : placeholder }`}
+      <View
         style={[
           styles.trigger,
           {
@@ -87,32 +84,37 @@ export const TimePickerField: React.FC<TimePickerFieldProps> = ( {
           },
         ]}
       >
-        <Ionicons name="time-outline" size={18} color={colors.accent} />
-        <Text
-          style={[
-            styles.triggerText,
-            { color: value ? colors.text : colors.textTertiary },
-          ]}
-          numberOfLines={1}
+        <TouchableOpacity
+          onPress={openPicker}
+          accessibilityRole="button"
+          accessibilityLabel={`${ label }: ${ value ? formatTimeDisplay( value, use24Hour ) : placeholder }`}
+          style={styles.triggerMain}
         >
-          {value ? formatTimeDisplay( value, use24Hour ) : placeholder}
-        </Text>
+          <Ionicons name="time-outline" size={18} color={colors.accent} />
+          <Text
+            style={[
+              styles.triggerText,
+              { color: value ? colors.text : colors.textTertiary },
+            ]}
+            numberOfLines={1}
+          >
+            {value ? formatTimeDisplay( value, use24Hour ) : placeholder}
+          </Text>
+          {!( allowClear && value ) && (
+            <Ionicons name="chevron-down" size={18} color={colors.textTertiary} />
+          )}
+        </TouchableOpacity>
         {allowClear && value ? (
           <TouchableOpacity
-            onPress={( e ) => {
-              e.stopPropagation();
-              onChange( null );
-            }}
+            onPress={() => onChange( null )}
             accessibilityRole="button"
             accessibilityLabel={`Clear ${ label }`}
             style={styles.clearInline}
           >
             <Ionicons name="close-circle" size={18} color={colors.textTertiary} />
           </TouchableOpacity>
-        ) : (
-          <Ionicons name="chevron-down" size={18} color={colors.textTertiary} />
-        )}
-      </TouchableOpacity>
+        ) : null}
+      </View>
       {errorText ? <Text style={[ styles.error, { color: colors.danger } ]}>{errorText}</Text> : null}
 
       <Modal
@@ -166,7 +168,7 @@ export const TimePickerField: React.FC<TimePickerFieldProps> = ( {
             </View>
 
             <Text style={[ styles.sectionLabel, { color: colors.textSecondary } ]}>HOUR</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipsRow}>
+            <View style={styles.minuteGrid}>
               {hoursList.map( ( h ) => {
                 const selected = use24Hour ? hour24 === h : displayHour === h;
                 return (
@@ -188,7 +190,7 @@ export const TimePickerField: React.FC<TimePickerFieldProps> = ( {
                   </TouchableOpacity>
                 );
               } )}
-            </ScrollView>
+            </View>
 
             <Text style={[ styles.sectionLabel, { color: colors.textSecondary } ]}>MINUTE</Text>
             <View style={styles.minuteGrid}>
@@ -241,9 +243,18 @@ const styles = StyleSheet.create( {
     flexDirection: 'row',
     alignItems: 'center',
     minHeight: TouchTarget.minimum,
-    paddingHorizontal: Spacing.md,
+    paddingLeft: Spacing.md,
+    paddingRight: Spacing.xs,
     borderRadius: BorderRadius.lg,
     borderWidth: 1,
+    gap: Spacing.xs,
+  },
+  triggerMain: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: TouchTarget.minimum,
+    paddingRight: Spacing.xs,
     gap: Spacing.sm,
   },
   triggerText: { flex: 1, fontSize: Typography.fontSize.sm, fontWeight: '500' },
@@ -267,7 +278,6 @@ const styles = StyleSheet.create( {
   periodBtn: { paddingHorizontal: Spacing.md, minHeight: 38, borderRadius: BorderRadius.md, alignItems: 'center', justifyContent: 'center' },
   periodText: { fontSize: Typography.fontSize.xs, fontWeight: '700' },
   sectionLabel: { fontSize: Typography.fontSize.xs, fontWeight: '700', letterSpacing: 0.4 },
-  chipsRow: { gap: Spacing.xs, paddingVertical: 2 },
   minuteGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.xs },
   dialChip: {
     minWidth: 48,

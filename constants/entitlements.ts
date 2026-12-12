@@ -11,25 +11,25 @@ export interface PlanEntitlement {
 export const SUBSCRIPTION_PLANS: Record<SubscriptionTier, PlanEntitlement> = {
   free: {
     id: 'free',
-    name: 'Focus Free',
+    name: '7ask Free',
     tagline: 'Everything you need for offline-first study and habit tracking.',
     priceLabel: 'Included',
     highlights: [
       'Pomodoro, Deep Work, Countdown & Stopwatch timers',
-      'Unlimited subjects, tasks, flashcards (SM-2), and study journal',
-      'Local-first SQLite storage with guest mode support',
+      'Unlimited subjects, tasks, flashcards, and study journal',
+      'Full offline study tracking on your device',
       'Midnight Sage light & dark themes + motion profiles',
-      'Productivity Score, Focus DNA, and CSV/JSON/HTML reports',
+      'Productivity insights and CSV/JSON/PDF study reports',
     ],
   },
   premium: {
     id: 'premium',
-    name: 'Focus Plus',
+    name: '7ask Plus',
     tagline: 'Cloud-connected intelligence, multi-device sync, and extended wellbeing controls.',
-    priceLabel: 'Requires Google Play Billing',
+    priceLabel: 'Requires Google Play',
     highlights: [
-      'Cross-device encrypted Supabase cloud sync & real-time Focus Rooms',
-      'AI Study Coach with personalized weekly study plans',
+      'Cross-device cloud sync & real-time study rooms',
+      'AI Study Coach with personalized study roadmaps',
       'All 6 curated theme presets & custom accent studio',
       'Advanced Digital Wellbeing schedules & Digital Detox streaks',
       'Priority backup & printable PDF insights export',
@@ -38,8 +38,8 @@ export const SUBSCRIPTION_PLANS: Record<SubscriptionTier, PlanEntitlement> = {
 };
 
 export const BILLING_CONFIGURATION = {
-  provider: 'Google Play Billing / RevenueCat',
+  provider: 'Google Play',
   isConfigured: Boolean(process.env.EXPO_PUBLIC_REVENUECAT_ANDROID_KEY),
   setupMessage:
-    'In-app purchases are disabled in this build until store billing credentials (Google Play Console product IDs and EXPO_PUBLIC_REVENUECAT_ANDROID_KEY) are configured.',
+    'In-app upgrades are turned off in this preview until store payments are connected.',
 } as const;

@@ -7,6 +7,8 @@ import { Button } from '../ui/Button';
 import { Chip } from '../ui/Chip';
 import {
   useSettingsStore,
+  type AppearanceAutomation,
+  type ContentDensity,
   type FocusBackgroundStyle,
   type TimerAppearance,
 } from '../../stores/settingsStore';
@@ -60,8 +62,16 @@ export const AppearanceSheet: React.FC<AppearanceSheetProps> = ( {
     timerAppearance,
     focusBackground,
     dashboardWidgets,
+    contentDensity,
+    appearanceAutomation,
+    locale,
+    timeFormat,
     setThemePalette,
     setAppearanceMode,
+    setAppearanceAutomation,
+    setContentDensity,
+    setLocalePreference,
+    setTimeFormat,
     setCustomAccentColor,
     setTextSize,
     setMotionProfile,
@@ -141,6 +151,25 @@ export const AppearanceSheet: React.FC<AppearanceSheetProps> = ( {
             selected={appearanceMode === mode}
             onPress={() => void setAppearanceMode( mode, userId )}
             style={styles.flexChip}
+          />
+        ) )}
+      </View>
+
+      {/* Appearance Automation */}
+      <Text style={[ styles.sectionLabel, { color: colors.textSecondary } ]}>APPEARANCE AUTOMATION</Text>
+      <View style={styles.rowWrap}>
+        {( [
+          { id: 'system', label: 'System' },
+          { id: 'scheduled', label: 'Day / Night' },
+          { id: 'focus_dark', label: 'Dark Focus' },
+          { id: 'amoled_focus', label: 'AMOLED' },
+          { id: 'manual', label: 'Manual' },
+        ] as { id: AppearanceAutomation; label: string }[] ).map( ( opt ) => (
+          <Chip
+            key={opt.id}
+            label={opt.label}
+            selected={appearanceAutomation === opt.id}
+            onPress={() => void setAppearanceAutomation( opt.id, userId )}
           />
         ) )}
       </View>
@@ -229,6 +258,33 @@ export const AppearanceSheet: React.FC<AppearanceSheetProps> = ( {
             style={styles.flexChip}
           />
         ) )}
+      </View>
+
+      {/* Content Density */}
+      <Text style={[ styles.sectionLabel, { color: colors.textSecondary } ]}>CONTENT DENSITY</Text>
+      <View style={styles.rowWrap}>
+        {( [
+          { id: 'comfortable', label: 'Comfortable' },
+          { id: 'compact', label: 'Compact' },
+        ] as { id: ContentDensity; label: string }[] ).map( ( item ) => (
+          <Chip
+            key={item.id}
+            label={item.label}
+            selected={contentDensity === item.id}
+            onPress={() => void setContentDensity( item.id, userId )}
+            style={styles.flexChip}
+          />
+        ) )}
+      </View>
+
+      {/* Language & Time Format */}
+      <Text style={[ styles.sectionLabel, { color: colors.textSecondary } ]}>LANGUAGE & TIME FORMAT</Text>
+      <View style={styles.rowWrap}>
+        <Chip label="English" selected={locale === 'en'} onPress={() => void setLocalePreference( 'en', userId )} />
+        <Chip label="हिन्दी (Hindi)" selected={locale === 'hi'} onPress={() => void setLocalePreference( 'hi', userId )} />
+        <Chip label="System Time" selected={timeFormat === 'system'} onPress={() => void setTimeFormat( 'system', userId )} />
+        <Chip label="12h" selected={timeFormat === '12h'} onPress={() => void setTimeFormat( '12h', userId )} />
+        <Chip label="24h" selected={timeFormat === '24h'} onPress={() => void setTimeFormat( '24h', userId )} />
       </View>
 
       {/* Timer Appearance & Focus Background */}

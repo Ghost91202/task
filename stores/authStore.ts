@@ -8,6 +8,7 @@ import { hasGuestData, importGuestHistory } from '../database/localDb';
 import { syncPendingChanges } from '../services/supabase/syncService';
 import { syncManager } from '../services/sync/syncManager';
 import { realtimeSync } from '../services/supabase/realtimeSync';
+import { clearAccountCache } from '../utils/queryCache';
 
 let authSubscription: { unsubscribe: () => void } | null = null;
 let authLoadVersion = 0;
@@ -70,14 +71,15 @@ export const useAuthStore = create<AuthState>( ( set, get ) => ( {
       if ( isSupabaseConfigured ) {
         const { data: { session }, error } = await supabase.auth.getSession();
         if ( error ) throw error;
-        if ( session?.user ) {
+        if ( !guest && session?.user ) {
           user = await profileRepository.getOrCreate( session.user );
           isGuest = false;
         }
 
         if ( !authSubscription ) {
           const { data: { subscription } } = supabase.auth.onAuthStateChange( ( event, session ) => {
-            if ( !session?.user && event === 'INITIAL_SESSION' ) return;
+            // initializeAuth restores the initial session. Explicit sign-in leaves guest mode.
+            if ( event === 'INITIAL_SESSION' || get().isGuest ) return;
             const loadVersion = ++authLoadVersion;
             if ( !session?.user ) {
               set( { status: 'UNAUTHENTICATED', authError: null, user: null, isGuest: false, isLoading: false } );
@@ -194,20 +196,29 @@ export const useAuthStore = create<AuthState>( ( set, get ) => ( {
   },
 
   signOut: async () => {
+    const currentUserId = get().user?.id;
+    if (currentUserId) {
+      void import('../utils/pushNotifications')
+        .then( module => module.deactivatePushDevice(currentUserId))
+        .catch(() => {});
+    }
     realtimeSync.unsubscribe();
     syncManager.stopAutoSync();
+    clearAccountCache();
     if ( isSupabaseConfigured ) {
       const { error } = await supabase.auth.signOut();
       if ( error ) throw error;
     }
     await storage.setGuestMode( false );
-    const [ { useStudyStore }, { useSubjectStore }, { useTimerStore } ] = await Promise.all( [
+    const [ { useStudyStore }, { useSubjectStore }, { useTimerStore }, { useNotificationStore } ] = await Promise.all( [
       import( './studyStore' ),
       import( './subjectStore' ),
       import( './timerStore' ),
+      import( './notificationStore' ),
     ] );
     useStudyStore.getState().reset();
     useSubjectStore.getState().clearSubjects();
+    useNotificationStore.getState().reset();
     await useTimerStore.getState().resetTimer();
     authLoadVersion++;
     set( { status: 'UNAUTHENTICATED', authError: null, user: null, isGuest: false, isLoading: false } );

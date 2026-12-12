@@ -10,11 +10,17 @@ import { Shadows } from '../../theme/shadows';
 
 export type ToastVariant = 'info' | 'success' | 'warning' | 'error';
 
+export interface ToastAction {
+  label: string;
+  onPress: () => void | Promise<void>;
+}
+
 interface ToastState {
   visible: boolean;
   message: string;
   variant: ToastVariant;
-  show: ( message: string, variant?: ToastVariant, durationMs?: number ) => void;
+  action: ToastAction | null;
+  show: ( message: string, variant?: ToastVariant, durationMs?: number, action?: ToastAction ) => void;
   hide: () => void;
 }
 
@@ -24,21 +30,23 @@ export const useToastStore = create<ToastState>( ( set ) => ( {
   visible: false,
   message: '',
   variant: 'info',
-  show: ( message, variant = 'info', durationMs = 3000 ) => {
+  action: null,
+  show: ( message, variant = 'info', durationMs = 3500, action ) => {
     if ( toastTimer ) clearTimeout( toastTimer );
-    set( { visible: true, message, variant } );
+    const effectiveDuration = action ? Math.max( durationMs, 5000 ) : durationMs;
+    set( { visible: true, message, variant, action: action ?? null } );
     toastTimer = setTimeout( () => {
-      set( { visible: false } );
-    }, durationMs );
+      set( { visible: false, action: null } );
+    }, effectiveDuration );
   },
   hide: () => {
     if ( toastTimer ) clearTimeout( toastTimer );
-    set( { visible: false } );
+    set( { visible: false, action: null } );
   },
 } ) );
 
 export const ToastHost: React.FC = () => {
-  const { visible, message, variant, hide } = useToastStore();
+  const { visible, message, variant, action, hide } = useToastStore();
   const { colors } = useSettingsStore();
 
   useEffect( () => () => {
@@ -65,9 +73,7 @@ export const ToastHost: React.FC = () => {
 
   return (
     <View style={styles.wrapper} pointerEvents="box-none">
-      <TouchableOpacity
-        activeOpacity={0.9}
-        onPress={hide}
+      <View
         accessibilityRole="alert"
         style={[
           styles.toast,
@@ -79,11 +85,35 @@ export const ToastHost: React.FC = () => {
           Shadows.lg,
         ]}
       >
-        <Ionicons name={iconName} size={20} color={tintColor} />
-        <Text style={[ styles.message, { color: colors.text } ]} numberOfLines={3}>
-          {message}
-        </Text>
-      </TouchableOpacity>
+        <TouchableOpacity
+          activeOpacity={0.9}
+          onPress={hide}
+          style={styles.messageBtn}
+          accessibilityRole="button"
+          accessibilityLabel={message}
+        >
+          <Ionicons name={iconName} size={20} color={tintColor} />
+          <Text style={[ styles.message, { color: colors.text } ]} numberOfLines={3}>
+            {message}
+          </Text>
+        </TouchableOpacity>
+        {action ? (
+          <TouchableOpacity
+            onPress={() => {
+              const fn = action.onPress;
+              hide();
+              void fn();
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={action.label}
+            style={[ styles.actionBtn, { backgroundColor: colors.accentLight } ]}
+          >
+            <Text style={[ styles.actionLabel, { color: colors.accent } ]}>
+              {action.label}
+            </Text>
+          </TouchableOpacity>
+        ) : null}
+      </View>
     </View>
   );
 };
@@ -104,14 +134,33 @@ const styles = StyleSheet.create( {
     alignItems: 'center',
     gap: Spacing.sm,
     paddingHorizontal: Spacing.base,
-    paddingVertical: Spacing.md,
+    paddingVertical: Spacing.sm,
     borderRadius: BorderRadius.lg,
     borderWidth: 1,
+    minHeight: 48,
+  },
+  messageBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    paddingVertical: 4,
   },
   message: {
     flex: 1,
     fontSize: Typography.fontSize.xs,
     fontWeight: '600',
     lineHeight: 18,
+  },
+  actionBtn: {
+    paddingHorizontal: Spacing.md,
+    minHeight: 36,
+    borderRadius: BorderRadius.full,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  actionLabel: {
+    fontSize: Typography.fontSize.xs,
+    fontWeight: '700',
   },
 } );

@@ -1,5 +1,7 @@
 import { isSupabaseConfigured, supabase } from '../services/supabase/client';
+import { isUuid } from '../utils/idUtils';
 import { validateUsernameFormat } from '../utils/usernameUtils';
+import { fetchWithCache, invalidateCachePrefix } from '../utils/queryCache';
 import type {
   ConnectionSummary,
   EditableSocialProfile,
@@ -8,6 +10,7 @@ import type {
   PublicProfileData,
   UserPrivacySettings,
   UserSearchResult,
+  StudyBuddyMatch,
 } from '../types/social';
 
 export function defaultVisibilitySettings( userId: string ): ProfileVisibilitySettings {
@@ -49,7 +52,7 @@ export const socialProfileRepository = {
       return { valid: false, available: false, reason: check.reason ?? 'Invalid username.' };
     }
     if ( !isSupabaseConfigured ) {
-      return { valid: true, available: true, reason: 'Valid format (offline check)' };
+      return { valid: true, available: false, reason: 'Connect to check availability.' };
     }
     const { data, error } = await supabase.rpc( 'check_username_availability', { p_username: check.normalized } );
     if ( error ) {
@@ -73,21 +76,41 @@ export const socialProfileRepository = {
   },
 
   async searchUsers( query: string ): Promise<UserSearchResult[]> {
-    const clean = query.trim().replace( /^@+/, '' );
+    const link = query.trim().match(/^(?:https?:\/\/[^/]+\/u\/|focus:\/\/u\/)([a-z0-9._]+)\/?$/i);
+    const clean = (link?.[1] ?? query.trim()).replace( /^@+/, '' );
     if ( clean.length < 2 || !isSupabaseConfigured ) return [];
     const { data, error } = await supabase.rpc( 'search_discoverable_users', { p_query: clean, p_limit: 20 } );
     if ( error ) throw new Error( error.message );
     return ( data as UserSearchResult[] ) ?? [];
   },
 
-  async getPublicProfile( params: { userId?: string; username?: string } ): Promise<PublicProfileData | null> {
+  async getPublicProfile( params: {
+    userId?: string;
+    username?: string;
+    preview?: boolean;
+    viewerId?: string;
+    force?: boolean;
+  } ): Promise<PublicProfileData | null> {
     if ( !isSupabaseConfigured ) return null;
-    const { data, error } = await supabase.rpc( 'get_public_profile', {
-      p_target_id: params.userId ?? null,
-      p_username: params.username ?? null,
+    const key = `${ params.preview ? 'preview' : 'view' }:${ params.userId ?? '' }:${ params.username ?? '' }`;
+    const { data } = await fetchWithCache( {
+      userId: params.viewerId || 'anon_viewer',
+      namespace: 'public_profile',
+      paramsKey: key,
+      staleTimeMs: 5 * 60 * 1000,
+      force: params.force,
+      fetcher: async () => {
+        const { data: res, error } = params.preview
+          ? await supabase.rpc( 'preview_my_profile' )
+          : await supabase.rpc( 'get_public_profile', {
+              p_target_id: params.userId ?? null,
+              p_username: params.username ?? null,
+            } );
+        if ( error ) throw new Error( error.message );
+        return ( res as PublicProfileData ) ?? null;
+      },
     } );
-    if ( error ) throw new Error( error.message );
-    return ( data as PublicProfileData ) ?? null;
+    return data;
   },
 
   async getOwnEditableProfile( userId: string ): Promise<EditableSocialProfile> {
@@ -128,6 +151,7 @@ export const socialProfileRepository = {
       avatar_url: ( p.avatar_url as string | null ) ?? null,
       cover_url: ( p.cover_url as string | null ) ?? null,
       is_private: Boolean( p.is_private ),
+      study_buddy_opt_in: p.study_buddy_opt_in as boolean | undefined,
       is_discoverable: p.is_discoverable === undefined ? true : Boolean( p.is_discoverable ),
       leaderboard_opt_in: Boolean( p.leaderboard_opt_in ),
       location_opt_in: Boolean( p.location_opt_in ),
@@ -151,6 +175,7 @@ export const socialProfileRepository = {
         cover_url: data.cover_url,
         is_private: data.is_private,
         is_discoverable: data.is_discoverable,
+        study_buddy_opt_in: data.study_buddy_opt_in,
         leaderboard_opt_in: data.leaderboard_opt_in,
         location_opt_in: data.location_opt_in,
         updated_at: new Date().toISOString(),
@@ -167,46 +192,66 @@ export const socialProfileRepository = {
       .from( 'user_privacy_settings' )
       .upsert( { ...data.privacy, user_id: userId, updated_at: new Date().toISOString() }, { onConflict: 'user_id' } );
     if ( privError ) throw new Error( privError.message );
+    invalidateCachePrefix( userId, 'public_profile' );
   },
 
-  async followOrRequest( targetId: string ): Promise<'following' | 'requested'> {
+  async followOrRequest( targetId: string, actorId = '' ): Promise<'following' | 'requested'> {
     const { data, error } = await supabase.rpc( 'send_follow_action', { p_target_id: targetId } );
     if ( error ) throw new Error( error.message );
+    if ( actorId ) {
+      invalidateCachePrefix( actorId, 'connections' );
+      invalidateCachePrefix( actorId, 'public_profile' );
+    }
     return data === 'requested' ? 'requested' : 'following';
   },
 
   async unfollow( userId: string, targetId: string ): Promise<void> {
     const { error } = await supabase.from( 'follows' ).delete().eq( 'follower_id', userId ).eq( 'following_id', targetId );
     if ( error ) throw new Error( error.message );
+    invalidateCachePrefix( userId, 'connections' );
+    invalidateCachePrefix( userId, 'public_profile' );
   },
 
-  async respondFollowRequest( requestId: string, accept: boolean ): Promise<void> {
+  async respondFollowRequest( requestId: string, accept: boolean, actorId = '' ): Promise<void> {
     const { error } = await supabase.rpc( 'respond_follow_request', { p_request_id: requestId, p_accept: accept } );
     if ( error ) throw new Error( error.message );
+    if ( actorId ) {
+      invalidateCachePrefix( actorId, 'connections' );
+      invalidateCachePrefix( actorId, 'notifications' );
+    }
   },
 
-  async sendFriendRequest( userId: string, targetId: string ): Promise<void> {
-    const { error } = await supabase.from( 'friend_requests' ).upsert(
-      { requester_id: userId, target_id: targetId, status: 'pending', updated_at: new Date().toISOString() },
-      { onConflict: 'requester_id,target_id' }
-    );
+  async sendFriendRequest( targetId: string, actorId = '' ): Promise<void> {
+    const { error } = await supabase.rpc('send_friend_request', { p_target: targetId });
     if ( error ) throw new Error( error.message );
+    if ( actorId ) invalidateCachePrefix( actorId, 'connections' );
   },
 
-  async respondFriendRequest( requestId: string, accept: boolean ): Promise<void> {
+  async respondFriendRequest( requestId: string, accept: boolean, actorId = '' ): Promise<void> {
     const { error } = await supabase.rpc( 'respond_friend_request', { p_request_id: requestId, p_accept: accept } );
     if ( error ) throw new Error( error.message );
+    if ( actorId ) {
+      invalidateCachePrefix( actorId, 'connections' );
+      invalidateCachePrefix( actorId, 'notifications' );
+    }
   },
 
   async removeFriend( userId: string, friendId: string ): Promise<void> {
     const [ a, b ] = userId < friendId ? [ userId, friendId ] : [ friendId, userId ];
     const { error } = await supabase.from( 'friendships' ).delete().eq( 'user_a', a ).eq( 'user_b', b );
     if ( error ) throw new Error( error.message );
+    invalidateCachePrefix( userId, 'connections' );
+    invalidateCachePrefix( userId, 'public_profile' );
   },
 
-  async blockUser( targetId: string ): Promise<void> {
+  async blockUser( targetId: string, actorId = '' ): Promise<void> {
     const { error } = await supabase.rpc( 'block_user', { p_target_id: targetId } );
     if ( error ) throw new Error( error.message );
+    if ( actorId ) {
+      invalidateCachePrefix( actorId, 'connections' );
+      invalidateCachePrefix( actorId, 'public_profile' );
+      invalidateCachePrefix( actorId, 'feed' );
+    }
   },
 
   async unblockUser( userId: string, targetId: string ): Promise<void> {
@@ -224,7 +269,7 @@ export const socialProfileRepository = {
     if ( error ) throw new Error( error.message );
   },
 
-  async getConnectionsOverview( userId: string ): Promise<{
+  async getConnectionsOverview( userId: string, force = false ): Promise<{
     followers: ConnectionSummary[];
     following: ConnectionSummary[];
     friends: ConnectionSummary[];
@@ -235,54 +280,70 @@ export const socialProfileRepository = {
     if ( !isSupabaseConfigured ) {
       return { followers: [], following: [], friends: [], followRequests: [], friendRequests: [], blocked: [] };
     }
-    const [ flwers, flwing, frnds, flwReqs, frndReqs, blks ] = await Promise.all( [
-      supabase.from( 'follows' ).select( 'follower_id' ).eq( 'following_id', userId ),
-      supabase.from( 'follows' ).select( 'following_id' ).eq( 'follower_id', userId ),
-      supabase.from( 'friendships' ).select( 'user_a, user_b' ).or( `user_a.eq.${ userId },user_b.eq.${ userId }` ),
-      supabase.from( 'follow_requests' ).select( '*' ).eq( 'target_id', userId ).eq( 'status', 'pending' ),
-      supabase.from( 'friend_requests' ).select( '*' ).eq( 'target_id', userId ).eq( 'status', 'pending' ),
-      supabase.from( 'user_blocks' ).select( 'blocked_id' ).eq( 'blocker_id', userId ),
-    ] );
+    const { data } = await fetchWithCache( {
+      userId,
+      namespace: 'connections',
+      staleTimeMs: 2 * 60 * 1000,
+      force,
+      fetcher: async () => {
+        const [ flwers, flwing, frnds, flwReqs, frndReqs, blks ] = await Promise.all( [
+          supabase.from( 'follows' ).select( 'follower_id' ).eq( 'following_id', userId ),
+          supabase.from( 'follows' ).select( 'following_id' ).eq( 'follower_id', userId ),
+          supabase.from( 'friendships' ).select( 'user_a, user_b' ).or( `user_a.eq.${ userId },user_b.eq.${ userId }` ),
+          supabase.from( 'follow_requests' ).select( '*' ).eq( 'target_id', userId ).eq( 'status', 'pending' ),
+          supabase.from( 'friend_requests' ).select( '*' ).eq( 'target_id', userId ).eq( 'status', 'pending' ),
+          supabase.from( 'user_blocks' ).select( 'blocked_id' ).eq( 'blocker_id', userId ),
+        ] );
 
-    const followerIds = ( flwers.data ?? [] ).map( ( r: { follower_id: string } ) => r.follower_id );
-    const followingIds = ( flwing.data ?? [] ).map( ( r: { following_id: string } ) => r.following_id );
-    const friendIds = ( frnds.data ?? [] ).map( ( r: { user_a: string; user_b: string } ) =>
-      r.user_a === userId ? r.user_b : r.user_a
-    );
-    const blockedIds = ( blks.data ?? [] ).map( ( r: { blocked_id: string } ) => r.blocked_id );
-    const flwReqRows = ( flwReqs.data ?? [] ) as PendingSocialRequest[];
-    const frndReqRows = ( frndReqs.data ?? [] ) as PendingSocialRequest[];
+        const followerIds = ( flwers.data ?? [] ).map( ( r: { follower_id: string } ) => r.follower_id );
+        const followingIds = ( flwing.data ?? [] ).map( ( r: { following_id: string } ) => r.following_id );
+        const friendIds = ( frnds.data ?? [] ).map( ( r: { user_a: string; user_b: string } ) =>
+          r.user_a === userId ? r.user_b : r.user_a
+        );
+        const blockedIds = ( blks.data ?? [] ).map( ( r: { blocked_id: string } ) => r.blocked_id );
+        const flwReqRows = ( flwReqs.data ?? [] ) as PendingSocialRequest[];
+        const frndReqRows = ( frndReqs.data ?? [] ) as PendingSocialRequest[];
 
-    const allIds = Array.from( new Set( [
-      ...followerIds,
-      ...followingIds,
-      ...friendIds,
-      ...blockedIds,
-      ...flwReqRows.map( ( r ) => r.requester_id ),
-      ...frndReqRows.map( ( r ) => r.requester_id ),
-    ] ) );
+        const allIds = Array.from( new Set( [
+          ...followerIds,
+          ...followingIds,
+          ...friendIds,
+          ...blockedIds,
+          ...flwReqRows.map( ( r ) => r.requester_id ),
+          ...frndReqRows.map( ( r ) => r.requester_id ),
+        ] ) );
 
-    const profileMap = new Map<string, ConnectionSummary>();
-    if ( allIds.length > 0 ) {
-      const { data: profs } = await supabase
-        .from( 'profiles' )
-        .select( 'id, username, display_name, avatar_url' )
-        .in( 'id', allIds );
-      for ( const row of ( profs ?? [] ) as ConnectionSummary[] ) {
-        profileMap.set( row.id, row );
-      }
-    }
+        const profileMap = new Map<string, ConnectionSummary>();
+        if ( allIds.length > 0 ) {
+          const { data: profs } = await supabase
+            .from( 'profiles' )
+            .select( 'id, username, display_name, avatar_url' )
+            .in( 'id', allIds );
+          for ( const row of ( profs ?? [] ) as ConnectionSummary[] ) {
+            profileMap.set( row.id, row );
+          }
+        }
 
-    const toSummaries = ( ids: string[] ): ConnectionSummary[] =>
-      ids.map( ( id ) => profileMap.get( id ) ?? { id, username: null, display_name: 'Student', avatar_url: null } );
+        const toSummaries = ( ids: string[] ): ConnectionSummary[] =>
+          ids.map( ( id ) => profileMap.get( id ) ?? { id, username: null, display_name: 'Student', avatar_url: null } );
 
-    return {
-      followers: toSummaries( followerIds ),
-      following: toSummaries( followingIds ),
-      friends: toSummaries( friendIds ),
-      blocked: toSummaries( blockedIds ),
-      followRequests: flwReqRows.map( ( r ) => ( { ...r, requester: profileMap.get( r.requester_id ) } ) ),
-      friendRequests: frndReqRows.map( ( r ) => ( { ...r, requester: profileMap.get( r.requester_id ) } ) ),
-    };
+        return {
+          followers: toSummaries( followerIds ),
+          following: toSummaries( followingIds ),
+          friends: toSummaries( friendIds ),
+          blocked: toSummaries( blockedIds ),
+          followRequests: flwReqRows.map( ( r ) => ( { ...r, requester: profileMap.get( r.requester_id ) } ) ),
+          friendRequests: frndReqRows.map( ( r ) => ( { ...r, requester: profileMap.get( r.requester_id ) } ) ),
+        };
+      },
+    } );
+    return data;
+  },
+
+  async getStudyBuddyMatches( userId: string ): Promise<StudyBuddyMatch[]> {
+    if ( !isSupabaseConfigured || !isUuid( userId ) ) return [];
+    const { data, error } = await supabase.rpc( 'list_study_buddy_matches' );
+    if ( error ) throw error;
+    return data ?? [];
   },
 };

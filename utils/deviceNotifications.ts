@@ -1,23 +1,158 @@
-import { Platform } from 'react-native';
+import { Linking, Platform } from 'react-native';
+
+export const FOCUS_SESSION_CATEGORY_ID = 'focus_active_session';
+export const ALARM_CATEGORY_ID = '7ask_study_alarm';
+export const TASK_REMINDER_CATEGORY_ID = '7ask_task_reminder';
+export const HABIT_REMINDER_CATEGORY_ID = '7ask_habit_reminder';
 
 export async function configureNotifications() {
-  if (Platform.OS === 'web') return;
-  const notifications = await import('expo-notifications');
-  notifications.setNotificationHandler({
-    handleNotification: async () => ({
-      shouldShowBanner: true, shouldShowList: true, shouldPlaySound: true, shouldSetBadge: false,
-    }),
-  });
-  if (Platform.OS === 'android') {
-    await notifications.setNotificationChannelAsync('default', {
-      name: 'Study reminders', importance: notifications.AndroidImportance.HIGH,
-    });
+  if ( Platform.OS === 'web' ) return;
+  const notifications = await import( 'expo-notifications' );
+  notifications.setNotificationHandler( {
+    handleNotification: async () => ( {
+      shouldShowBanner: true,
+      shouldShowList: true,
+      shouldPlaySound: true,
+      shouldSetBadge: false,
+    } ),
+  } );
+
+  if ( Platform.OS === 'android' ) {
+    await notifications.setNotificationChannelAsync( 'default', {
+      name: 'Study alerts & social',
+      importance: notifications.AndroidImportance.HIGH,
+    } );
+    await notifications.setNotificationChannelAsync( 'reminders', {
+      name: 'Tasks, exams & study reminders',
+      importance: notifications.AndroidImportance.HIGH,
+      sound: 'default',
+      vibrationPattern: [ 0, 220, 140, 220 ],
+      enableVibrate: true,
+    } );
+    await notifications.setNotificationChannelAsync( 'focus_timer', {
+      name: 'Active focus timer',
+      importance: notifications.AndroidImportance.LOW,
+    } );
+    await notifications.setNotificationChannelAsync( 'alarms', {
+      name: 'Study alarms',
+      importance: notifications.AndroidImportance.MAX,
+      sound: 'default',
+      vibrationPattern: [ 0, 320, 200, 320 ],
+      enableVibrate: true,
+      lockscreenVisibility: notifications.AndroidNotificationVisibility.PUBLIC,
+    } );
   }
+
+  await notifications.setNotificationCategoryAsync( ALARM_CATEGORY_ID, [
+    {
+      identifier: 'snooze_alarm',
+      buttonTitle: 'Snooze',
+      options: { opensAppToForeground: false },
+    },
+    {
+      identifier: 'dismiss_alarm',
+      buttonTitle: 'Dismiss',
+      options: { opensAppToForeground: false },
+    },
+    {
+      identifier: 'start_focus_from_reminder',
+      buttonTitle: 'Start Focus',
+      options: { opensAppToForeground: true },
+    },
+  ] ).catch( () => { } );
+
+  await notifications.setNotificationCategoryAsync( TASK_REMINDER_CATEGORY_ID, [
+    {
+      identifier: 'mark_task_complete',
+      buttonTitle: 'Mark done',
+      options: { opensAppToForeground: false },
+    },
+    {
+      identifier: 'start_focus_from_reminder',
+      buttonTitle: 'Start Focus',
+      options: { opensAppToForeground: true },
+    },
+    {
+      identifier: 'snooze_alarm',
+      buttonTitle: 'Snooze',
+      options: { opensAppToForeground: false },
+    },
+  ] ).catch( () => { } );
+
+  await notifications.setNotificationCategoryAsync( HABIT_REMINDER_CATEGORY_ID, [
+    {
+      identifier: 'mark_habit_complete',
+      buttonTitle: 'Complete',
+      options: { opensAppToForeground: false },
+    },
+    {
+      identifier: 'snooze_alarm',
+      buttonTitle: 'Snooze',
+      options: { opensAppToForeground: false },
+    },
+  ] ).catch( () => { } );
+
+  await notifications.setNotificationCategoryAsync( FOCUS_SESSION_CATEGORY_ID, [
+    {
+      identifier: 'pause_focus',
+      buttonTitle: 'Pause',
+      options: { opensAppToForeground: false },
+    },
+    {
+      identifier: 'resume_focus',
+      buttonTitle: 'Resume',
+      options: { opensAppToForeground: false },
+    },
+    {
+      identifier: 'open_focus',
+      buttonTitle: 'Open timer',
+      options: { opensAppToForeground: true },
+    },
+  ] ).catch( () => { } );
 }
 
 export async function requestStudyNotifications() {
-  if (Platform.OS === 'web') return false;
+  if ( Platform.OS === 'web' ) return false;
   await configureNotifications();
-  const notifications = await import('expo-notifications');
-  return (await notifications.requestPermissionsAsync()).granted;
+  const notifications = await import( 'expo-notifications' );
+  return ( await notifications.requestPermissionsAsync() ).granted;
+}
+
+export interface NotificationSystemStatus {
+  platform: 'android' | 'ios' | 'web';
+  notificationsGranted: boolean;
+  canAskAgain: boolean;
+  androidApiLevel: number | null;
+  exactAlarmGuidance: string;
+}
+
+export async function getNotificationSystemStatus(): Promise<NotificationSystemStatus> {
+  if ( Platform.OS === 'web' ) {
+    return {
+      platform: 'web',
+      notificationsGranted: false,
+      canAskAgain: false,
+      androidApiLevel: null,
+      exactAlarmGuidance: 'Local alarms and OS notification channels run on Android/iOS builds.',
+    };
+  }
+  const notifications = await import( 'expo-notifications' );
+  const perm = await notifications.getPermissionsAsync();
+  const api = Platform.OS === 'android' && typeof Platform.Version === 'number' ? Platform.Version : null;
+  const exactAlarmGuidance = api !== null && api >= 31
+    ? 'On Android 12+, system battery optimization or Alarms & Reminders restrictions can delay alarms if the app is force-stopped. Keep battery unrestricted for reliable delivery.'
+    : 'Notifications follow device battery and Do Not Disturb settings.';
+  return {
+    platform: Platform.OS === 'android' ? 'android' : 'ios',
+    notificationsGranted: perm.granted,
+    canAskAgain: perm.canAskAgain,
+    androidApiLevel: api,
+    exactAlarmGuidance,
+  };
+}
+
+export async function openSystemNotificationSettings(): Promise<void> {
+  try {
+    await Linking.openSettings();
+  } catch { }
 }

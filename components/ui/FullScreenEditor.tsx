@@ -67,10 +67,11 @@ export const FullScreenEditor: React.FC<FullScreenEditorProps> = ( {
       </View>
 
       <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={styles.flex}
       >
         <ScrollView
+          style={styles.scroll}
           contentContainerStyle={styles.content}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
@@ -97,7 +98,8 @@ export const FullScreenEditor: React.FC<FullScreenEditorProps> = ( {
 
 const styles = StyleSheet.create( {
   container: { flex: 1 },
-  flex: { flex: 1 },
+  flex: { flex: 1, width: '100%' },
+  scroll: { flex: 1, width: '100%' },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -113,10 +115,12 @@ const styles = StyleSheet.create( {
     alignItems: 'center',
     justifyContent: 'center',
   },
-  titleWrap: { flex: 1 },
+  titleWrap: { flex: 1, minWidth: 0 },
   title: { fontSize: Typography.fontSize.md, fontWeight: '700' },
   subtitle: { fontSize: Typography.fontSize.xs, marginTop: 1 },
   content: {
+    width: '100%',
+    maxWidth: '100%',
     padding: Spacing.lg,
     gap: Spacing.md,
     paddingBottom: Spacing[ '4xl' ],

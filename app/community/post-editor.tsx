@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Image, Platform, StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { AppText as Text } from '../../components/ui/AppText';
 import { Button } from '../../components/ui/Button';
@@ -12,6 +12,7 @@ import { achievementRepository } from '../../repositories/achievementRepository'
 import { communityRepository } from '../../repositories/communityRepository';
 import { useAuthStore } from '../../stores/authStore';
 import { useSettingsStore } from '../../stores/settingsStore';
+import { clearDraft, loadDraft, saveDraft } from '../../utils/draftStorage';
 import { Spacing } from '../../theme/spacing';
 import { Typography } from '../../theme/typography';
 import type { PostType, PostVisibility, StudyGroup } from '../../types/social';
@@ -24,12 +25,43 @@ export default function PostEditorScreen() {
   const [ postType, setPostType ] = useState<PostType>( 'thought' );
   const [ title, setTitle ] = useState( '' );
   const [ content, setContent ] = useState( '' );
+  const [ mediaUrl, setMediaUrl ] = useState( '' );
+  const [ uploadingMedia, setUploadingMedia ] = useState( false );
   const [ visibility, setVisibility ] = useState<PostVisibility>( 'public' );
   const [ groups, setGroups ] = useState<StudyGroup[]>( [] );
   const [ groupId, setGroupId ] = useState<string | null>( null );
   const [ earnedAchIds, setEarnedAchIds ] = useState<string[]>( [] );
   const [ selectedAchId, setSelectedAchId ] = useState<string | null>( null );
   const [ saving, setSaving ] = useState( false );
+  const [ draftRestored, setDraftRestored ] = useState( false );
+  const draftOwner = user?.id || 'guest_user';
+
+  useEffect( () => {
+    let active = true;
+    void loadDraft<{ postType?: PostType; title?: string; content?: string; visibility?: PostVisibility }>(
+      'community_post',
+      draftOwner,
+      'new'
+    ).then( ( draft ) => {
+      if ( !active || !draft ) return;
+      if ( draft.title || draft.content ) {
+        if ( draft.postType ) setPostType( draft.postType );
+        if ( draft.title ) setTitle( draft.title );
+        if ( draft.content ) setContent( draft.content );
+        if ( draft.visibility ) setVisibility( draft.visibility );
+        setDraftRestored( true );
+      }
+    } );
+    return () => { active = false; };
+  }, [ draftOwner ] );
+
+  useEffect( () => {
+    if ( !title.trim() && !content.trim() ) return;
+    const t = setTimeout( () => {
+      void saveDraft( 'community_post', draftOwner, 'new', { postType, title, content, visibility } );
+    }, 450 );
+    return () => clearTimeout( t );
+  }, [ content, draftOwner, postType, title, visibility ] );
 
   useEffect( () => {
     if ( isGuest || !user?.id ) return;
@@ -65,10 +97,12 @@ export default function PostEditorScreen() {
         postType,
         title: title.trim() || null,
         content: content.trim(),
+        mediaUrl: mediaUrl.trim() || null,
         visibility,
         groupId,
         metadata: selectedAchId ? { achievement_id: selectedAchId } : {},
       } );
+      await clearDraft( 'community_post', draftOwner, 'new' );
       useToastStore.getState().show( 'Shared to community feed!', 'success' );
       router.back();
     } catch ( error ) {
@@ -86,9 +120,12 @@ export default function PostEditorScreen() {
   return (
     <FullScreenEditor
       title="Share Study Update"
-      subtitle="Intentional sharing · private data stays private"
+      subtitle={draftRestored ? 'Restored unsaved draft' : 'Intentional sharing · private data stays private'}
       primaryLabel="Publish"
-      onBack={() => router.back()}
+      onBack={() => {
+        void clearDraft( 'community_post', draftOwner, 'new' );
+        router.back();
+      }}
       onPrimaryAction={handlePublish}
       hasUnsavedChanges={Boolean( content.trim() )}
       saving={saving}
@@ -155,6 +192,62 @@ export default function PostEditorScreen() {
         maxLength={5000}
       />
 
+      <TextInputField
+        label="Image attachment URL (optional, https://)"
+        value={mediaUrl}
+        onChangeText={setMediaUrl}
+        placeholder="https://… (study diagram, flashcard notes, desk snapshot)"
+        autoCapitalize="none"
+        autoCorrect={false}
+      />
+
+      {Platform.OS === 'web' && user?.id && !isGuest && (
+        <Button
+          title={uploadingMedia ? 'Uploading image…' : 'Upload image from device'}
+          variant="outline"
+          size="sm"
+          loading={uploadingMedia}
+          onPress={() => {
+            if ( typeof document === 'undefined' ) return;
+            const input = document.createElement( 'input' );
+            input.type = 'file';
+            input.accept = 'image/jpeg,image/png,image/webp';
+            input.onchange = async () => {
+              const file = input.files?.[ 0 ];
+              if ( !file ) return;
+              setUploadingMedia( true );
+              try {
+                const ext = file.name.split( '.' ).pop() || 'jpg';
+                const uploadedUrl = await communityRepository.uploadPostMedia(
+                  user.id,
+                  file,
+                  ext,
+                  file.type || 'image/jpeg'
+                );
+                setMediaUrl( uploadedUrl );
+                useToastStore.getState().show( 'Image attached!', 'success' );
+              } catch ( err ) {
+                useToastStore.getState().show(
+                  err instanceof Error ? err.message : 'Unable to upload image.',
+                  'error'
+                );
+              } finally {
+                setUploadingMedia( false );
+              }
+            };
+            input.click();
+          }}
+        />
+      )}
+
+      {mediaUrl.trim().startsWith( 'https://' ) && (
+        <Image
+          source={{ uri: mediaUrl.trim() }}
+          style={[ styles.previewImage, { borderColor: colors.borderSubtle } ]}
+          resizeMode="cover"
+        />
+      )}
+
       <View style={styles.section}>
         <Text style={[ styles.label, { color: colors.textSecondary } ]}>AUDIENCE VISIBILITY</Text>
         <View style={styles.chipWrap}>
@@ -207,4 +300,5 @@ const styles = StyleSheet.create( {
   chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.xs },
   hint: { fontSize: Typography.fontSize.xs, lineHeight: 18 },
   textarea: { minHeight: 180 },
+  previewImage: { width: '100%', height: 180, borderRadius: 12, borderWidth: 1 },
 } );

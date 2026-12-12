@@ -123,6 +123,11 @@ export const habitRepository = {
     );
     if ( existing ) {
       await db.runAsync( 'DELETE FROM local_habit_completions WHERE id = ?', [ existing.id ] );
+      if ( completedDate === getCurrentLocalDate() ) {
+        void import( '../utils/learningNotifications' )
+          .then( ( m ) => m.refreshLearningReminders( userId ) )
+          .catch( () => { } );
+      }
       return false;
     }
     const id = Crypto.randomUUID();
@@ -131,6 +136,11 @@ export const habitRepository = {
        VALUES (?, ?, ?, ?, ?)`,
       [ id, userId, habitId, completedDate, new Date().toISOString() ]
     );
+    if ( completedDate === getCurrentLocalDate() ) {
+      void import( '../utils/reminderEngine' )
+        .then( ( m ) => m.cancelLocalReminder( `habit-${ habitId }` ) )
+        .catch( () => { } );
+    }
     return true;
   },
 

@@ -13,38 +13,40 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import Constants from 'expo-constants';
-import { AppText as Text } from '../../components/ui/AppText';
-import { Alert } from '../../utils/appAlert';
-import { StudyReminders, removeReminderChoices } from '../../components/learning/StudyReminders';
-import { AppearanceSheet } from '../../components/settings/AppearanceSheet';
-import { NotificationSettingsSheet } from '../../components/settings/NotificationSettingsSheet';
-import { SubscriptionSheet } from '../../components/settings/SubscriptionSheet';
-import { WellbeingCenterPanel } from '../../components/wellbeing/WellbeingCenterPanel';
-import { BottomSheet } from '../../components/ui/BottomSheet';
-import { Card } from '../../components/ui/Card';
-import { Button } from '../../components/ui/Button';
-import { Chip } from '../../components/ui/Chip';
-import { SettingsRow } from '../../components/ui/SettingsRow';
-import { SyncStatusPill } from '../../components/ui/SyncStatusPill';
-import { useToastStore } from '../../components/ui/Toast';
-import { useAuthStore } from '../../stores/authStore';
-import { clearDisplayPreferences, useSettingsStore } from '../../stores/settingsStore';
-import { SOUND_TRACKS } from '../../constants/focusModes';
-import { SUBSCRIPTION_PLANS } from '../../constants/entitlements';
-import { THEME_PALETTES, type AppearanceMode } from '../../theme/colors';
-import { Typography } from '../../theme/typography';
-import { BorderRadius, Spacing, TouchTarget } from '../../theme/spacing';
-import { sessionRepository } from '../../repositories/sessionRepository';
-import { statsRepository } from '../../repositories/statsRepository';
-import { subjectRepository } from '../../repositories/subjectRepository';
-import { wellbeingRepository } from '../../repositories/wellbeingRepository';
-import { setBlockingRules } from '../../modules/digital-wellbeing';
-import { escapeCsvCell } from '../../utils/reportExport';
-import { clearAccountRecords, getSyncQueueStatus, importGuestHistory, type SyncQueueStatus } from '../../database/localDb';
-import { syncPendingChanges } from '../../services/supabase/syncService';
-import { syncManager } from '../../services/sync/syncManager';
-import { isSupabaseConfigured, supabase } from '../../services/supabase/client';
-import { isPublicSchemaMissing } from '../../services/supabase/schemaStatus';
+import { AppText as Text } from '../components/ui/AppText';
+import { Alert } from '../utils/appAlert';
+import { StudyReminders, removeReminderChoices } from '../components/learning/StudyReminders';
+import { AppearanceSheet } from '../components/settings/AppearanceSheet';
+import { NotificationSettingsSheet } from '../components/settings/NotificationSettingsSheet';
+import { SubscriptionSheet } from '../components/settings/SubscriptionSheet';
+import { WellbeingCenterPanel } from '../components/wellbeing/WellbeingCenterPanel';
+import { ListRow } from '../components/ui/ListRow';
+import { BottomSheet } from '../components/ui/BottomSheet';
+import { Card } from '../components/ui/Card';
+import { Button } from '../components/ui/Button';
+import { Chip } from '../components/ui/Chip';
+import { SettingsRow } from '../components/ui/SettingsRow';
+import { SearchInput } from '../components/ui/SearchInput';
+import { SyncStatusPill } from '../components/ui/SyncStatusPill';
+import { useToastStore } from '../components/ui/Toast';
+import { clearAccountCache } from '../utils/queryCache';
+import { useAuthStore } from '../stores/authStore';
+import { clearDisplayPreferences, useSettingsStore } from '../stores/settingsStore';
+import { SOUND_TRACKS } from '../constants/focusModes';
+import { SUBSCRIPTION_PLANS } from '../constants/entitlements';
+import { Typography } from '../theme/typography';
+import { BorderRadius, Spacing, TouchTarget } from '../theme/spacing';
+import { sessionRepository } from '../repositories/sessionRepository';
+import { statsRepository } from '../repositories/statsRepository';
+import { subjectRepository } from '../repositories/subjectRepository';
+import { wellbeingRepository } from '../repositories/wellbeingRepository';
+import { setBlockingRules } from '../modules/digital-wellbeing';
+import { escapeCsvCell } from '../utils/reportExport';
+import { clearAccountRecords, getSyncQueueStatus, importGuestHistory, type SyncQueueStatus } from '../database/localDb';
+import { syncPendingChanges } from '../services/supabase/syncService';
+import { syncManager } from '../services/sync/syncManager';
+import { isSupabaseConfigured, supabase } from '../services/supabase/client';
+import { isPublicSchemaMissing } from '../services/supabase/schemaStatus';
 
 const FOCUS_DURATION_OPTIONS = [ 20, 25, 30, 45, 50, 60 ];
 const SHORT_BREAK_OPTIONS = [ 5, 10 ];
@@ -55,13 +57,8 @@ export default function SettingsScreen() {
   const router = useRouter();
   const { user, isGuest, signOut, updateDailyGoal } = useAuthStore();
   const {
-    theme,
-    themePalette,
-    appearanceMode,
     reducedMotion,
     colors,
-    hapticsEnabled,
-    notificationsEnabled,
     keepScreenAwake,
     selectedSound,
     isPlayingSound,
@@ -72,18 +69,14 @@ export default function SettingsScreen() {
     autoStartBreaks,
     hideProductivityScore,
     journalLockPin,
-    quietHoursEnabled,
-    quietHoursStart,
-    quietHoursEnd,
-    setAppearanceMode,
-    toggleReducedMotion,
-    toggleHaptics,
+    analyticsConsentEnabled,
     toggleKeepScreenAwake,
     setSelectedSound,
     toggleAudioPlayback,
     updateTimerDefaults,
     setHideProductivityScore,
     setJournalLockPin,
+    setAnalyticsConsentEnabled,
   } = useSettingsStore();
 
   const userId = user?.id || 'guest_user';
@@ -100,11 +93,17 @@ export default function SettingsScreen() {
   const [ privacyModalVisible, setPrivacyModalVisible ] = useState( false );
   const [ termsModalVisible, setTermsModalVisible ] = useState( false );
   const [ aboutModalVisible, setAboutModalVisible ] = useState( false );
+  const [ activeSheet, setActiveSheet ] = useState<'account' | 'focus' | 'data' | 'about' | null>( null );
+  const [ searchOpen, setSearchOpen ] = useState( false );
   const [ pinModalVisible, setPinModalVisible ] = useState( false );
   const [ pinDraft, setPinDraft ] = useState( journalLockPin ?? '' );
   const [ pinError, setPinError ] = useState<string | null>( null );
   const [ accountBusy, setAccountBusy ] = useState( false );
   const [ exportingFormat, setExportingFormat ] = useState<'csv' | 'json' | null>( null );
+  const [ settingsSearch, setSettingsSearch ] = useState( '' );
+  const q = settingsSearch.trim().toLowerCase();
+  const matchesSetting = ( ...keywords: string[] ) =>
+    q.length === 0 || keywords.some( ( kw ) => kw.toLowerCase().includes( q ) );
 
   const [ wellbeingSummary, setWellbeingSummary ] = useState( {
     blockedApps: 0,
@@ -317,7 +316,7 @@ export default function SettingsScreen() {
     if ( accountBusy || !user ) return;
     setAccountBusy( true );
     try {
-      const { useTimerStore } = await import( '../../stores/timerStore' );
+      const { useTimerStore } = await import( '../stores/timerStore' );
       if ( !isGuest ) {
         const { data, error: authError } = await supabase.auth.getUser();
         if ( authError || data.user?.id !== user.id ) throw new Error( 'Sign in again to delete this account.' );
@@ -367,173 +366,252 @@ export default function SettingsScreen() {
             ? `${ syncStatus.pending } changes queued for sync`
             : 'All cloud changes synced';
 
+  const displayName = user?.display_name || 'Guest Scholar';
+  const usernameHandle = isGuest
+    ? 'Guest · offline storage'
+    : user?.username
+      ? `@${ user.username }`
+      : 'Signed-in account';
+
+  const CATEGORY_ROWS: {
+    id: string;
+    title: string;
+    subtitle: string;
+    icon: keyof typeof Ionicons.glyphMap;
+    keywords: string[];
+    onPress: () => void;
+  }[] = [
+    {
+      id: 'account',
+      title: 'Account',
+      subtitle: isGuest ? 'Guest mode, import, sign in' : 'Profile, username, sign out',
+      icon: 'person-outline',
+      keywords: [ 'account', 'profile', 'username', 'goal', 'target', 'sign', 'logout', 'delete' ],
+      onPress: () => setActiveSheet( 'account' ),
+    },
+    {
+      id: 'privacy',
+      title: 'Privacy & safety',
+      subtitle: 'Visibility, blocks, sharing',
+      icon: 'shield-checkmark-outline',
+      keywords: [ 'privacy', 'safety', 'block', 'leaderboard', 'visibility', 'mute' ],
+      onPress: () => router.push( '/privacy' as never ),
+    },
+    {
+      id: 'appearance',
+      title: 'Appearance & motion',
+      subtitle: 'Themes, display, accessibility',
+      icon: 'sunny-outline',
+      keywords: [ 'appearance', 'theme', 'dark', 'light', 'color', 'motion', 'font', 'midnight' ],
+      onPress: () => setAppearanceSheetVisible( true ),
+    },
+    {
+      id: 'focus',
+      title: 'Focus preferences',
+      subtitle: 'Timer, breaks, sounds',
+      icon: 'timer-outline',
+      keywords: [ 'focus', 'timer', 'pomodoro', 'break', 'sound', 'ambient', 'awake', 'duration' ],
+      onPress: () => setActiveSheet( 'focus' ),
+    },
+    {
+      id: 'wellbeing',
+      title: 'Digital wellbeing',
+      subtitle: wellbeingSummary.blockedApps > 0
+        ? `${ wellbeingSummary.blockedApps } rules · ${ wellbeingSummary.activeSchedules } schedules`
+        : 'Limits, restrictions, permissions',
+      icon: 'phone-portrait-outline',
+      keywords: [ 'wellbeing', 'block', 'detox', 'accessibility', 'usage', 'permission', 'lock' ],
+      onPress: () => setWellbeingSheetVisible( true ),
+    },
+    {
+      id: 'notifications',
+      title: 'Notifications & Alarms',
+      subtitle: 'Automatic reminders, custom study alarms & quiet hours',
+      icon: 'notifications-outline',
+      keywords: [ 'notification', 'quiet', 'reminder', 'alarm', 'alert', 'social', 'room', 'snooze' ],
+      onPress: () => router.push( '/notifications-settings' as never ),
+    },
+    {
+      id: 'data',
+      title: 'Data & sync',
+      subtitle: 'Offline data, export, cache',
+      icon: 'cloud-outline',
+      keywords: [ 'data', 'sync', 'cache', 'export', 'csv', 'json', 'pin', 'journal', 'score' ],
+      onPress: () => setActiveSheet( 'data' ),
+    },
+    {
+      id: 'membership',
+      title: 'Membership',
+      subtitle: `${ SUBSCRIPTION_PLANS[ currentTier ].name } and 7ask Plus`,
+      icon: 'ribbon-outline',
+      keywords: [ 'subscription', 'membership', 'plan', 'plus', 'free', 'billing', 'upgrade' ],
+      onPress: () => setSubscriptionSheetVisible( true ),
+    },
+    {
+      id: 'about',
+      title: 'Help & about',
+      subtitle: 'Support, policies, version',
+      icon: 'help-circle-outline',
+      keywords: [ 'help', 'about', 'onboarding', 'guide', 'version', 'policy', 'terms', '7ask' ],
+      onPress: () => setActiveSheet( 'about' ),
+    },
+  ];
+
+  const visibleCategories = CATEGORY_ROWS.filter( ( row ) => matchesSetting( ...row.keywords ) );
+
   return (
-    <SafeAreaView style={[ styles.container, { backgroundColor: colors.background } ]} edges={[ 'top' ]}>
-      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-        {/* Header */}
-        <View style={styles.headerRow}>
-          <View style={{ flex: 1 }}>
-            <Text style={[ styles.title, { color: colors.text } ]}>Profile</Text>
-            <Text style={[ styles.subtitle, { color: colors.textSecondary } ]}>
-              Appearance, timer defaults, privacy, and data
+    <SafeAreaView style={[ styles.container, { backgroundColor: colors.background } ]} edges={[ 'top', 'bottom' ]}>
+      <View style={styles.topHeader}>
+        <TouchableOpacity
+          onPress={() => ( router.canGoBack() ? router.back() : router.replace( '/(tabs)/profile' ) )}
+          accessibilityRole="button"
+          accessibilityLabel="Back to profile"
+          style={styles.headerIconBtn}
+        >
+          <Ionicons name="chevron-back" size={22} color={colors.text} />
+        </TouchableOpacity>
+        <Text style={[ styles.headerTitle, { color: colors.text } ]} numberOfLines={1}>
+          Settings
+        </Text>
+        <TouchableOpacity
+          onPress={() => {
+            if ( searchOpen ) {
+              setSettingsSearch( '' );
+            }
+            setSearchOpen( ( prev ) => !prev );
+          }}
+          accessibilityRole="button"
+          accessibilityLabel={searchOpen ? 'Close settings search' : 'Search settings'}
+          style={styles.headerIconBtn}
+        >
+          <Ionicons name={searchOpen ? 'close' : 'search-outline'} size={20} color={colors.text} />
+        </TouchableOpacity>
+      </View>
+
+      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+        {searchOpen && (
+          <SearchInput
+            value={settingsSearch}
+            onChangeText={setSettingsSearch}
+            placeholder="Filter settings (theme, privacy, quiet hours…)"
+            style={{ marginBottom: Spacing.md }}
+          />
+        )}
+
+        <TouchableOpacity
+          onPress={() => setActiveSheet( 'account' )}
+          accessibilityRole="button"
+          style={styles.flatProfileRow}
+        >
+          <View style={[ styles.avatarCircle, { backgroundColor: colors.accentLight } ]}>
+            <Text style={{ color: colors.accent, fontSize: Typography.fontSize.lg, fontWeight: '700' }}>
+              {displayName.charAt( 0 ).toUpperCase()}
             </Text>
           </View>
-          <SyncStatusPill />
-        </View>
+          <View style={{ flex: 1 }}>
+            <Text style={[ styles.userName, { color: colors.text } ]} numberOfLines={1}>
+              {displayName}
+            </Text>
+            <Text style={[ styles.userBadge, { color: colors.textSecondary } ]} numberOfLines={1}>
+              {usernameHandle}
+            </Text>
+          </View>
+          <Ionicons name="chevron-forward" size={18} color={colors.textTertiary} />
+        </TouchableOpacity>
 
-        {/* Profile Card */}
-        <Card variant="elevated" style={styles.profileCard}>
-          <View style={styles.profileRow}>
-            <View style={[ styles.avatarCircle, { backgroundColor: colors.accentLight } ]}>
-              <Ionicons name="leaf-outline" size={24} color={colors.accent} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={[ styles.userName, { color: colors.text } ]}>
-                {user?.display_name || 'Guest Scholar'}
-              </Text>
-              <Text style={[ styles.userBadge, { color: colors.accent } ]}>
-                {isGuest ? 'Guest · local SQLite storage' : 'Signed-in account · cloud sync enabled'}
-              </Text>
-              <Text style={[ styles.goalInfo, { color: colors.textSecondary } ]}>
-                Daily target: {user?.daily_goal_minutes || 120} min/day · {SUBSCRIPTION_PLANS[ currentTier ].name}
-              </Text>
-            </View>
-            <TouchableOpacity
+        <View style={{ marginTop: Spacing.xs }}>
+          {visibleCategories.map( ( row, index ) => (
+            <ListRow
+              key={row.id}
+              icon={row.icon}
+              title={row.title}
+              subtitle={row.subtitle}
+              onPress={row.onPress}
+              showDivider={index < visibleCategories.length - 1}
+            />
+          ) )}
+        </View>
+      </ScrollView>
+
+      {/* Account Category Sheet */}
+      <BottomSheet
+        visible={activeSheet === 'account'}
+        onClose={() => setActiveSheet( null )}
+        title="Account"
+        subtitle={`${ displayName } · ${ usernameHandle }`}
+      >
+        <View style={{ gap: Spacing.md }}>
+          <Card variant="flat" style={styles.menuCard}>
+            <SettingsRow
+              title="Edit Public Profile"
+              subtitle="Display name, bio, @username & visibility"
+              icon="person-circle-outline"
               onPress={() => {
+                setActiveSheet( null );
+                router.push( '/profile/edit' as never );
+              }}
+            />
+            <View style={[ styles.divider, { backgroundColor: colors.borderSubtle } ]} />
+            <SettingsRow
+              title="Daily Focus Goal"
+              subtitle={`${ user?.daily_goal_minutes || 120 } minutes per day`}
+              icon="flag-outline"
+              trailingText="Edit"
+              onPress={() => {
+                setActiveSheet( null );
                 setDailyGoalInput( String( user?.daily_goal_minutes || 120 ) );
                 setEditProfileModal( true );
               }}
-              style={styles.editProfileBtn}
+            />
+          </Card>
+
+          <View style={styles.accountActions}>
+            {isGuest ? (
+              <Button
+                title="Sign In / Create 7ask Account"
+                onPress={() => {
+                  setActiveSheet( null );
+                  router.push( '/(auth)/login' );
+                }}
+              />
+            ) : (
+              <>
+                <Button
+                  title="Import Guest Study History"
+                  disabled={accountBusy}
+                  variant="outline"
+                  onPress={() => void importHistory()}
+                />
+                <Button
+                  title="Sign Out"
+                  onPress={handleSignOutPrompt}
+                  variant="outline"
+                />
+              </>
+            )}
+
+            <TouchableOpacity
+              disabled={accountBusy}
+              onPress={handleDeleteAccount}
+              style={styles.deleteBtn}
               accessibilityRole="button"
-              accessibilityLabel="Edit daily study target"
             >
-              <Ionicons name="create-outline" size={20} color={colors.accent} />
+              <Text style={[ styles.deleteBtnText, { color: colors.danger } ]}>
+                {isGuest ? 'Clear Guest Data' : 'Delete Account'}
+              </Text>
             </TouchableOpacity>
           </View>
-          {!isGuest && (
-            <View style={{ flexDirection: 'row', gap: Spacing.sm, marginTop: Spacing.md }}>
-              <Button
-                title="Edit Public Profile"
-                size="sm"
-                variant="outline"
-                onPress={() => router.push( '/profile/edit' as never )}
-                style={{ flex: 1 }}
-              />
-              <Button
-                title="Public Preview"
-                size="sm"
-                variant="outline"
-                onPress={() => router.push( `/profile/public?userId=${ userId }` as never )}
-                style={{ flex: 1 }}
-              />
-            </View>
-          )}
-        </Card>
+        </View>
+      </BottomSheet>
 
-        {/* Social Identity & Connections */}
-        <Text style={[ styles.sectionHeading, { color: colors.textSecondary } ]}>
-          IDENTITY, PRIVACY & SOCIAL
-        </Text>
-        <Card variant="outlined" style={styles.menuCard}>
-          <SettingsRow
-            title="Public Profile & @username"
-            subtitle="Customize bio, subjects, and per-field audience visibility"
-            icon="person-circle-outline"
-            onPress={() => router.push( '/profile/edit' as never )}
-          />
-          <View style={[ styles.divider, { backgroundColor: colors.borderSubtle } ]} />
-          <SettingsRow
-            title="Friends, Followers & Requests"
-            subtitle="Search study partners by @username and manage requests"
-            icon="people-outline"
-            onPress={() => router.push( '/social/connections' as never )}
-          />
-          <View style={[ styles.divider, { backgroundColor: colors.borderSubtle } ]} />
-          <SettingsRow
-            title="Privacy & Safety Center"
-            subtitle="Account privacy, permissions, blocked accounts, and leaderboard opt-in"
-            icon="shield-outline"
-            onPress={() => router.push( '/privacy' as never )}
-          />
-          <View style={[ styles.divider, { backgroundColor: colors.borderSubtle } ]} />
-          <SettingsRow
-            title="Notification Inbox"
-            subtitle="Follow requests, friend invites, room & post updates"
-            icon="notifications-circle-outline"
-            onPress={() => router.push( '/notifications' as never )}
-          />
-        </Card>
-
-        {/* Personal Analytics & Insights Entry */}
-        <Text style={[ styles.sectionHeading, { color: colors.textSecondary } ]}>
-          ANALYTICS & MILESTONES
-        </Text>
-        <Card variant="outlined" style={styles.menuCard}>
-          <SettingsRow
-            title="Insights, Focus DNA & Achievements"
-            subtitle="Productivity score, charts, milestones, XP, and CSV/JSON/PDF export"
-            icon="bar-chart-outline"
-            trailingText="Open"
-            onPress={() => router.push( '/insights' as never )}
-          />
-        </Card>
-
-        {/* SECTION 1: APPEARANCE & PERSONALIZATION */}
-        <Text style={[ styles.sectionHeading, { color: colors.textSecondary } ]}>
-          APPEARANCE & PERSONALIZATION
-        </Text>
-        <Card variant="outlined" style={styles.menuCard}>
-          <SettingsRow
-            title="Theme & Layout Studio"
-            subtitle={`${ THEME_PALETTES[ themePalette ].name } · 6 presets, accents, font scale, widgets & timer look`}
-            icon="color-palette-outline"
-            trailingText="Customize"
-            onPress={() => setAppearanceSheetVisible( true )}
-          />
-          <View style={[ styles.divider, { backgroundColor: colors.borderSubtle } ]} />
-          <Text style={[ styles.settingSubHeading, { color: colors.text } ]}>Appearance Mode</Text>
-          <View style={styles.themeRow}>
-            {( [ 'system', 'light', 'dark' ] as AppearanceMode[] ).map( ( mode ) => {
-              const isSelected = ( appearanceMode || theme ) === mode;
-              return (
-                <TouchableOpacity
-                  key={mode}
-                  onPress={() => setAppearanceMode( mode, userId )}
-                  accessibilityRole="button"
-                  style={[
-                    styles.themeBtn,
-                    {
-                      backgroundColor: isSelected ? colors.accent : colors.surfaceSecondary,
-                      borderColor: isSelected ? colors.accent : colors.border,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.themeBtnText,
-                      { color: isSelected ? colors.onAccent : colors.text },
-                    ]}
-                  >
-                    {mode.charAt( 0 ).toUpperCase() + mode.slice( 1 )}
-                  </Text>
-                </TouchableOpacity>
-              );
-            } )}
-          </View>
-          <View style={[ styles.divider, { backgroundColor: colors.borderSubtle } ]} />
-          <SettingsRow
-            title="Reduced Motion"
-            subtitle="Minimize transitions and celebration animations"
-            value={reducedMotion}
-            onValueChange={() => toggleReducedMotion( userId )}
-          />
-        </Card>
-
-        {/* SECTION 2: FOCUS TIMER & AMBIENCE */}
-        <Text style={[ styles.sectionHeading, { color: colors.textSecondary } ]}>
-          FOCUS CADENCE & AMBIENCE
-        </Text>
-        <Card variant="outlined" style={styles.menuCard}>
+      {/* Focus Preferences Category Sheet */}
+      <BottomSheet
+        visible={activeSheet === 'focus'}
+        onClose={() => setActiveSheet( null )}
+        title="Focus preferences"
+        subtitle="Default focus durations, break intervals & ambient sound"
+      >
+        <View style={{ gap: Spacing.sm }}>
           <Text style={[ styles.settingSubHeading, { color: colors.text } ]}>Default Focus Length</Text>
           <View style={styles.chipWrap}>
             {FOCUS_DURATION_OPTIONS.map( ( mins ) => (
@@ -546,66 +624,59 @@ export default function SettingsScreen() {
             ) )}
           </View>
 
-          <Text style={[ styles.settingSubHeading, { color: colors.text, marginTop: Spacing.sm } ]}>
-            Break Lengths & Long Break Interval
-          </Text>
+          <Text style={[ styles.settingSubHeading, { color: colors.text, marginTop: Spacing.xs } ]}>Short Break Length</Text>
           <View style={styles.chipWrap}>
             {SHORT_BREAK_OPTIONS.map( ( mins ) => (
               <Chip
                 key={`sb-${ mins }`}
-                label={`Short ${ mins }m`}
+                label={`${ mins }m`}
                 selected={defaultShortBreakMinutes === mins}
                 onPress={() => void updateTimerDefaults( { defaultShortBreakMinutes: mins }, userId )}
               />
             ) )}
+          </View>
+
+          <Text style={[ styles.settingSubHeading, { color: colors.text, marginTop: Spacing.xs } ]}>Long Break Length</Text>
+          <View style={styles.chipWrap}>
             {LONG_BREAK_OPTIONS.map( ( mins ) => (
               <Chip
                 key={`lb-${ mins }`}
-                label={`Long ${ mins }m`}
+                label={`${ mins }m`}
                 selected={defaultLongBreakMinutes === mins}
                 onPress={() => void updateTimerDefaults( { defaultLongBreakMinutes: mins }, userId )}
               />
             ) )}
           </View>
+
+          <Text style={[ styles.settingSubHeading, { color: colors.text, marginTop: Spacing.xs } ]}>Long Break Interval</Text>
           <View style={styles.chipWrap}>
             {LONG_BREAK_INTERVALS.map( ( count ) => (
               <Chip
                 key={`int-${ count }`}
-                label={`Long break every ${ count } cycles`}
+                label={`Every ${ count } cycles`}
                 selected={longBreakInterval === count}
                 onPress={() => void updateTimerDefaults( { longBreakInterval: count }, userId )}
               />
             ) )}
           </View>
 
-          <View style={[ styles.divider, { backgroundColor: colors.borderSubtle } ]} />
           <SettingsRow
             title="Auto-Start Breaks"
-            subtitle="Begin break timer automatically when a focus block finishes"
+            subtitle="Begin break automatically when focus ends"
             value={autoStartBreaks}
             onValueChange={( val ) => void updateTimerDefaults( { autoStartBreaks: val }, userId )}
           />
           <SettingsRow
             title="Keep Screen Awake"
-            subtitle="Prevent device sleep while timer is running"
+            subtitle="Prevent device sleep during active timer"
             value={keepScreenAwake}
             onValueChange={() => toggleKeepScreenAwake( userId )}
           />
-          <SettingsRow
-            title="Haptic Feedback"
-            subtitle="Tactile confirmation on timer actions and check-ins"
-            value={hapticsEnabled}
-            onValueChange={() => toggleHaptics( userId )}
-          />
 
-          <View style={[ styles.divider, { backgroundColor: colors.borderSubtle } ]} />
           <View style={styles.soundPlayRow}>
             <View style={{ flex: 1 }}>
               <Text style={[ styles.menuItemTitle, { color: colors.text } ]}>
-                Ambient Sound: {SOUND_TRACKS.find( ( s ) => s.id === selectedSound )?.name}
-              </Text>
-              <Text style={[ styles.menuItemDesc, { color: colors.textSecondary } ]}>
-                Calming background audio during focus blocks
+                Sound: {SOUND_TRACKS.find( ( s ) => s.id === selectedSound )?.name}
               </Text>
             </View>
             <Button
@@ -613,215 +684,182 @@ export default function SettingsScreen() {
               onPress={toggleAudioPlayback}
               variant={isPlayingSound ? 'secondary' : 'primary'}
               size="sm"
-              icon={
-                <Ionicons
-                  name={isPlayingSound ? 'pause' : 'volume-high'}
-                  size={16}
-                  color={isPlayingSound ? colors.text : colors.onAccent}
-                />
-              }
             />
           </View>
           <View style={styles.chipWrap}>
-            {SOUND_TRACKS.map( ( sound ) => (
-              <Chip
-                key={sound.id}
-                label={`${ sound.icon } ${ sound.name }`}
-                selected={selectedSound === sound.id}
-                onPress={() => setSelectedSound( sound.id, userId )}
-              />
-            ) )}
+            {SOUND_TRACKS.map( ( sound ) => {
+              const iconName =
+                sound.id === 'rain' ? 'rainy-outline'
+                : sound.id === 'forest' ? 'leaf-outline'
+                : sound.id === 'white_noise' ? 'radio-outline'
+                : sound.id === 'brown_noise' ? 'musical-notes-outline'
+                : sound.id === 'fireplace' ? 'flame-outline'
+                : 'water-outline';
+              const isSelected = selectedSound === sound.id;
+              return (
+                <Chip
+                  key={sound.id}
+                  label={sound.name}
+                  icon={<Ionicons name={iconName} size={15} color={isSelected ? colors.onAccent : colors.textSecondary} />}
+                  selected={isSelected}
+                  onPress={() => setSelectedSound( sound.id, userId )}
+                />
+              );
+            } )}
           </View>
-        </Card>
+        </View>
+      </BottomSheet>
 
-        {/* SECTION 3: NOTIFICATIONS & QUIET HOURS */}
-        <Text style={[ styles.sectionHeading, { color: colors.textSecondary } ]}>
-          NOTIFICATIONS & REMINDERS
-        </Text>
-        <Card variant="outlined" style={styles.menuCard}>
-          <SettingsRow
-            title="Notification Preferences & Quiet Hours"
-            subtitle={
-              !notificationsEnabled
-                ? 'All reminders paused'
-                : quietHoursEnabled
-                  ? `Active · quiet hours ${ quietHoursStart } – ${ quietHoursEnd }`
-                  : 'Active across Focus, Tasks, Exams, Habits & Flashcards'
-            }
-            icon="notifications-outline"
-            trailingText={notificationsEnabled ? 'On' : 'Off'}
-            onPress={() => setNotificationsSheetVisible( true )}
-          />
+      {/* Data & Sync Category Sheet */}
+      <BottomSheet
+        visible={activeSheet === 'data'}
+        onClose={() => setActiveSheet( null )}
+        title="Data & sync"
+        subtitle={syncTitle}
+      >
+        <View style={{ gap: Spacing.md }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+            <Text style={{ color: colors.textSecondary, fontSize: Typography.fontSize.xs }}>Sync state</Text>
+            <SyncStatusPill />
+          </View>
+
+          <Card variant="flat" style={styles.menuCard}>
+            <SettingsRow
+              title={syncTitle}
+              subtitle={
+                isGuest
+                  ? 'Sign in to enable multi-device cloud backup'
+                  : 'Tap to synchronize offline changes now'
+              }
+              icon={isSyncing ? 'sync' : 'cloud-upload-outline'}
+              disabled={isSyncing || isGuest || !isSupabaseConfigured}
+              onPress={() => void handleSyncNow()}
+            />
+            <View style={[ styles.divider, { backgroundColor: colors.borderSubtle } ]} />
+            <View style={styles.exportSection}>
+              <View style={{ flex: 1 }}>
+                <Text style={[ styles.menuItemTitle, { color: colors.text } ]}>Export Study Data</Text>
+                <Text style={[ styles.menuItemDesc, { color: colors.textSecondary } ]}>
+                  Complete logs as CSV or JSON backup
+                </Text>
+              </View>
+              <View style={styles.exportBtns}>
+                <Button
+                  title={exportingFormat === 'csv' ? '...' : 'CSV'}
+                  size="sm"
+                  variant="outline"
+                  disabled={exportingFormat !== null}
+                  onPress={() => void handleExportData( 'csv' )}
+                />
+                <Button
+                  title={exportingFormat === 'json' ? '...' : 'JSON'}
+                  size="sm"
+                  variant="outline"
+                  disabled={exportingFormat !== null}
+                  onPress={() => void handleExportData( 'json' )}
+                />
+              </View>
+            </View>
+            <View style={[ styles.divider, { backgroundColor: colors.borderSubtle } ]} />
+            <SettingsRow
+              title="Refresh Cached Updates"
+              subtitle="Reload community feeds & profile without clearing study history"
+              icon="refresh-circle-outline"
+              onPress={() => {
+                clearAccountCache( userId );
+                useToastStore.getState().show( 'Cached updates refreshed.', 'info' );
+              }}
+            />
+            <View style={[ styles.divider, { backgroundColor: colors.borderSubtle } ]} />
+            <SettingsRow
+              title="Journal Lock PIN"
+              subtitle={journalLockPin ? 'PIN enabled for private notes' : 'Set a 4–6 digit PIN lock'}
+              icon="key-outline"
+              trailingText={journalLockPin ? 'Enabled' : 'Off'}
+              onPress={() => {
+                setActiveSheet( null );
+                setPinDraft( journalLockPin ?? '' );
+                setPinError( null );
+                setPinModalVisible( true );
+              }}
+            />
+            <View style={[ styles.divider, { backgroundColor: colors.borderSubtle } ]} />
+            <SettingsRow
+              title="Hide Productivity Score"
+              subtitle="Hide numerical scores in Personal Insights"
+              value={hideProductivityScore}
+              onValueChange={( val ) => void setHideProductivityScore( val, userId )}
+            />
+            <View style={[ styles.divider, { backgroundColor: colors.borderSubtle } ]} />
+            <SettingsRow
+              title="Quality & Crash Diagnostics"
+              subtitle="Share anonymous stability timings (no study text)"
+              value={analyticsConsentEnabled}
+              onValueChange={( val ) => void setAnalyticsConsentEnabled( val, userId )}
+            />
+          </Card>
+
           <StudyReminders userId={userId} />
-        </Card>
+        </View>
+      </BottomSheet>
 
-        {/* SECTION 4: DIGITAL WELLBEING */}
-        <Text style={[ styles.sectionHeading, { color: colors.textSecondary } ]}>
-          DIGITAL WELLBEING & FOCUS LOCK
-        </Text>
-        <Card variant="outlined" style={styles.menuCard}>
-          <SettingsRow
-            title="Digital Wellbeing Center"
-            subtitle={`${ wellbeingSummary.blockedApps } rules · ${ wellbeingSummary.activeSchedules } schedules · ${ wellbeingSummary.completedDetox } detoxes`}
-            icon="shield-checkmark-outline"
-            onPress={() => setWellbeingSheetVisible( true )}
-          />
-          <View style={[ styles.divider, { backgroundColor: colors.borderSubtle } ]} />
+      {/* Help & About Category Sheet */}
+      <BottomSheet
+        visible={activeSheet === 'about'}
+        onClose={() => setActiveSheet( null )}
+        title="Help & about"
+        subtitle={`7ask v${ appVersion }`}
+      >
+        <Card variant="flat" style={styles.menuCard}>
           <SettingsRow
             title="Focus Lock & Android Permissions"
-            subtitle="Review how Accessibility & Usage Access work safely"
+            subtitle="How app protection and permissions work"
             icon="lock-closed-outline"
-            onPress={() => setFocusLockModalVisible( true )}
-          />
-        </Card>
-
-        {/* SECTION 5: SUBSCRIPTION */}
-        <Text style={[ styles.sectionHeading, { color: colors.textSecondary } ]}>
-          MEMBERSHIP
-        </Text>
-        <Card variant="outlined" style={styles.menuCard}>
-          <SettingsRow
-            title={SUBSCRIPTION_PLANS[ currentTier ].name}
-            subtitle="Compare Free and Plus entitlements or check Play Billing status"
-            icon="sparkles-outline"
-            trailingText={currentTier === 'premium' ? 'Active' : 'Free'}
-            onPress={() => setSubscriptionSheetVisible( true )}
-          />
-        </Card>
-
-        {/* SECTION 6: PRIVACY & SECURITY */}
-        <Text style={[ styles.sectionHeading, { color: colors.textSecondary } ]}>
-          PRIVACY & SECURITY
-        </Text>
-        <Card variant="outlined" style={styles.menuCard}>
-          <SettingsRow
-            title="Journal Lock PIN"
-            subtitle={journalLockPin ? '4–6 digit PIN enabled for Study Journal' : 'Optional PIN lock for personal journal entries'}
-            icon="key-outline"
-            trailingText={journalLockPin ? 'Enabled' : 'Off'}
             onPress={() => {
-              setPinDraft( journalLockPin ?? '' );
-              setPinError( null );
-              setPinModalVisible( true );
+              setActiveSheet( null );
+              setFocusLockModalVisible( true );
             }}
           />
           <View style={[ styles.divider, { backgroundColor: colors.borderSubtle } ]} />
           <SettingsRow
-            title="Hide Productivity Score"
-            subtitle="Remove numerical score cards from Insights"
-            value={hideProductivityScore}
-            onValueChange={( val ) => void setHideProductivityScore( val, userId )}
+            title="Revisit Welcome Guide"
+            subtitle="Review app walkthrough, goals & theme setup"
+            icon="compass-outline"
+            onPress={() => {
+              setActiveSheet( null );
+              router.push( '/(onboarding)?revisit=1' as never );
+            }}
           />
           <View style={[ styles.divider, { backgroundColor: colors.borderSubtle } ]} />
           <SettingsRow
             title="Privacy Policy"
             icon="document-lock-outline"
-            onPress={() => setPrivacyModalVisible( true )}
+            onPress={() => {
+              setActiveSheet( null );
+              setPrivacyModalVisible( true );
+            }}
           />
           <View style={[ styles.divider, { backgroundColor: colors.borderSubtle } ]} />
           <SettingsRow
             title="Terms of Service"
             icon="reader-outline"
-            onPress={() => setTermsModalVisible( true )}
-          />
-        </Card>
-
-        {/* SECTION 7: DATA, ONBOARDING & SUPPORT */}
-        <Text style={[ styles.sectionHeading, { color: colors.textSecondary } ]}>
-          DATA & APP INFO
-        </Text>
-        <Card variant="outlined" style={styles.menuCard}>
-          <SettingsRow
-            title={syncTitle}
-            subtitle={
-              isGuest
-                ? 'Sign in with an account to enable multi-device cloud backup'
-                : 'Tap to synchronize offline changes now'
-            }
-            icon={isSyncing ? 'sync' : 'cloud-upload-outline'}
-            disabled={isSyncing || isGuest || !isSupabaseConfigured}
-            onPress={() => void handleSyncNow()}
-          />
-          <View style={[ styles.divider, { backgroundColor: colors.borderSubtle } ]} />
-          <View style={styles.exportSection}>
-            <View style={{ flex: 1 }}>
-              <Text style={[ styles.menuItemTitle, { color: colors.text } ]}>Export Study Data</Text>
-              <Text style={[ styles.menuItemDesc, { color: colors.textSecondary } ]}>
-                Download complete session logs as CSV or full JSON backup
-              </Text>
-            </View>
-            <View style={styles.exportBtns}>
-              <Button
-                title={exportingFormat === 'csv' ? '...' : 'CSV'}
-                size="sm"
-                variant="outline"
-                disabled={exportingFormat !== null}
-                onPress={() => void handleExportData( 'csv' )}
-              />
-              <Button
-                title={exportingFormat === 'json' ? '...' : 'JSON'}
-                size="sm"
-                variant="outline"
-                disabled={exportingFormat !== null}
-                onPress={() => void handleExportData( 'json' )}
-              />
-            </View>
-          </View>
-          <View style={[ styles.divider, { backgroundColor: colors.borderSubtle } ]} />
-          <SettingsRow
-            title="Revisit Welcome Guide"
-            subtitle="Review app walkthrough, goals, and theme setup"
-            icon="compass-outline"
-            onPress={() => router.push( '/(onboarding)?revisit=1' as never )}
+            onPress={() => {
+              setActiveSheet( null );
+              setTermsModalVisible( true );
+            }}
           />
           <View style={[ styles.divider, { backgroundColor: colors.borderSubtle } ]} />
           <SettingsRow
-            title="About Focus"
-            subtitle={`Version ${ appVersion } · Offline-first React Native & Expo`}
+            title="About 7ask"
+            subtitle={`Version ${ appVersion } · Private offline-first study companion`}
             icon="information-circle-outline"
-            onPress={() => setAboutModalVisible( true )}
+            onPress={() => {
+              setActiveSheet( null );
+              setAboutModalVisible( true );
+            }}
           />
         </Card>
-
-        {/* Account Actions */}
-        <View style={styles.accountActions}>
-          {isGuest ? (
-            <Button
-              title="Sign In / Create Account"
-              onPress={() => router.push( '/(auth)/login' )}
-              variant="outline"
-              size="md"
-            />
-          ) : (
-            <Button
-              title="Sign Out"
-              onPress={handleSignOutPrompt}
-              variant="outline"
-              size="md"
-            />
-          )}
-
-          {!isGuest && (
-            <Button
-              title="Import Guest Study History"
-              disabled={accountBusy}
-              variant="outline"
-              onPress={() => void importHistory()}
-            />
-          )}
-
-          <TouchableOpacity
-            disabled={accountBusy}
-            onPress={handleDeleteAccount}
-            style={styles.deleteBtn}
-            accessibilityRole="button"
-          >
-            <Text style={[ styles.deleteBtnText, { color: colors.danger } ]}>
-              {isGuest ? 'Clear Guest Data' : 'Delete Account'}
-            </Text>
-          </TouchableOpacity>
-        </View>
-      </ScrollView>
+      </BottomSheet>
 
       {/* Modular Sheets */}
       <AppearanceSheet
@@ -1004,11 +1042,11 @@ export default function SettingsScreen() {
             <Text style={[ styles.modalTitle, { color: colors.text } ]}>Privacy Policy</Text>
             <ScrollView style={{ maxHeight: 280 }}>
               <Text style={[ styles.modalBodyText, { color: colors.textSecondary } ]}>
-                Focus is built with an offline-first, privacy-respecting architecture.
+                7ask is built with a private, offline-first architecture.
                 {'\n\n'}
-                • Study logs, flashcards, tasks, habits, and journal entries are saved locally in SQLite.
+                • Your study sessions, flashcards, tasks, habits, and journal entries stay saved on your device.
                 {'\n\n'}
-                • Authenticated sync uses Supabase Row-Level Security so only your account can read or write your records.
+                • When you sign in, cloud sync protects your records so only your account can read or edit private data.
                 {'\n\n'}
                 • No behavioral advertising SDKs or third-party tracking analytics are included.
               </Text>
@@ -1036,7 +1074,7 @@ export default function SettingsScreen() {
             <Text style={[ styles.modalTitle, { color: colors.text } ]}>Terms of Service</Text>
             <ScrollView style={{ maxHeight: 280 }}>
               <Text style={[ styles.modalBodyText, { color: colors.textSecondary } ]}>
-                By using Focus, you agree to:
+                By using 7ask, you agree to:
                 {'\n\n'}
                 • Use the application for personal study, habit building, and productivity management.
                 {'\n\n'}
@@ -1065,13 +1103,13 @@ export default function SettingsScreen() {
       >
         <SafeAreaView style={[ styles.modalOverlay, { backgroundColor: colors.overlay } ]}>
           <View style={[ styles.modalCard, { backgroundColor: colors.surface } ]}>
-            <Text style={[ styles.modalTitle, { color: colors.text } ]}>About Focus</Text>
+            <Text style={[ styles.modalTitle, { color: colors.text } ]}>About 7ask</Text>
             <Text style={[ styles.modalBodyText, { color: colors.textSecondary } ]}>
-              Focus v{appVersion}
+              7ask v{appVersion}
               {'\n\n'}
-              Midnight Sage calm-productivity architecture built with Expo SDK 58, React Native, SQLite, Reanimated, Zustand, and Supabase.
+              Midnight Sage calm-productivity companion built to help you plan study schedules, block distractions, focus deeply, and collaborate safely.
               {'\n\n'}
-              Open-source packages include Expo Router, React Native Gesture Handler, React Native SVG, Expo SQLite, Expo Print, Expo Notifications, and Ionicons.
+              Open-source components include Expo Router, React Native Gesture Handler, React Native SVG, Expo SQLite, Expo Print, Expo Notifications, and Ionicons.
             </Text>
             <Button
               title="Close"
@@ -1091,38 +1129,38 @@ const styles = StyleSheet.create( {
   container: {
     flex: 1,
   },
-  scrollContent: {
-    paddingHorizontal: Spacing.lg,
-    paddingTop: Spacing.lg,
-    paddingBottom: Spacing[ '3xl' ],
-  },
-  headerRow: {
+  topHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: Spacing.md,
-    marginBottom: Spacing.xl,
+    paddingHorizontal: Spacing.sm,
+    paddingVertical: Spacing.xs,
   },
-  title: {
-    fontSize: Typography.fontSize[ '2xl' ],
+  headerIconBtn: {
+    minWidth: TouchTarget.minimum,
+    minHeight: TouchTarget.minimum,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerTitle: {
+    flex: 1,
+    fontSize: Typography.fontSize.lg,
     fontWeight: '700',
+    marginLeft: Spacing.xs,
   },
-  subtitle: {
-    fontSize: Typography.fontSize.sm,
-    marginTop: 2,
+  scrollContent: {
+    paddingHorizontal: Spacing.md,
+    paddingBottom: Spacing[ '4xl' ],
   },
-  profileCard: {
-    padding: Spacing.lg,
-    marginBottom: Spacing.xl,
-  },
-  profileRow: {
+  flatProfileRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.md,
+    paddingVertical: Spacing.md,
   },
   avatarCircle: {
-    width: 52,
-    height: 52,
+    width: 48,
+    height: 48,
     borderRadius: BorderRadius.full,
     alignItems: 'center',
     justifyContent: 'center',

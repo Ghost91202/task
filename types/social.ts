@@ -48,6 +48,7 @@ export interface EditableSocialProfile {
   cover_url: string | null;
   is_private: boolean;
   is_discoverable: boolean;
+  study_buddy_opt_in?: boolean;
   leaderboard_opt_in: boolean;
   location_opt_in: boolean;
   visibility: ProfileVisibilitySettings;
@@ -95,6 +96,10 @@ export interface ConnectionSummary {
   username: string | null;
   display_name: string | null;
   avatar_url: string | null;
+}
+
+export interface StudyBuddyMatch extends ConnectionSummary {
+  sharedInterests: string[];
 }
 
 export interface PendingSocialRequest {

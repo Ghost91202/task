@@ -26,7 +26,7 @@ interface CircularTimerProps {
   appearance?: TimerAppearance;
 }
 
-const STROKE_WIDTH = 12;
+const STROKE_WIDTH = 7;
 
 export const CircularTimer: React.FC<CircularTimerProps> = ( {
   remainingSeconds,
@@ -160,6 +160,14 @@ export const CircularTimer: React.FC<CircularTimerProps> = ( {
   return (
     <Animated.View style={[ styles.container, animatedContainerStyle ]}>
       <Svg width={timerSize} height={timerSize}>
+        <Circle
+          cx={timerSize / 2}
+          cy={timerSize / 2}
+          r={radius + 8}
+          stroke={colors.border}
+          strokeWidth={1}
+          fill="none"
+        />
         <Circle
           cx={timerSize / 2}
           cy={timerSize / 2}

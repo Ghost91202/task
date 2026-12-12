@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
-import { AccessibilityInfo, Appearance } from 'react-native';
+import { AccessibilityInfo, Appearance, Platform } from 'react-native';
 import { createAudioPlayer, setAudioModeAsync, type AudioPlayer } from 'expo-audio';
 import {
   THEME_PALETTES,
@@ -12,11 +12,25 @@ import {
 import type { MotionProfile } from '../theme/motion';
 import { getContrastTextColor, hexToRgba, lightenColor } from '../utils/colorUtils';
 import { preferenceRepository } from '../repositories/preferenceRepository';
+import { isSupabaseConfigured, supabase } from '../services/supabase/client';
+import { isUuid } from '../utils/idUtils';
 import type { ThemePreference, SoundTrack, UserPreferences } from '../types';
 
 export type TimerAppearance = 'circular' | 'minimal' | 'progress_bar' | 'fullscreen';
 export type FocusBackgroundStyle = 'none' | 'sage_mist' | 'deep_calm' | 'warm_paper';
+export type ContentDensity = 'comfortable' | 'compact';
+export type PreferredHomeStat = 'focus_time' | 'streak' | 'tasks_done' | 'weekly_minutes';
+export type AppearanceAutomation = 'manual' | 'system' | 'scheduled' | 'focus_dark' | 'amoled_focus';
 export type DashboardWidgetId = 'focus_hero' | 'quick_actions' | 'next_task' | 'habits_goals' | 'subjects' | 'weekly_chart' | 'today_sessions';
+
+const LOCAL_SOUND_ASSETS: Record<SoundTrack, number> = {
+  rain: require( '../assets/audio/rain.wav' ),
+  forest: require( '../assets/audio/forest.wav' ),
+  white_noise: require( '../assets/audio/white_noise.wav' ),
+  brown_noise: require( '../assets/audio/brown_noise.wav' ),
+  fireplace: require( '../assets/audio/fireplace.wav' ),
+  ocean: require( '../assets/audio/ocean.wav' ),
+};
 
 export const DEFAULT_DASHBOARD_WIDGETS: Array<{ id: DashboardWidgetId; label: string; visible: boolean }> = [
   { id: 'focus_hero', label: 'Daily focus ring', visible: true },
@@ -37,6 +51,19 @@ interface DisplayPreferencesPayload {
   timerAppearance: TimerAppearance;
   focusBackground: FocusBackgroundStyle;
   dashboardWidgets: Array<{ id: DashboardWidgetId; label: string; visible: boolean }>;
+  contentDensity: ContentDensity;
+  contextualHomeEnabled: boolean;
+  preferredHomeStat: PreferredHomeStat;
+  pinnedSubjectIds: string[];
+  pinnedPlanIds: string[];
+  communityDailyLimitMinutes: number | null;
+  locale: 'en' | 'hi';
+  timeFormat: 'system' | '12h' | '24h';
+  appearanceAutomation: AppearanceAutomation;
+  lightModeStartHour: number;
+  darkModeStartHour: number;
+  analyticsConsentEnabled: boolean;
+  seenGuides: string[];
   defaultFocusMinutes: number;
   defaultShortBreakMinutes: number;
   defaultLongBreakMinutes: number;
@@ -47,14 +74,28 @@ interface DisplayPreferencesPayload {
   quietHoursEnabled: boolean;
   quietHoursStart: string;
   quietHoursEnd: string;
+  dailyReminderTime: string;
+  morningAgendaEnabled: boolean;
+  defaultSnoozeMinutes: number;
+  defaultAlarmSound: 'gentle' | 'standard' | 'strong' | 'silent';
+  alarmVibrationEnabled: boolean;
+  notificationPreviewPrivacy: 'full' | 'hide_sensitive' | 'generic';
+  suppressSocialDuringFocus: boolean;
   notificationCategories: {
     focus: boolean;
     breaks: boolean;
     tasks: boolean;
+    planner: boolean;
     exams: boolean;
     flashcards: boolean;
     habits: boolean;
+    goals: boolean;
     wellbeing: boolean;
+    social: boolean;
+    studyRooms: boolean;
+    groups: boolean;
+    achievements: boolean;
+    weeklySummary: boolean;
   };
 }
 
@@ -67,6 +108,19 @@ const defaultDisplay: DisplayPreferencesPayload = {
   timerAppearance: 'circular',
   focusBackground: 'none',
   dashboardWidgets: DEFAULT_DASHBOARD_WIDGETS,
+  contentDensity: 'comfortable',
+  contextualHomeEnabled: true,
+  preferredHomeStat: 'focus_time',
+  pinnedSubjectIds: [],
+  pinnedPlanIds: [],
+  communityDailyLimitMinutes: null,
+  locale: 'en',
+  timeFormat: 'system',
+  appearanceAutomation: 'system',
+  lightModeStartHour: 7,
+  darkModeStartHour: 19,
+  analyticsConsentEnabled: true,
+  seenGuides: [],
   defaultFocusMinutes: 25,
   defaultShortBreakMinutes: 5,
   defaultLongBreakMinutes: 15,
@@ -77,14 +131,28 @@ const defaultDisplay: DisplayPreferencesPayload = {
   quietHoursEnabled: false,
   quietHoursStart: '22:00',
   quietHoursEnd: '07:00',
+  dailyReminderTime: '08:30',
+  morningAgendaEnabled: true,
+  defaultSnoozeMinutes: 10,
+  defaultAlarmSound: 'standard',
+  alarmVibrationEnabled: true,
+  notificationPreviewPrivacy: 'hide_sensitive',
+  suppressSocialDuringFocus: true,
   notificationCategories: {
     focus: true,
     breaks: true,
     tasks: true,
+    planner: true,
     exams: true,
     flashcards: true,
     habits: true,
+    goals: true,
     wellbeing: true,
+    social: true,
+    studyRooms: true,
+    groups: true,
+    achievements: true,
+    weeklySummary: true,
   },
 };
 
@@ -114,6 +182,17 @@ interface SettingsState extends DisplayPreferencesPayload {
   setTimerAppearance: ( appearance: TimerAppearance, userId: string ) => Promise<void>;
   setFocusBackground: ( bg: FocusBackgroundStyle, userId: string ) => Promise<void>;
   setDashboardWidgets: ( widgets: DisplayPreferencesPayload['dashboardWidgets'], userId: string ) => Promise<void>;
+  setContentDensity: ( density: ContentDensity, userId: string ) => Promise<void>;
+  setContextualHomeEnabled: ( enabled: boolean, userId: string ) => Promise<void>;
+  setPreferredHomeStat: ( stat: PreferredHomeStat, userId: string ) => Promise<void>;
+  togglePinnedSubject: ( subjectId: string, userId: string ) => Promise<void>;
+  togglePinnedPlan: ( planId: string, userId: string ) => Promise<void>;
+  setCommunityDailyLimit: ( minutes: number | null, userId: string ) => Promise<void>;
+  setLocalePreference: ( locale: 'en' | 'hi', userId: string ) => Promise<void>;
+  setTimeFormat: ( fmt: 'system' | '12h' | '24h', userId: string ) => Promise<void>;
+  setAppearanceAutomation: ( automation: AppearanceAutomation, userId: string, hours?: { lightStart?: number; darkStart?: number } ) => Promise<void>;
+  setAnalyticsConsentEnabled: ( enabled: boolean, userId: string ) => Promise<void>;
+  markGuideSeen: ( guideKey: string, userId: string ) => Promise<void>;
   updateTimerDefaults: (
     updates: Partial<Pick<DisplayPreferencesPayload, 'defaultFocusMinutes' | 'defaultShortBreakMinutes' | 'defaultLongBreakMinutes' | 'longBreakInterval' | 'autoStartBreaks'>>,
     userId: string
@@ -121,7 +200,22 @@ interface SettingsState extends DisplayPreferencesPayload {
   setHideProductivityScore: ( hide: boolean, userId: string ) => Promise<void>;
   setJournalLockPin: ( pin: string | null, userId: string ) => Promise<void>;
   updateNotificationSettings: (
-    updates: Partial<Pick<DisplayPreferencesPayload, 'quietHoursEnabled' | 'quietHoursStart' | 'quietHoursEnd' | 'notificationCategories'>>,
+    updates: Partial<
+      Pick<
+        DisplayPreferencesPayload,
+        | 'quietHoursEnabled'
+        | 'quietHoursStart'
+        | 'quietHoursEnd'
+        | 'dailyReminderTime'
+        | 'morningAgendaEnabled'
+        | 'defaultSnoozeMinutes'
+        | 'defaultAlarmSound'
+        | 'alarmVibrationEnabled'
+        | 'notificationPreviewPrivacy'
+        | 'suppressSocialDuringFocus'
+        | 'notificationCategories'
+      >
+    >,
     userId: string
   ) => Promise<void>;
   resetToDefault: ( userId: string ) => Promise<void>;
@@ -132,6 +226,7 @@ interface SettingsState extends DisplayPreferencesPayload {
   setSelectedSound: ( sound: SoundTrack, userId: string ) => Promise<void>;
   setSoundVolume: ( volume: number, userId: string ) => Promise<void>;
   toggleAudioPlayback: () => Promise<void>;
+  previewSound: ( sound: SoundTrack ) => Promise<void>;
   stopAudioPlayback: () => Promise<void>;
 }
 
@@ -150,6 +245,19 @@ function extractDisplayPayload( state: SettingsState ): DisplayPreferencesPayloa
     timerAppearance: state.timerAppearance,
     focusBackground: state.focusBackground,
     dashboardWidgets: state.dashboardWidgets,
+    contentDensity: state.contentDensity,
+    contextualHomeEnabled: state.contextualHomeEnabled,
+    preferredHomeStat: state.preferredHomeStat,
+    pinnedSubjectIds: state.pinnedSubjectIds,
+    pinnedPlanIds: state.pinnedPlanIds,
+    communityDailyLimitMinutes: state.communityDailyLimitMinutes,
+    locale: state.locale,
+    timeFormat: state.timeFormat,
+    appearanceAutomation: state.appearanceAutomation,
+    lightModeStartHour: state.lightModeStartHour,
+    darkModeStartHour: state.darkModeStartHour,
+    analyticsConsentEnabled: state.analyticsConsentEnabled,
+    seenGuides: state.seenGuides,
     defaultFocusMinutes: state.defaultFocusMinutes,
     defaultShortBreakMinutes: state.defaultShortBreakMinutes,
     defaultLongBreakMinutes: state.defaultLongBreakMinutes,
@@ -160,6 +268,13 @@ function extractDisplayPayload( state: SettingsState ): DisplayPreferencesPayloa
     quietHoursEnabled: state.quietHoursEnabled,
     quietHoursStart: state.quietHoursStart,
     quietHoursEnd: state.quietHoursEnd,
+    dailyReminderTime: state.dailyReminderTime,
+    morningAgendaEnabled: state.morningAgendaEnabled,
+    defaultSnoozeMinutes: state.defaultSnoozeMinutes,
+    defaultAlarmSound: state.defaultAlarmSound,
+    alarmVibrationEnabled: state.alarmVibrationEnabled,
+    notificationPreviewPrivacy: state.notificationPreviewPrivacy,
+    suppressSocialDuringFocus: state.suppressSocialDuringFocus,
     notificationCategories: state.notificationCategories,
   };
 }
@@ -170,6 +285,9 @@ async function saveDisplay( userId: string, state: SettingsState ) {
 
 let preferenceLoad = 0;
 let soundObject: AudioPlayer | null = null;
+let webAudioCleanup: ( () => void ) | null = null;
+let webAudioFadeOut: ( () => Promise<void> ) | null = null;
+let previewStopTimer: ReturnType<typeof setTimeout> | null = null;
 
 function resolveEffectiveColors(
   palette: ThemePalette = 'midnightSage',
@@ -358,6 +476,102 @@ export const useSettingsStore = create<SettingsState>( ( set, get ) => {
       await saveDisplay( userId, get() );
     },
 
+    setContentDensity: async ( contentDensity, userId ) => {
+      set( { contentDensity } );
+      await saveDisplay( userId, get() );
+    },
+
+    setContextualHomeEnabled: async ( contextualHomeEnabled, userId ) => {
+      set( { contextualHomeEnabled } );
+      await saveDisplay( userId, get() );
+    },
+
+    setPreferredHomeStat: async ( preferredHomeStat, userId ) => {
+      set( { preferredHomeStat } );
+      await saveDisplay( userId, get() );
+    },
+
+    togglePinnedSubject: async ( subjectId, userId ) => {
+      const current = get().pinnedSubjectIds;
+      const next = current.includes( subjectId )
+        ? current.filter( ( id ) => id !== subjectId )
+        : [ ...current, subjectId ];
+      set( { pinnedSubjectIds: next } );
+      await saveDisplay( userId, get() );
+    },
+
+    togglePinnedPlan: async ( planId, userId ) => {
+      const current = get().pinnedPlanIds;
+      const next = current.includes( planId )
+        ? current.filter( ( id ) => id !== planId )
+        : [ ...current, planId ];
+      set( { pinnedPlanIds: next } );
+      await saveDisplay( userId, get() );
+    },
+
+    setCommunityDailyLimit: async ( communityDailyLimitMinutes, userId ) => {
+      set( { communityDailyLimitMinutes } );
+      await saveDisplay( userId, get() );
+    },
+
+    setLocalePreference: async ( locale, userId ) => {
+      set( { locale } );
+      await saveDisplay( userId, get() );
+    },
+
+    setTimeFormat: async ( timeFormat, userId ) => {
+      set( { timeFormat } );
+      await saveDisplay( userId, get() );
+    },
+
+    setAppearanceAutomation: async ( appearanceAutomation, userId, hours ) => {
+      const lightModeStartHour = hours?.lightStart ?? get().lightModeStartHour;
+      const darkModeStartHour = hours?.darkStart ?? get().darkModeStartHour;
+      let nextAppearance: AppearanceMode = get().appearanceMode;
+      let nextPalette: ThemePalette = get().themePalette;
+
+      if ( appearanceAutomation === 'system' ) {
+        nextAppearance = 'system';
+      } else if ( appearanceAutomation === 'scheduled' ) {
+        const currentHour = new Date().getHours();
+        const isDay = lightModeStartHour < darkModeStartHour
+          ? currentHour >= lightModeStartHour && currentHour < darkModeStartHour
+          : currentHour >= lightModeStartHour || currentHour < darkModeStartHour;
+        nextAppearance = isDay ? 'light' : 'dark';
+      } else if ( appearanceAutomation === 'amoled_focus' ) {
+        nextPalette = 'amoledBlack';
+        nextAppearance = 'dark';
+      } else if ( appearanceAutomation === 'focus_dark' ) {
+        nextAppearance = 'dark';
+      }
+
+      const { resolved, colors } = resolveEffectiveColors( nextPalette, nextAppearance, get().customAccentColor );
+      set( {
+        appearanceAutomation,
+        lightModeStartHour,
+        darkModeStartHour,
+        themePalette: nextPalette,
+        appearanceMode: nextAppearance,
+        theme: nextAppearance,
+        resolvedTheme: resolved,
+        colors,
+      } );
+      await saveDisplay( userId, get() );
+    },
+
+    setAnalyticsConsentEnabled: async ( analyticsConsentEnabled, userId ) => {
+      set( { analyticsConsentEnabled } );
+      void import( '../utils/observability' ).then( ( m ) => m.setAnalyticsConsent( analyticsConsentEnabled ) );
+      await saveDisplay( userId, get() );
+    },
+
+    markGuideSeen: async ( guideKey, userId ) => {
+      const current = get().seenGuides;
+      if ( current.includes( guideKey ) ) return;
+      set( { seenGuides: [ ...current, guideKey ] } );
+      await saveDisplay( userId, get() );
+    },
+
     updateTimerDefaults: async ( updates, userId ) => {
       set( updates );
       await saveDisplay( userId, get() );
@@ -376,6 +590,25 @@ export const useSettingsStore = create<SettingsState>( ( set, get ) => {
     updateNotificationSettings: async ( updates, userId ) => {
       set( updates );
       await saveDisplay( userId, get() );
+      const state = get();
+      if ( isSupabaseConfigured && isUuid( userId ) ) {
+        void supabase
+          .from( 'notification_preferences' )
+          .upsert( {
+            user_id: userId,
+            social_enabled: state.notificationCategories.social,
+            study_rooms_enabled: state.notificationCategories.studyRooms,
+            groups_enabled: state.notificationCategories.groups,
+            achievements_enabled: state.notificationCategories.achievements,
+            quiet_hours_enabled: state.quietHoursEnabled,
+            quiet_hours_start: state.quietHoursStart,
+            quiet_hours_end: state.quietHoursEnd,
+            preview_privacy: state.notificationPreviewPrivacy,
+            timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+            updated_at: new Date().toISOString(),
+          } )
+          .then( () => { }, () => { } );
+      }
     },
 
     resetToDefault: async ( userId: string ) => {
@@ -525,31 +758,86 @@ export const useSettingsStore = create<SettingsState>( ( set, get ) => {
         return;
       }
 
+      if ( previewStopTimer ) {
+        clearTimeout( previewStopTimer );
+        previewStopTimer = null;
+      }
+      await get().stopAudioPlayback();
+
+      if ( Platform.OS === 'web' ) {
+        try {
+          const AudioCtx = ( globalThis as { AudioContext?: typeof AudioContext; webkitAudioContext?: typeof AudioContext } ).AudioContext
+            ?? ( globalThis as { webkitAudioContext?: typeof AudioContext } ).webkitAudioContext;
+          if ( AudioCtx ) {
+            const ctx = new AudioCtx();
+            const sampleRate = ctx.sampleRate;
+            const bufferSize = sampleRate * 2;
+            const buffer = ctx.createBuffer( 1, bufferSize, sampleRate );
+            const data = buffer.getChannelData( 0 );
+            let lastOut = 0;
+            for ( let i = 0; i < bufferSize; i++ ) {
+              const white = Math.random() * 2 - 1;
+              lastOut = ( lastOut + 0.02 * white ) / 1.02;
+              data[ i ] = get().selectedSound === 'white_noise' ? white * 0.25 : lastOut * 2.2;
+            }
+            const source = ctx.createBufferSource();
+            source.buffer = buffer;
+            source.loop = true;
+            const filter = ctx.createBiquadFilter();
+            filter.type = 'lowpass';
+            filter.frequency.value = get().selectedSound === 'ocean' ? 420 : get().selectedSound === 'rain' ? 1200 : 800;
+            const gain = ctx.createGain();
+            const targetGain = Math.max( 0.02, Math.min( 0.35, soundVolume * 0.3 ) );
+            gain.gain.setValueAtTime( 0.001, ctx.currentTime );
+            gain.gain.linearRampToValueAtTime( targetGain, ctx.currentTime + 0.6 );
+            source.connect( filter );
+            filter.connect( gain );
+            gain.connect( ctx.destination );
+            source.start( 0 );
+
+            const cleanup = () => {
+              try { source.stop(); } catch { }
+              try { void ctx.close(); } catch { }
+            };
+            webAudioCleanup = cleanup;
+            webAudioFadeOut = async () => {
+              try {
+                gain.gain.setValueAtTime( gain.gain.value, ctx.currentTime );
+                gain.gain.linearRampToValueAtTime( 0.0001, ctx.currentTime + 0.28 );
+                await new Promise( ( r ) => setTimeout( r, 300 ) );
+              } catch { }
+              cleanup();
+            };
+          }
+          set( { isPlayingSound: true } );
+        } catch ( err ) {
+          console.warn( 'Could not start web ambient sound:', err );
+          set( { isPlayingSound: false } );
+        }
+        return;
+      }
+
       try {
         await setAudioModeAsync( {
           playsInSilentMode: true,
           shouldPlayInBackground: true,
+          interruptionMode: 'duckOthers',
         } );
 
         if ( soundObject ) {
           soundObject.remove();
+          soundObject = null;
         }
-        const audioUrls: Record<SoundTrack, string> = {
-          rain: 'https://actions.google.com/sounds/v1/weather/rain_heavy.ogg',
-          forest: 'https://actions.google.com/sounds/v1/nature/wind_through_trees.ogg',
-          white_noise: 'https://actions.google.com/sounds/v1/weather/gentle_rain_and_water.ogg',
-          brown_noise: 'https://actions.google.com/sounds/v1/ambiences/humming_room_tone.ogg',
-          fireplace: 'https://actions.google.com/sounds/v1/foley/fire.ogg',
-          ocean: 'https://actions.google.com/sounds/v1/water/ocean_waves.ogg',
-        };
-
         const currentSound = get().selectedSound;
-        const uri = audioUrls[ currentSound ] || audioUrls.rain;
+        const assetModule = LOCAL_SOUND_ASSETS[ currentSound ] ?? LOCAL_SOUND_ASSETS.rain;
 
-        soundObject = createAudioPlayer( uri );
+        soundObject = createAudioPlayer( assetModule );
         soundObject.loop = true;
-        soundObject.volume = soundVolume;
+        soundObject.volume = 0.05;
         soundObject.play();
+        const targetVol = Math.max( 0.05, Math.min( 1, soundVolume ) );
+        setTimeout( () => { if ( soundObject ) soundObject.volume = targetVol * 0.5; }, 120 );
+        setTimeout( () => { if ( soundObject ) soundObject.volume = targetVol; }, 260 );
 
         set( { isPlayingSound: true } );
       } catch ( err ) {
@@ -558,9 +846,41 @@ export const useSettingsStore = create<SettingsState>( ( set, get ) => {
       }
     },
 
+    previewSound: async ( sound: SoundTrack ) => {
+      if ( previewStopTimer ) {
+        clearTimeout( previewStopTimer );
+        previewStopTimer = null;
+      }
+      set( { selectedSound: sound } );
+      if ( get().isPlayingSound ) {
+        await get().stopAudioPlayback();
+      }
+      await get().toggleAudioPlayback();
+      previewStopTimer = setTimeout( () => {
+        previewStopTimer = null;
+        void get().stopAudioPlayback();
+      }, 3500 );
+    },
+
     stopAudioPlayback: async () => {
+      if ( previewStopTimer ) {
+        clearTimeout( previewStopTimer );
+        previewStopTimer = null;
+      }
       try {
+        if ( webAudioFadeOut ) {
+          const fadeFn = webAudioFadeOut;
+          webAudioFadeOut = null;
+          webAudioCleanup = null;
+          await fadeFn();
+        } else if ( webAudioCleanup ) {
+          webAudioCleanup();
+          webAudioCleanup = null;
+        }
         if ( soundObject ) {
+          try {
+            soundObject.volume = Math.max( 0.02, soundObject.volume * 0.35 );
+          } catch { }
           soundObject.pause();
           soundObject.remove();
           soundObject = null;

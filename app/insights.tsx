@@ -161,8 +161,8 @@ export default function StatisticsScreen() {
     ? Number.NEGATIVE_INFINITY
     : (() => {
       const start = new Date(reportNow);
-      start.setUTCHours(0, 0, 0, 0);
-      start.setUTCDate(start.getUTCDate() - (reportRangeDays ?? 0) + 1);
+      start.setHours(0, 0, 0, 0);
+      start.setDate(start.getDate() - (reportRangeDays ?? 0) + 1);
       return start.getTime();
     })();
   const reportInterruptions = interruptions.filter((interruption) => {
@@ -205,8 +205,8 @@ export default function StatisticsScreen() {
   const exportSessions = useMemo(() => {
     const reportStart = reportRange === 'all' ? null : new Date(reportNow);
     if (reportStart) {
-      reportStart.setUTCHours(0, 0, 0, 0);
-      reportStart.setUTCDate(reportStart.getUTCDate() - (reportRangeDays ?? 0) + 1);
+      reportStart.setHours(0, 0, 0, 0);
+      reportStart.setDate(reportStart.getDate() - (reportRangeDays ?? 0) + 1);
     }
     return sessions.filter((session) => {
       const timestamp = new Date(session.start_time).getTime();
@@ -218,10 +218,10 @@ export default function StatisticsScreen() {
   const previousPeriodFocusSeconds = useMemo(() => {
     if (reportRange === 'all') return null;
     const currentStart = new Date(reportNow);
-    currentStart.setUTCHours(0, 0, 0, 0);
-    currentStart.setUTCDate(currentStart.getUTCDate() - reportRange + 1);
+    currentStart.setHours(0, 0, 0, 0);
+    currentStart.setDate(currentStart.getDate() - reportRange + 1);
     const previousStart = new Date(currentStart);
-    previousStart.setUTCDate(previousStart.getUTCDate() - reportRange);
+    previousStart.setDate(previousStart.getDate() - reportRange);
     const previousSessions = completedFocusSessions.filter((session) => {
       const timestamp = new Date(session.start_time).getTime();
       return timestamp >= previousStart.getTime() && timestamp < currentStart.getTime();
@@ -236,11 +236,11 @@ export default function StatisticsScreen() {
     if (reportRange === 7) {
       return Array.from({length: 7}, (_, index) => {
         const date = new Date(reportNow);
-        date.setUTCHours(0, 0, 0, 0);
-        date.setUTCDate(date.getUTCDate() - 6 + index);
-        const key = date.toISOString().slice(0, 10);
-        return {day: date.toLocaleDateString(undefined, {weekday: 'short', timeZone: 'UTC'}), date: key,
-          minutes: Math.round((dateMap.get(key) ?? 0) / 60), sessions: 0};
+        date.setHours(0, 0, 0, 0);
+        date.setDate(date.getDate() - 6 + index);
+        const key = toLocalDateKey(date);
+        return {day: date.toLocaleDateString(undefined, {weekday: 'short'}), date: key,
+          minutes: Math.floor((dateMap.get(key) ?? 0) / 60), sessions: 0};
       });
     }
     const months = reportRange === 'all' ? 12 : Math.ceil(reportRange / 7);

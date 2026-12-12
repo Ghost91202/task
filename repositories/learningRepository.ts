@@ -1,8 +1,9 @@
 import * as Crypto from 'expo-crypto';
 import type { SQLiteVariadicBindParams } from 'expo-sqlite';
-import { enqueueSync, getDb, getLocalExamAttempts, getLocalExamQuestions, getQueuedRecordActions, removeQueuedRecord, saveLocalExamAttempt, saveLocalExamQuestion, deleteLocalExamQuestion } from '../database/localDb';
+import { accountTransaction, enqueueSync, getDb, getLocalExamAttempts, getLocalExamQuestions, getQueuedRecordActions, removeQueuedRecord, saveLocalExamAttempt, saveLocalExamQuestion, deleteLocalExamQuestion } from '../database/localDb';
 import { isSupabaseConfigured, supabase } from '../services/supabase/client';
 import { isPublicSchemaMissing, reportPublicSchemaError } from '../services/supabase/schemaStatus';
+import { fetchWithCache } from '../utils/queryCache';
 import { isUuid } from '../utils/idUtils';
 import { getCurrentLocalDate, getLocalDayBoundsUTC } from '../utils/dateUtils';
 import {
@@ -45,6 +46,7 @@ function bindParams( ...values: unknown[] ): SQLiteVariadicBindParams {
 type LearningTable =
   | 'study_plans'
   | 'study_plan_tasks'
+  | 'long_term_goals'
   | 'exams'
   | 'exam_topics'
   | 'flashcards'
@@ -74,12 +76,25 @@ async function cacheRemoteRow( table: LearningTable, row: Record<string, unknown
       await db.runAsync(
         `INSERT OR REPLACE INTO local_study_tasks
          (id, user_id, plan_id, parent_task_id, subject_id, title, details, due_at, priority,
-          estimated_minutes, completed_at, sort_order, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          estimated_minutes, completed_at, sort_order, goal_id, scheduled_start, scheduled_end, recurrence_rule, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         bindParams(
-          row.id, row.user_id, row.plan_id, row.parent_task_id, row.subject_id, row.title,
-          row.details, row.due_at, row.priority, row.estimated_minutes, row.completed_at,
-          row.sort_order, row.created_at, row.updated_at,
+          row.id, row.user_id, row.plan_id ?? null, row.parent_task_id ?? null, row.subject_id ?? null, row.title,
+          row.details ?? null, row.due_at ?? null, row.priority ?? 2, row.estimated_minutes ?? 30, row.completed_at ?? null,
+          row.sort_order ?? 0, row.goal_id ?? null, row.scheduled_start ?? null, row.scheduled_end ?? null,
+          row.recurrence_rule ?? null, row.created_at, row.updated_at,
+        )
+      );
+      break;
+    case 'long_term_goals':
+      await db.runAsync(
+        `INSERT OR REPLACE INTO local_long_term_goals
+         (id, user_id, parent_goal_id, level, title, description, category, subject_id, period_key, target_minutes, status, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        bindParams(
+          row.id, row.user_id, row.parent_goal_id ?? null, row.level, row.title,
+          row.description ?? null, row.category ?? 'study', row.subject_id ?? null,
+          row.period_key, row.target_minutes ?? 0, row.status ?? 'active', row.created_at, row.updated_at
         )
       );
       break;
@@ -133,12 +148,36 @@ async function cacheRemoteRow( table: LearningTable, row: Record<string, unknown
   }
 }
 
-async function loadCloudRows<T extends { id: string }>(
+export const cacheRemoteLearningRow = cacheRemoteRow;
+
+export async function deleteCachedLearningRow(
+  table: LearningTable,
+  userId: string,
+  recordId: string
+): Promise<void> {
+  const db = await getDb();
+  const tableMap: Record<LearningTable, string> = {
+    study_plans: 'local_study_plans',
+    study_plan_tasks: 'local_study_tasks',
+    long_term_goals: 'local_long_term_goals',
+    exams: 'local_study_exams',
+    exam_topics: 'local_exam_topics',
+    flashcards: 'local_flashcards',
+    learning_notes: 'local_learning_notes',
+  };
+  await db.runAsync(
+    `DELETE FROM ${ tableMap[ table ] } WHERE id = ? AND user_id = ?`,
+    [ recordId, userId ]
+  );
+}
+
+const LEARNING_CLOUD_COOLDOWN_MS = 45_000;
+
+async function syncTableFromCloud<T extends { id: string; updated_at?: string | null }>(
   table: LearningTable,
   userId: string,
   localRows: T[]
 ): Promise<T[]> {
-  if ( !isSupabaseConfigured || !isUuid( userId ) || isPublicSchemaMissing() ) return localRows;
   const { data, error } = await supabase.from( table ).select( '*' ).eq( 'user_id', userId );
   if ( error ) {
     if ( !reportPublicSchemaError( error ) ) {
@@ -149,11 +188,20 @@ async function loadCloudRows<T extends { id: string }>(
 
   const queuedActions = await getQueuedRecordActions( table, userId );
   const queuedById = new Map( queuedActions.map( ( action ) => [ action.recordId, action.action ] ) );
+  const localById = new Map( localRows.map( ( row ) => [ row.id, row ] ) );
   const merged = new Map<string, T>();
   for ( const row of ( data ?? [] ) as T[] ) {
     const queuedAction = queuedById.get( row.id );
-    if ( queuedAction === 'delete' ) continue;
-    if ( queuedAction ) continue;
+    if ( queuedAction === 'delete' || queuedAction ) continue;
+    const localRow = localById.get( row.id );
+    if (
+      localRow?.updated_at &&
+      row.updated_at &&
+      Date.parse( localRow.updated_at ) > Date.parse( row.updated_at )
+    ) {
+      merged.set( row.id, localRow );
+      continue;
+    }
     merged.set( row.id, row );
     await cacheRemoteRow( table, row as Record<string, unknown> );
   }
@@ -163,6 +211,33 @@ async function loadCloudRows<T extends { id: string }>(
     else if ( queuedAction ) merged.set( row.id, row );
   }
   return Array.from( merged.values() );
+}
+
+async function loadCloudRows<T extends { id: string }>(
+  table: LearningTable,
+  userId: string,
+  localRows: T[]
+): Promise<T[]> {
+  if ( !isSupabaseConfigured || !isUuid( userId ) || isPublicSchemaMissing() ) return localRows;
+
+  // Local-first: return SQLite rows immediately when present, and refresh cloud at most every 45s in background.
+  if ( localRows.length > 0 ) {
+    void fetchWithCache( {
+      userId,
+      namespace: `learn_sync:${ table }`,
+      staleTimeMs: LEARNING_CLOUD_COOLDOWN_MS,
+      fetcher: () => syncTableFromCloud( table, userId, localRows ),
+    } ).catch( () => {} );
+    return localRows;
+  }
+
+  const { data } = await fetchWithCache( {
+    userId,
+    namespace: `learn_sync:${ table }`,
+    staleTimeMs: LEARNING_CLOUD_COOLDOWN_MS,
+    fetcher: () => syncTableFromCloud( table, userId, localRows ),
+  } );
+  return data;
 }
 
 export const learningRepository = {
@@ -229,8 +304,12 @@ export const learningRepository = {
       planId?: string | null;
       parentTaskId?: string | null;
       subjectId?: string | null;
+      goalId?: string | null;
       details?: string;
       dueAt?: string | null;
+      scheduledStart?: string | null;
+      scheduledEnd?: string | null;
+      recurrenceRule?: string | null;
       priority: StudyPriority;
       estimatedMinutes: number;
     }
@@ -242,9 +321,13 @@ export const learningRepository = {
       plan_id: input.planId ?? null,
       parent_task_id: input.parentTaskId ?? null,
       subject_id: input.subjectId ?? null,
+      goal_id: input.goalId ?? null,
       title: input.title.trim(),
       details: input.details?.trim() || null,
       due_at: input.dueAt ?? null,
+      scheduled_start: input.scheduledStart ?? null,
+      scheduled_end: input.scheduledEnd ?? null,
+      recurrence_rule: input.recurrenceRule ?? null,
       priority: input.priority,
       estimated_minutes: input.estimatedMinutes,
       completed_at: null,
@@ -255,12 +338,13 @@ export const learningRepository = {
     const db = await getDb();
     await db.runAsync(
       `INSERT INTO local_study_tasks
-       (id, user_id, plan_id, parent_task_id, subject_id, title, details, due_at, priority,
-        estimated_minutes, completed_at, sort_order, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (id, user_id, plan_id, parent_task_id, subject_id, goal_id, title, details, due_at,
+        scheduled_start, scheduled_end, recurrence_rule, priority, estimated_minutes, completed_at, sort_order, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
-        task.id, task.user_id, task.plan_id, task.parent_task_id, task.subject_id, task.title,
-        task.details, task.due_at, task.priority, task.estimated_minutes, task.completed_at,
+        task.id, task.user_id, task.plan_id, task.parent_task_id, task.subject_id, task.goal_id ?? null,
+        task.title, task.details, task.due_at, task.scheduled_start ?? null, task.scheduled_end ?? null,
+        task.recurrence_rule ?? null, task.priority, task.estimated_minutes, task.completed_at,
         task.sort_order, task.created_at, task.updated_at,
       ]
     );
@@ -307,7 +391,22 @@ export const learningRepository = {
   async updateTask(
     userId: string,
     taskId: string,
-    updates: Pick<StudyTask, 'title' | 'details' | 'due_at' | 'priority' | 'estimated_minutes' | 'subject_id' | 'plan_id'>
+    updates: Partial<
+      Pick<
+        StudyTask,
+        | 'title'
+        | 'details'
+        | 'due_at'
+        | 'priority'
+        | 'estimated_minutes'
+        | 'subject_id'
+        | 'plan_id'
+        | 'goal_id'
+        | 'scheduled_start'
+        | 'scheduled_end'
+        | 'recurrence_rule'
+      >
+    >
   ): Promise<void> {
     const db = await getDb();
     const task = await db.getFirstAsync<StudyTask>(
@@ -318,19 +417,22 @@ export const learningRepository = {
     const updatedTask: StudyTask = {
       ...task,
       ...updates,
-      title: updates.title.trim(),
-      details: updates.details?.trim() || null,
+      title: ( updates.title ?? task.title ).trim(),
+      details: updates.details !== undefined ? ( updates.details?.trim() || null ) : task.details,
       updated_at: now(),
     };
     await db.runAsync(
       `UPDATE local_study_tasks
-       SET plan_id = ?, subject_id = ?, title = ?, details = ?, due_at = ?, priority = ?,
-           estimated_minutes = ?, updated_at = ?
+       SET plan_id = ?, subject_id = ?, goal_id = ?, title = ?, details = ?, due_at = ?,
+           scheduled_start = ?, scheduled_end = ?, recurrence_rule = ?,
+           priority = ?, estimated_minutes = ?, updated_at = ?
        WHERE id = ? AND user_id = ?`,
       [
-        updatedTask.plan_id, updatedTask.subject_id, updatedTask.title, updatedTask.details,
-        updatedTask.due_at, updatedTask.priority, updatedTask.estimated_minutes,
-        updatedTask.updated_at, taskId, userId,
+        updatedTask.plan_id, updatedTask.subject_id, updatedTask.goal_id ?? null,
+        updatedTask.title, updatedTask.details, updatedTask.due_at,
+        updatedTask.scheduled_start ?? null, updatedTask.scheduled_end ?? null,
+        updatedTask.recurrence_rule ?? null, updatedTask.priority,
+        updatedTask.estimated_minutes, updatedTask.updated_at, taskId, userId,
       ]
     );
     await queueCloudChange( 'update', 'study_plan_tasks', updatedTask );
@@ -352,9 +454,9 @@ export const learningRepository = {
       pending.push( ...children.map( ( child ) => child.id ) );
     }
 
-    await db.withTransactionAsync( async () => {
+    await accountTransaction( async ( tx ) => {
       for ( const id of taskIds ) {
-        await db.runAsync( 'DELETE FROM local_study_tasks WHERE id = ? AND user_id = ?', [ id, userId ] );
+        await tx.runAsync( 'DELETE FROM local_study_tasks WHERE id = ? AND user_id = ?', [ id, userId ] );
       }
     } );
     for ( const id of taskIds ) {
@@ -496,12 +598,12 @@ export const learningRepository = {
       'SELECT id FROM local_exam_topics WHERE exam_id = ? AND user_id = ?',
       [ examId, userId ]
     );
-    await db.withTransactionAsync( async () => {
-      await db.runAsync(
+    await accountTransaction( async ( tx ) => {
+      await tx.runAsync(
         'DELETE FROM local_exam_topics WHERE exam_id = ? AND user_id = ?',
         [ examId, userId ]
       );
-      await db.runAsync(
+      await tx.runAsync(
         'DELETE FROM local_study_exams WHERE id = ? AND user_id = ?',
         [ examId, userId ]
       );

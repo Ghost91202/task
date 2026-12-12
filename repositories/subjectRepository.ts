@@ -4,18 +4,20 @@ import {
   getDb,
   getLocalSubjects,
   getLocalSubjectAssociations,
-  deduplicateLocalSubjects,
+  seedGuestSubjects,
   getQueuedRecordActions,
   insertLocalSubject,
   deleteLocalSubject,
   enqueueSync,
-  removeQueuedRecord,
+  accountTransaction,
 } from '../database/localDb';
 import type { Subject, CreateSubjectPayload, SubjectAssociations, SubjectDeleteStrategy } from '../types';
 import { isUuid } from '../utils/idUtils';
 import { isPublicSchemaMissing, reportPublicSchemaError } from '../services/supabase/schemaStatus';
+import { fetchWithCache } from '../utils/queryCache';
 
 const getAllInFlight = new Map<string, Promise<Subject[]>>();
+const SUBJECT_CLOUD_COOLDOWN_MS = 45_000;
 
 export const subjectRepository = {
   async getAll( userId: string, forceCloudSync: boolean = false, includeArchived: boolean = false ): Promise<Subject[]> {
@@ -24,13 +26,17 @@ export const subjectRepository = {
     if ( pending ) return pending;
 
     const promise = ( async () => {
-      await deduplicateLocalSubjects( userId );
       const local = await getLocalSubjects( userId, includeArchived );
 
-      // Local-first: Return immediately if local subjects exist
+      // Local-first: Return immediately if local subjects exist, and avoid hitting Supabase on every tab switch
       if ( local.length > 0 && !forceCloudSync ) {
         if ( isSupabaseConfigured && isUuid( userId ) && !isPublicSchemaMissing() ) {
-          void this.fetchAndCacheRemote( userId ).catch( () => {} );
+          void fetchWithCache( {
+            userId,
+            namespace: 'subjects_sync',
+            staleTimeMs: SUBJECT_CLOUD_COOLDOWN_MS,
+            fetcher: () => this.fetchAndCacheRemote( userId ),
+          } ).catch( () => {} );
         }
         return local;
       }
@@ -53,10 +59,6 @@ export const subjectRepository = {
       }
 
       if ( isUuid( userId ) ) return local;
-
-      // Re-check local in case another call seeded while we waited
-      const rechecked = await getLocalSubjects( userId );
-      if ( rechecked.length > 0 ) return rechecked;
 
       // Guest profiles have no cloud trigger to create their starter subjects.
       const defaultStarter: Subject[] = [
@@ -106,10 +108,8 @@ export const subjectRepository = {
         },
       ];
 
-      for ( const s of defaultStarter ) {
-        await insertLocalSubject( s );
-      }
-      return defaultStarter;
+      await seedGuestSubjects( userId, defaultStarter );
+      return getLocalSubjects( userId, includeArchived );
     } )();
 
     getAllInFlight.set( key, promise );
@@ -121,30 +121,6 @@ export const subjectRepository = {
   },
 
   async getById( userId: string, subjectId: string ): Promise<Subject | null> {
-    if ( !isUuid( subjectId ) ) return null;
-    if ( isSupabaseConfigured && isUuid( userId ) && !isPublicSchemaMissing() ) {
-      const { data, error } = await supabase
-        .from( 'subjects' )
-        .select( '*' )
-        .eq( 'id', subjectId )
-        .eq( 'user_id', userId )
-        .maybeSingle();
-      if ( error ) {
-        if ( reportPublicSchemaError( error ) ) {
-          const db = await getDb();
-          return db.getFirstAsync<Subject>(
-            'SELECT * FROM local_subjects WHERE id = ? AND user_id = ?',
-            [ subjectId, userId ]
-          );
-        }
-        throw new Error( `Could not load subject: ${ error.message }` );
-      }
-      if ( data ) {
-        await insertLocalSubject( data as Subject );
-        return data as Subject;
-      }
-    }
-
     const db = await getDb();
     return db.getFirstAsync<Subject>(
       'SELECT * FROM local_subjects WHERE id = ? AND user_id = ?',
@@ -167,9 +143,15 @@ export const subjectRepository = {
         return null;
       }
 
-      for ( const row of data ) {
-        await insertLocalSubject( row as Subject );
-      }
+      await accountTransaction( async ( tx ) => {
+        const queued = await tx.getAllAsync<{ record_id: string }>(
+          "SELECT record_id FROM sync_queue WHERE table_name = 'subjects' AND user_id = ?", [ userId ]
+        );
+        const pendingIds = new Set( queued.map( row => row.record_id ) );
+        for ( const row of data ) {
+          if ( !pendingIds.has( row.id ) ) await insertLocalSubject( row as Subject, tx );
+        }
+      } );
       return data as Subject[];
     } catch ( error ) {
       if ( !reportPublicSchemaError( error ) ) {
@@ -197,51 +179,16 @@ export const subjectRepository = {
       updated_at: now,
     };
 
-    // Save locally first
-    await insertLocalSubject( newSubject );
-
-    // Queue or push remote
-    if ( isSupabaseConfigured && isUuid( userId ) ) {
-      const baseRecord = {
-        id: newSubject.id,
-        user_id: newSubject.user_id,
-        name: newSubject.name,
-        color: newSubject.color,
-        icon: newSubject.icon,
-        goal_minutes_per_week: newSubject.goal_minutes_per_week,
-        total_seconds: newSubject.total_seconds,
-        created_at: newSubject.created_at,
-        updated_at: newSubject.updated_at,
-      };
-      if ( isPublicSchemaMissing() ) {
-        await enqueueSync( 'insert', 'subjects', baseRecord );
-        return newSubject;
-      }
-      try {
-        let { error } = await supabase.from( 'subjects' ).insert( newSubject );
-        if ( error && error.message?.includes( 'column' ) ) {
-          ( { error } = await supabase.from( 'subjects' ).insert( baseRecord ) );
-        }
-        if ( error ) {
-          reportPublicSchemaError( error );
-          await enqueueSync( 'insert', 'subjects', baseRecord );
-        } else {
-          await removeQueuedRecord( 'subjects', userId, id );
-        }
-      } catch ( error ) {
-        if ( !reportPublicSchemaError( error ) ) {
-          console.error( '[Subjects] Cloud create failed; queued for sync:', error );
-        }
-        await enqueueSync( 'insert', 'subjects', baseRecord );
-      }
-    }
+    await accountTransaction( async tx => {
+      await insertLocalSubject( newSubject, tx );
+      if ( isUuid( userId ) ) await enqueueSync( 'insert', 'subjects', newSubject, tx );
+    } );
 
     return newSubject;
   },
 
   async update( id: string, updates: Partial<Subject>, userId: string ): Promise<void> {
     const now = new Date().toISOString();
-    const db = await getDb();
     const safeUpdates = {
       ...( updates.name !== undefined ? { name: updates.name.trim() } : {} ),
       ...( updates.description !== undefined ? { description: updates.description?.trim() || null } : {} ),
@@ -253,77 +200,38 @@ export const subjectRepository = {
       ...( updates.is_archived !== undefined ? { is_archived: updates.is_archived } : {} ),
       ...( updates.archived_at !== undefined ? { archived_at: updates.archived_at } : {} ),
     };
-    await db.runAsync(
-      `UPDATE local_subjects
-       SET name = COALESCE(?, name),
-           description = CASE WHEN ? = 1 THEN ? ELSE description END,
-           color = COALESCE(?, color),
-           icon = COALESCE(?, icon),
-           goal_minutes_per_week = COALESCE(?, goal_minutes_per_week),
-           is_archived = COALESCE(?, is_archived),
-           archived_at = CASE WHEN ? = 1 THEN ? ELSE archived_at END,
-           updated_at = ?
-       WHERE id = ? AND user_id = ?`,
-      [
-        safeUpdates.name ?? null,
-        updates.description !== undefined ? 1 : 0,
-        safeUpdates.description ?? null,
-        safeUpdates.color ?? null,
-        safeUpdates.icon ?? null,
-        safeUpdates.goal_minutes_per_week ?? null,
-        updates.is_archived !== undefined ? ( updates.is_archived ? 1 : 0 ) : null,
-        updates.archived_at !== undefined ? 1 : 0,
-        safeUpdates.archived_at ?? null,
-        now,
-        id,
-        userId,
-      ]
-    );
-
-    if ( isSupabaseConfigured && isUuid( userId ) && isUuid( id ) ) {
-      const legacySafeUpdates = {
-        ...( safeUpdates.name !== undefined ? { name: safeUpdates.name } : {} ),
-        ...( safeUpdates.color !== undefined ? { color: safeUpdates.color } : {} ),
-        ...( safeUpdates.icon !== undefined ? { icon: safeUpdates.icon } : {} ),
-        ...( safeUpdates.goal_minutes_per_week !== undefined
-          ? { goal_minutes_per_week: safeUpdates.goal_minutes_per_week }
-          : {} ),
-        updated_at: now,
-      };
-      if ( isPublicSchemaMissing() ) {
-        await enqueueSync( 'update', 'subjects', { id, user_id: userId, ...legacySafeUpdates } );
-        return;
+    await accountTransaction( async tx => {
+      const result = await tx.runAsync(
+        `UPDATE local_subjects
+         SET name = COALESCE(?, name),
+             description = CASE WHEN ? = 1 THEN ? ELSE description END,
+             color = COALESCE(?, color),
+             icon = COALESCE(?, icon),
+             goal_minutes_per_week = COALESCE(?, goal_minutes_per_week),
+             is_archived = COALESCE(?, is_archived),
+             archived_at = CASE WHEN ? = 1 THEN ? ELSE archived_at END,
+             updated_at = ?
+         WHERE id = ? AND user_id = ?`,
+        [
+          safeUpdates.name ?? null,
+          updates.description !== undefined ? 1 : 0,
+          safeUpdates.description ?? null,
+          safeUpdates.color ?? null,
+          safeUpdates.icon ?? null,
+          safeUpdates.goal_minutes_per_week ?? null,
+          updates.is_archived !== undefined ? ( updates.is_archived ? 1 : 0 ) : null,
+          updates.archived_at !== undefined ? 1 : 0,
+          safeUpdates.archived_at ?? null,
+          now,
+          id,
+          userId,
+        ]
+      );
+      if ( !result.changes ) throw new Error( 'Subject is no longer available.' );
+      if ( isUuid( userId ) ) {
+        await enqueueSync( 'update', 'subjects', { id, user_id: userId, ...safeUpdates, updated_at: now }, tx );
       }
-      try {
-        let res = await supabase
-          .from( 'subjects' )
-          .update( { ...safeUpdates, updated_at: now } )
-          .eq( 'id', id )
-          .eq( 'user_id', userId )
-          .select( 'id' )
-          .maybeSingle();
-        if ( res.error && res.error.message?.includes( 'column' ) ) {
-          res = await supabase
-            .from( 'subjects' )
-            .update( legacySafeUpdates )
-            .eq( 'id', id )
-            .eq( 'user_id', userId )
-            .select( 'id' )
-            .maybeSingle();
-        }
-        if ( res.error ) throw res.error;
-        if ( res.data ) {
-          await removeQueuedRecord( 'subjects', userId, id );
-          return;
-        }
-        await enqueueSync( 'update', 'subjects', { id, user_id: userId, ...legacySafeUpdates } );
-      } catch ( error ) {
-        if ( !reportPublicSchemaError( error ) ) {
-          console.error( '[Subjects] Cloud update failed; queued for sync:', error );
-        }
-        await enqueueSync( 'update', 'subjects', { id, user_id: userId, ...legacySafeUpdates } );
-      }
-    }
+    } );
   },
 
   async getAssociations( userId: string, id: string ): Promise<SubjectAssociations> {
@@ -348,51 +256,5 @@ export const subjectRepository = {
     reassignSubjectId: string | null = null
   ): Promise<void> {
     await deleteLocalSubject( id, userId, strategy, reassignSubjectId );
-    if ( isSupabaseConfigured && isUuid( userId ) && isUuid( id ) ) {
-      if ( isPublicSchemaMissing() ) {
-        await enqueueSync( 'delete', 'subjects', { id, user_id: userId } );
-        return;
-      }
-      try {
-        const targetId = strategy === 'reassign' && reassignSubjectId && isUuid( reassignSubjectId )
-          ? reassignSubjectId
-          : null;
-        if ( targetId ) {
-          await Promise.all( [
-            supabase.from( 'focus_sessions' ).update( { subject_id: targetId } ).eq( 'subject_id', id ).eq( 'user_id', userId ),
-            supabase.from( 'study_plan_tasks' ).update( { subject_id: targetId } ).eq( 'subject_id', id ).eq( 'user_id', userId ),
-            supabase.from( 'exams' ).update( { subject_id: targetId } ).eq( 'subject_id', id ).eq( 'user_id', userId ),
-            supabase.from( 'flashcards' ).update( { subject_id: targetId } ).eq( 'subject_id', id ).eq( 'user_id', userId ),
-            supabase.from( 'learning_notes' ).update( { subject_id: targetId } ).eq( 'subject_id', id ).eq( 'user_id', userId ),
-            supabase.from( 'study_goals' ).update( { subject_id: targetId } ).eq( 'subject_id', id ).eq( 'user_id', userId ),
-          ] );
-        } else {
-          if ( strategy === 'delete_tasks' ) {
-            await supabase
-              .from( 'study_plan_tasks' )
-              .delete()
-              .eq( 'subject_id', id )
-              .eq( 'user_id', userId )
-              .is( 'completed_at', null );
-          }
-          await Promise.all( [
-            supabase.from( 'focus_sessions' ).update( { subject_id: null } ).eq( 'subject_id', id ).eq( 'user_id', userId ),
-            supabase.from( 'exams' ).update( { subject_id: null } ).eq( 'subject_id', id ).eq( 'user_id', userId ),
-            supabase.from( 'flashcards' ).update( { subject_id: null } ).eq( 'subject_id', id ).eq( 'user_id', userId ),
-            supabase.from( 'learning_notes' ).update( { subject_id: null } ).eq( 'subject_id', id ).eq( 'user_id', userId ),
-            supabase.from( 'study_plan_tasks' ).update( { subject_id: null } ).eq( 'subject_id', id ).eq( 'user_id', userId ),
-            supabase.from( 'study_goals' ).delete().eq( 'subject_id', id ).eq( 'user_id', userId ),
-          ] );
-        }
-        const { error } = await supabase.from( 'subjects' ).delete().eq( 'id', id ).eq( 'user_id', userId );
-        if ( error ) throw error;
-        await removeQueuedRecord( 'subjects', userId, id );
-      } catch ( error ) {
-        if ( !reportPublicSchemaError( error ) ) {
-          console.error( '[Subjects] Cloud delete failed; queued for sync:', error );
-        }
-        await enqueueSync( 'delete', 'subjects', { id, user_id: userId } );
-      }
-    }
   },
 };

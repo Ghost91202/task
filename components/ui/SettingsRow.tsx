@@ -1,7 +1,8 @@
 import React from 'react';
-import { Switch, TouchableOpacity, View, StyleSheet } from 'react-native';
+import { TouchableOpacity, View, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { AppText as Text } from './AppText';
+import { ToggleSwitch } from './SelectionControls';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { BorderRadius, Spacing, TouchTarget } from '../../theme/spacing';
 import { Typography } from '../../theme/typography';
@@ -45,11 +46,10 @@ export const SettingsRow: React.FC<SettingsRowProps> = ( {
         ) : null}
       </View>
       {typeof value === 'boolean' && onValueChange ? (
-        <Switch
+        <ToggleSwitch
           value={value}
           disabled={disabled}
           onValueChange={onValueChange}
-          trackColor={{ false: colors.surfaceSecondary, true: colors.accent }}
           accessibilityLabel={title}
         />
       ) : (

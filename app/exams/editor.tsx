@@ -4,6 +4,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { AppText as Text } from '../../components/ui/AppText';
 import { Button } from '../../components/ui/Button';
+import { Chip } from '../../components/ui/Chip';
 import { DatePickerField } from '../../components/ui/DatePickerField';
 import { FullScreenEditor } from '../../components/ui/FullScreenEditor';
 import { SubjectSelectorSheet } from '../../components/ui/SubjectSelectorSheet';
@@ -14,9 +15,16 @@ import { learningRepository } from '../../repositories/learningRepository';
 import { useAuthStore } from '../../stores/authStore';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { useSubjectStore } from '../../stores/subjectStore';
+import { clearDraft, loadDraft, saveDraft } from '../../utils/draftStorage';
+import {
+  loadExamReminderConfig,
+  saveExamReminderConfig,
+  scheduleLearningReminder,
+} from '../../utils/learningNotifications';
+import type { ExamReminderIntervalKey } from '../../utils/reminderSchedule';
 import { BorderRadius, Spacing, TouchTarget } from '../../theme/spacing';
 import { Typography } from '../../theme/typography';
-import { getCurrentLocalDate } from '../../utils/dateUtils';
+import { getCurrentLocalDate, toLocalDateKey } from '../../utils/dateUtils';
 import type { StudyExam } from '../../types';
 
 export default function ExamEditorScreen() {
@@ -38,6 +46,7 @@ export default function ExamEditorScreen() {
   const [ prepStartDate, setPrepStartDate ] = useState<string | null>( null );
   const [ reminderDate, setReminderDate ] = useState<string | null>( null );
   const [ reminderTime, setReminderTime ] = useState<string | null>( '09:00' );
+  const [ reminderIntervals, setReminderIntervals ] = useState<ExamReminderIntervalKey[]>( [ '1d' ] );
   const [ syllabusDraft, setSyllabusDraft ] = useState( '' );
   const [ syllabusTopics, setSyllabusTopics ] = useState<string[]>( [] );
   const [ subjectPickerOpen, setSubjectPickerOpen ] = useState( false );
@@ -45,6 +54,47 @@ export default function ExamEditorScreen() {
   const [ dateError, setDateError ] = useState<string | null>( null );
   const [ timeError, setTimeError ] = useState<string | null>( null );
   const [ saving, setSaving ] = useState( false );
+  const [ draftRestored, setDraftRestored ] = useState( false );
+
+  useEffect( () => {
+    if ( id ) return;
+    let active = true;
+    void loadDraft<{
+      title?: string;
+      subjectId?: string | null;
+      examDate?: string | null;
+      startTime?: string | null;
+      endTime?: string | null;
+      syllabusTopics?: string[];
+    }>( 'exam', userId, 'new' ).then( ( draft ) => {
+      if ( !active || !draft ) return;
+      if ( draft.title || ( draft.syllabusTopics && draft.syllabusTopics.length > 0 ) ) {
+        if ( draft.title ) setTitle( draft.title );
+        if ( draft.subjectId !== undefined ) setSubjectId( draft.subjectId );
+        if ( draft.examDate !== undefined ) setExamDate( draft.examDate );
+        if ( draft.startTime !== undefined ) setStartTime( draft.startTime );
+        if ( draft.endTime !== undefined ) setEndTime( draft.endTime );
+        if ( Array.isArray( draft.syllabusTopics ) ) setSyllabusTopics( draft.syllabusTopics );
+        setDraftRestored( true );
+      }
+    } );
+    return () => { active = false; };
+  }, [ id, userId ] );
+
+  useEffect( () => {
+    if ( id || ( !title.trim() && syllabusTopics.length === 0 ) ) return;
+    const timer = setTimeout( () => {
+      void saveDraft( 'exam', userId, 'new', {
+        title,
+        subjectId,
+        examDate,
+        startTime,
+        endTime,
+        syllabusTopics,
+      } );
+    }, 450 );
+    return () => clearTimeout( timer );
+  }, [ endTime, examDate, id, startTime, subjectId, syllabusTopics, title, userId ] );
 
   useEffect( () => {
     void loadSubjects( userId );
@@ -62,11 +112,13 @@ export default function ExamEditorScreen() {
       setEndTime( found.end_time ?? null );
       setPrepStartDate( found.prep_start_date?.slice( 0, 10 ) ?? null );
       if ( found.reminder_at ) {
-        setReminderDate( found.reminder_at.slice( 0, 10 ) );
-        if ( found.reminder_at.length >= 16 ) {
-          setReminderTime( found.reminder_at.slice( 11, 16 ) );
+        const localTime = new Date(found.reminder_at);
+        if (!Number.isNaN(localTime.getTime())) {
+          setReminderDate(toLocalDateKey(localTime));
+          setReminderTime(String(localTime.getHours()).padStart(2,'0')+':'+String(localTime.getMinutes()).padStart(2,'0'));
         }
       }
+      void loadExamReminderConfig( found.id ).then( ( cfg ) => setReminderIntervals( cfg.intervals ) );
     } );
     return () => {
       active = false;
@@ -90,6 +142,7 @@ export default function ExamEditorScreen() {
   };
 
   const handleSave = async () => {
+    if (saving || (id && !loadedExam)) return;
     let valid = true;
     if ( !title.trim() ) {
       setTitleError( 'Enter an exam title.' );
@@ -112,7 +165,7 @@ export default function ExamEditorScreen() {
     if ( !valid || !examDate ) return;
 
     const reminderAt = reminderDate
-      ? `${ reminderDate }T${ reminderTime || '09:00' }:00`
+      ? new Date(`${ reminderDate }T${ reminderTime || '09:00' }:00`).toISOString()
       : null;
 
     setSaving( true );
@@ -126,6 +179,11 @@ export default function ExamEditorScreen() {
           end_time: endTime,
           prep_start_date: prepStartDate,
           reminder_at: reminderAt,
+        } );
+        await saveExamReminderConfig( loadedExam.id, reminderIntervals, reminderAt );
+        void scheduleLearningReminder( 'exam', loadedExam.id, userId, title.trim(), examDate, {
+          startTime,
+          subjectName: selectedSubject?.name ?? null,
         } );
         useToastStore.getState().show( 'Examination updated.', 'success' );
       } else {
@@ -144,8 +202,14 @@ export default function ExamEditorScreen() {
         for ( const topicTitle of syllabusTopics ) {
           await learningRepository.addExamTopic( userId, created.id, topicTitle );
         }
+        await saveExamReminderConfig( created.id, reminderIntervals, reminderAt );
+        void scheduleLearningReminder( 'exam', created.id, userId, title.trim(), examDate, {
+          startTime,
+          subjectName: selectedSubject?.name ?? null,
+        } );
         useToastStore.getState().show( 'Examination scheduled.', 'success' );
       }
+      await clearDraft( 'exam', userId, 'new' );
       router.back();
     } catch ( error ) {
       useToastStore.getState().show(
@@ -160,9 +224,12 @@ export default function ExamEditorScreen() {
   return (
     <FullScreenEditor
       title={loadedExam ? 'Edit Examination' : 'Schedule Examination'}
-      subtitle="Pick dates & times without manual formatting"
+      subtitle={draftRestored ? 'Restored unsaved exam draft' : undefined}
       primaryLabel={loadedExam ? 'Save' : 'Create'}
-      onBack={() => router.back()}
+      onBack={() => {
+        if ( !id ) void clearDraft( 'exam', userId, 'new' );
+        router.back();
+      }}
       onPrimaryAction={handleSave}
       hasUnsavedChanges={Boolean( title.trim() ) && !loadedExam}
       saving={saving}
@@ -206,7 +273,7 @@ export default function ExamEditorScreen() {
         }}
         allowClear={false}
         errorText={dateError}
-        helperText={isPastExam ? 'Note: selected date is in the past.' : 'Timezone-safe calendar date'}
+        helperText={isPastExam ? 'Note: selected date is in the past.' : null}
       />
 
       <View style={styles.twoCol}>
@@ -243,7 +310,7 @@ export default function ExamEditorScreen() {
       <View style={styles.twoCol}>
         <View style={styles.col}>
           <DatePickerField
-            label="Reminder Date"
+            label="Custom Reminder Date"
             value={reminderDate}
             onChange={setReminderDate}
             placeholder="Optional"
@@ -257,6 +324,36 @@ export default function ExamEditorScreen() {
             placeholder="09:00 AM"
             allowClear={false}
           />
+        </View>
+      </View>
+
+      <View style={styles.syllabusSection}>
+        <Text style={[ styles.label, { color: colors.textSecondary } ]}>COUNTDOWN REMINDERS</Text>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.xs }}>
+          {( [
+            [ '30d', '30d before' ],
+            [ '14d', '14d before' ],
+            [ '7d', '7d before' ],
+            [ '3d', '3d before' ],
+            [ '1d', '1d before' ],
+            [ '1h', '1h before' ],
+          ] as [ ExamReminderIntervalKey, string ][] ).map( ( [ key, lbl ] ) => {
+            const selected = reminderIntervals.includes( key );
+            return (
+              <Chip
+                key={key}
+                label={lbl}
+                selected={selected}
+                onPress={() =>
+                  setReminderIntervals( ( prev ) =>
+                    prev.includes( key )
+                      ? prev.filter( ( item ) => item !== key )
+                      : [ ...prev, key ]
+                  )
+                }
+              />
+            );
+          } )}
         </View>
       </View>
 
@@ -291,13 +388,6 @@ export default function ExamEditorScreen() {
           ) )}
         </View>
       )}
-
-      <Button
-        title={loadedExam ? 'Save Changes' : 'Create Examination'}
-        onPress={() => void handleSave()}
-        loading={saving}
-        style={{ width: '100%', marginTop: Spacing.sm }}
-      />
 
       <SubjectSelectorSheet
         visible={subjectPickerOpen}

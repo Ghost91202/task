@@ -2,19 +2,54 @@
 // Listens to network connectivity state changes and triggers background synchronization on reconnection.
 
 import NetInfo, { type NetInfoState } from '@react-native-community/netinfo';
+import { Platform } from 'react-native';
+
+if ( Platform.OS === 'web' ) {
+  // Prevent NetInfo from polling `HEAD /` on web route navigation.
+  NetInfo.configure( { reachabilityShouldRun: () => false } );
+}
 
 type ConnectivityListener = ( isOnline: boolean ) => void;
+
+function evaluateOnline( state: NetInfoState ): boolean {
+  if ( Platform.OS === 'web' ) {
+    const browserOnline = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
+    return browserOnline && state.isConnected !== false;
+  }
+  return Boolean( state.isConnected && state.isInternetReachable !== false );
+}
 
 class ConnectivityService {
   private isOnlineState: boolean = true;
   private listeners: Set<ConnectivityListener> = new Set();
   private unsubscribeNetInfo: ( () => void ) | null = null;
+  private unsubscribeWindowEvents: ( () => void ) | null = null;
 
   init(): void {
     if ( this.unsubscribeNetInfo ) return;
 
+    if ( Platform.OS === 'web' ) {
+      this.isOnlineState = typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
+      if ( typeof window !== 'undefined' && typeof window.addEventListener === 'function' ) {
+        const onOnline = () => {
+          this.isOnlineState = true;
+          this.notify( true );
+        };
+        const onOffline = () => {
+          this.isOnlineState = false;
+          this.notify( false );
+        };
+        window.addEventListener( 'online', onOnline );
+        window.addEventListener( 'offline', onOffline );
+        this.unsubscribeWindowEvents = () => {
+          window.removeEventListener( 'online', onOnline );
+          window.removeEventListener( 'offline', onOffline );
+        };
+      }
+    }
+
     this.unsubscribeNetInfo = NetInfo.addEventListener( ( state: NetInfoState ) => {
-      const isOnline = Boolean( state.isConnected && state.isInternetReachable !== false );
+      const isOnline = evaluateOnline( state );
       const changed = isOnline !== this.isOnlineState;
       this.isOnlineState = isOnline;
 
@@ -26,7 +61,7 @@ class ConnectivityService {
 
     // Fetch initial state
     NetInfo.fetch().then( ( state: NetInfoState ) => {
-      this.isOnlineState = Boolean( state.isConnected && state.isInternetReachable !== false );
+      this.isOnlineState = evaluateOnline( state );
       this.notify( this.isOnlineState );
     } ).catch( () => {} );
   }
@@ -58,6 +93,10 @@ class ConnectivityService {
     if ( this.unsubscribeNetInfo ) {
       this.unsubscribeNetInfo();
       this.unsubscribeNetInfo = null;
+    }
+    if ( this.unsubscribeWindowEvents ) {
+      this.unsubscribeWindowEvents();
+      this.unsubscribeWindowEvents = null;
     }
     this.listeners.clear();
   }

@@ -7,12 +7,14 @@ import { Button } from '../../components/ui/Button';
 import { UsernameInput } from '../../components/social/UsernameInput';
 import { useToastStore } from '../../components/ui/Toast';
 import { socialProfileRepository } from '../../repositories/socialProfileRepository';
+import { useAuthStore } from '../../stores/authStore';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { Spacing } from '../../theme/spacing';
 import { Typography } from '../../theme/typography';
 
 export default function UsernameSetupScreen() {
   const router = useRouter();
+  const { signOut } = useAuthStore();
   const { colors } = useSettingsStore();
   const [ username, setUsername ] = useState( '' );
   const [ canClaim, setCanClaim ] = useState( false );
@@ -67,9 +69,11 @@ export default function UsernameSetupScreen() {
           />
 
           <Button
-            title="Skip for Now"
+            title="Switch Account"
             variant="ghost"
-            onPress={() => router.replace( '/(tabs)' )}
+            onPress={() => {
+              void signOut().then( () => router.replace( '/(auth)/login' ) ).catch( () => {} );
+            }}
             style={{ width: '100%' }}
           />
         </ScrollView>

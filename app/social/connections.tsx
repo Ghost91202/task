@@ -15,9 +15,9 @@ import { useAuthStore } from '../../stores/authStore';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { Spacing, TouchTarget } from '../../theme/spacing';
 import { Typography } from '../../theme/typography';
-import type { ConnectionSummary, PendingSocialRequest, UserSearchResult } from '../../types/social';
+import type { ConnectionSummary, PendingSocialRequest, StudyBuddyMatch, UserSearchResult } from '../../types/social';
 
-type ConnTab = 'discover' | 'friends' | 'followers' | 'following' | 'requests' | 'blocked';
+type ConnTab = 'discover' | 'buddies' | 'friends' | 'followers' | 'following' | 'requests' | 'blocked';
 
 export default function ConnectionsScreen() {
   const { tab: initialTab } = useLocalSearchParams<{ tab?: ConnTab }>();
@@ -27,6 +27,7 @@ export default function ConnectionsScreen() {
 
   const [ activeTab, setActiveTab ] = useState<ConnTab>( initialTab ?? 'discover' );
   const [ search, setSearch ] = useState( '' );
+  const [ listFilter, setListFilter ] = useState( '' );
   const [ searchResults, setSearchResults ] = useState<UserSearchResult[]>( [] );
   const [ followers, setFollowers ] = useState<ConnectionSummary[]>( [] );
   const [ following, setFollowing ] = useState<ConnectionSummary[]>( [] );
@@ -34,6 +35,22 @@ export default function ConnectionsScreen() {
   const [ followReqs, setFollowReqs ] = useState<PendingSocialRequest[]>( [] );
   const [ friendReqs, setFriendReqs ] = useState<PendingSocialRequest[]>( [] );
   const [ blocked, setBlocked ] = useState<ConnectionSummary[]>( [] );
+  const [ buddies, setBuddies ] = useState<StudyBuddyMatch[]>( [] );
+
+  const [ buddyStatus, setBuddyStatus ] = useState<'loading' | 'ready' | 'error'>( 'loading' );
+  useFocusEffect( useCallback( () => {
+    if ( activeTab !== 'buddies' || isGuest || !user?.id ) return;
+    let current = true;
+    setBuddyStatus( 'loading' );
+    setBuddies( [] );
+    void socialProfileRepository.getStudyBuddyMatches( user.id ).then( matches => {
+      if ( current ) {
+        setBuddies( matches );
+        setBuddyStatus( 'ready' );
+      }
+    } ).catch( () => { if ( current ) setBuddyStatus( 'error' ); } );
+    return () => { current = false; };
+  }, [ activeTab, user, isGuest ] ) );
 
   const loadAll = useCallback( async () => {
     if ( isGuest || !user?.id ) return;
@@ -65,7 +82,7 @@ export default function ConnectionsScreen() {
         .then( ( list ) => {
           if ( active ) setSearchResults( list );
         } )
-        .catch( () => {} );
+        .catch( () => { } );
     }, 320 );
     return () => {
       active = false;
@@ -87,11 +104,13 @@ export default function ConnectionsScreen() {
         </View>
         <View style={{ flex: 1 }}>
           <Text style={[ styles.name, { color: colors.text } ]} numberOfLines={1}>
-            {person.display_name || 'Scholar'}
+            {person.display_name || ( person.username ? `@${ person.username }` : '7ask Member' )}
           </Text>
-          <Text style={[ styles.handle, { color: colors.textSecondary } ]} numberOfLines={1}>
-            @{person.username || 'user'}
-          </Text>
+          {person.username ? (
+            <Text style={[ styles.handle, { color: colors.textSecondary } ]} numberOfLines={1}>
+              @{person.username}
+            </Text>
+          ) : null}
         </View>
       </TouchableOpacity>
       {rightAction}
@@ -124,9 +143,13 @@ export default function ConnectionsScreen() {
           />
         ) : (
           <>
+            <Text style={{ fontSize: Typography.fontSize.xs, color: colors.textSecondary, lineHeight: 17 }}>
+              Following shares public study updates (one-way). Friends are mutual connections who can invite each other to private study rooms and shared plans.
+            </Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabsRow}>
               {( [
                 { id: 'discover', label: 'Find Users' },
+                { id: 'buddies', label: `Study Buddies (${ buddies.length })` },
                 { id: 'friends', label: `Friends (${ friends.length })` },
                 { id: 'followers', label: `Followers (${ followers.length })` },
                 { id: 'following', label: `Following (${ following.length })` },
@@ -182,48 +205,106 @@ export default function ConnectionsScreen() {
               </>
             )}
 
+            {activeTab === 'buddies' && (
+              buddyStatus !== 'ready' ? (
+                <Text style={{ color: colors.textSecondary }}>
+                  {buddyStatus === 'loading' ? 'Finding study buddies…' : 'Study Buddy discovery is unavailable. Try again later.'}
+                </Text>
+              ) : buddies.length === 0 ? (
+                <EmptyState
+                  icon="🤝"
+                  title="No Discoverable Study Buddies Yet"
+                  description="Enable Study Buddy discovery and add your study interests in Edit Profile to find a match."
+                  actionLabel="Edit Study Interests"
+                  onAction={() => router.push( '/profile/edit' as never )}
+                />
+              ) : (
+                buddies.map( ( b ) =>
+                  renderPersonRow(
+                    b,
+                    <View style={{ alignItems: 'flex-end', gap: 4 }}>
+                      {b.sharedInterests.length > 0 ? (
+                        <Text style={{ color: colors.accent, fontSize: 11, fontWeight: '700' }}>
+                          {b.sharedInterests.slice( 0, 2 ).join( ' · ' )}
+                        </Text>
+                      ) : null}
+                      <Button
+                        title="Invite / View"
+                        size="sm"
+                        variant="outline"
+                        onPress={() => router.push( `/profile/public?userId=${ b.id }` as never )}
+                      />
+                    </View>
+                  )
+                )
+              )
+            )}
+
+            {( activeTab === 'friends' || activeTab === 'followers' || activeTab === 'following' || activeTab === 'blocked' ) && (
+              <SearchInput
+                value={listFilter}
+                onChangeText={setListFilter}
+                placeholder={`Filter ${ activeTab } by name or @username…`}
+              />
+            )}
+
             {activeTab === 'friends' && (
               friends.length === 0
                 ? <EmptyState icon="🧑‍🤝‍🧑" title="No Friends Yet" description="Send a friend request from any discoverable profile." />
-                : friends.map( ( p ) =>
-                  renderPersonRow(
-                    p,
-                    <Button
-                      title="Remove"
-                      size="sm"
-                      variant="outline"
-                      onPress={async () => {
-                        await socialProfileRepository.removeFriend( user.id, p.id );
-                        void loadAll();
-                      }}
-                    />
+                : friends
+                  .filter( ( p ) => {
+                    const q = listFilter.trim().toLowerCase();
+                    return !q || ( p.display_name || '' ).toLowerCase().includes( q ) || ( p.username || '' ).toLowerCase().includes( q );
+                  } )
+                  .map( ( p ) =>
+                    renderPersonRow(
+                      p,
+                      <Button
+                        title="Remove"
+                        size="sm"
+                        variant="outline"
+                        onPress={async () => {
+                          await socialProfileRepository.removeFriend( user.id, p.id );
+                          void loadAll();
+                        }}
+                      />
+                    )
                   )
-                )
             )}
 
             {activeTab === 'followers' && (
               followers.length === 0
                 ? <EmptyState icon="🌱" title="No Followers Yet" description="Enable a public profile or share study posts to connect." />
-                : followers.map( ( p ) => renderPersonRow( p ) )
+                : followers
+                  .filter( ( p ) => {
+                    const q = listFilter.trim().toLowerCase();
+                    return !q || ( p.display_name || '' ).toLowerCase().includes( q ) || ( p.username || '' ).toLowerCase().includes( q );
+                  } )
+                  .map( ( p ) => renderPersonRow( p ) )
             )}
 
             {activeTab === 'following' && (
               following.length === 0
                 ? <EmptyState icon="🧭" title="Not Following Anyone" description="Search for study partners under Find Users." />
-                : following.map( ( p ) =>
-                  renderPersonRow(
-                    p,
-                    <Button
-                      title="Unfollow"
-                      size="sm"
-                      variant="outline"
-                      onPress={async () => {
-                        await socialProfileRepository.unfollow( user.id, p.id );
-                        void loadAll();
-                      }}
-                    />
+                : following
+                  .filter( ( p ) => {
+                    const q = listFilter.trim().toLowerCase();
+                    return !q || ( p.display_name || '' ).toLowerCase().includes( q ) || ( p.username || '' ).toLowerCase().includes( q );
+                  } )
+                  .map( ( p ) =>
+                    renderPersonRow(
+                      p,
+                      <Button
+                        title="Unfollow"
+                        size="sm"
+                        variant="outline"
+                        onPress={async () => {
+                          await socialProfileRepository.unfollow( user.id, p.id );
+                          void loadAll();
+                        }}
+                      />
+                    )
                   )
-                )
             )}
 
             {activeTab === 'requests' && (

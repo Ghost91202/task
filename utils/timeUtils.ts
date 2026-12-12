@@ -6,11 +6,95 @@ export function formatSeconds(seconds: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
+export function toWholeFocusMinutes(seconds: number): number {
+  if (!Number.isFinite(seconds) || seconds <= 0) return 0;
+  return Math.floor(seconds / 60);
+}
+
 export function formatMinutes(minutes: number): string {
-  if (minutes < 60) return `${minutes}m`;
-  const h = Math.floor(minutes / 60);
-  const m = minutes % 60;
+  const safe = Math.max(0, Math.floor(minutes));
+  if (safe < 60) return `${safe}m`;
+  const h = Math.floor(safe / 60);
+  const m = safe % 60;
   return m > 0 ? `${h}h ${m}m` : `${h}h`;
+}
+
+export function formatHumanDate(dateInput: Date | string): string {
+  const d =
+    typeof dateInput === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateInput.trim())
+      ? new Date(`${dateInput.trim()}T12:00:00`)
+      : typeof dateInput === 'string'
+        ? new Date(dateInput)
+        : dateInput;
+  if (Number.isNaN(d.getTime())) return String(dateInput);
+  const weekday = d.toLocaleDateString('en-GB', { weekday: 'short' });
+  const day = d.getDate();
+  const month = d.toLocaleDateString('en-GB', { month: 'short' });
+  return `${weekday}, ${day} ${month}`;
+}
+
+export function formatDueStatus(dueInput: string | Date, now: Date = new Date()): string {
+  const d =
+    typeof dueInput === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dueInput.trim())
+      ? new Date(`${dueInput.trim()}T12:00:00`)
+      : typeof dueInput === 'string'
+        ? new Date(dueInput)
+        : dueInput;
+  if (Number.isNaN(d.getTime())) return '';
+  const dueDay = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const diffDays = Math.round((dueDay.getTime() - today.getTime()) / 86400000);
+  if (diffDays === 0) return 'Due today';
+  if (diffDays === 1) return 'Due tomorrow';
+  if (diffDays < 0) {
+    if (diffDays === -1) return 'Overdue since yesterday';
+    if (diffDays >= -6) {
+      const wd = dueDay.toLocaleDateString('en-GB', { weekday: 'short' });
+      return `Overdue since ${wd}`;
+    }
+    return `Overdue (${formatHumanDate(dueDay)})`;
+  }
+  return `Due ${formatHumanDate(dueDay)}`;
+}
+
+export function formatWeekRangeLabel(dateInput: Date | string): string {
+  const base =
+    typeof dateInput === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateInput.trim())
+      ? new Date(`${dateInput.trim()}T12:00:00`)
+      : typeof dateInput === 'string'
+        ? new Date(dateInput)
+        : new Date(dateInput);
+  if (Number.isNaN(base.getTime())) return '';
+  const day = base.getDay();
+  const diffToMon = base.getDate() - day + (day === 0 ? -6 : 1);
+  const start = new Date(base);
+  start.setDate(diffToMon);
+  const end = new Date(start);
+  end.setDate(start.getDate() + 6);
+  const startMonth = start.toLocaleDateString('en-GB', { month: 'short' });
+  const endMonth = end.toLocaleDateString('en-GB', { month: 'short' });
+  if (startMonth === endMonth) {
+    return `${start.getDate()}–${end.getDate()} ${endMonth}`;
+  }
+  return `${start.getDate()} ${startMonth} – ${end.getDate()} ${endMonth}`;
+}
+
+export function stripMarkdownPreview(markdown: string): string {
+  return markdown
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/^>\s?/gm, '')
+    .replace(/^[-*]\s+\[[ xX]\]\s*/gm, '')
+    .replace(/^[-*+]\s+/gm, '')
+    .replace(/^\d+\.\s+/gm, '')
+    .replace(/\*\*(.*?)\*\*/g, '$1')
+    .replace(/__(.*?)__/g, '$1')
+    .replace(/`([^`]*)`/g, '$1')
+    .replace(/\*([^*\n]+)\*/g, '$1')
+    .replace(/_([^_\n]+)_/g, '$1')
+    .replace(/\n{2,}/g, ' · ')
+    .replace(/\n/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
 }
 
 export function formatDuration(seconds: number): string {

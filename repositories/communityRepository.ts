@@ -1,8 +1,9 @@
 import * as Crypto from 'expo-crypto';
 import { isSupabaseConfigured, supabase } from '../services/supabase/client';
+import { fetchWithCache, invalidateCachePrefix } from '../utils/queryCache';
+import { isUuid } from '../utils/idUtils';
+import { getCountryAliases, normalizeCountryName } from '../utils/worldGlobeMath';
 import type {
-  GroupInvitation,
-  GroupMember,
   GroupRole,
   PostComment,
   PostType,
@@ -13,7 +14,20 @@ import type {
   StudyGroup,
 } from '../types/social';
 
-export type FeedFilter = 'community' | 'following' | 'friends' | 'group';
+export type FeedFilter = 'community' | 'following' | 'friends' | 'group' | 'saved';
+
+function sanitizeImageUrl( url?: string | null ): string | null {
+  if ( !url ) return null;
+  const trimmed = url.trim();
+  if ( !trimmed ) return null;
+  try {
+    const parsed = new URL( trimmed );
+    if ( parsed.protocol !== 'https:' ) return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
 
 export const communityRepository = {
   async getFeed( params: {
@@ -22,8 +36,30 @@ export const communityRepository = {
     groupId?: string | null;
     cursor?: string | null;
     limit?: number;
+    force?: boolean;
   } ): Promise<{ posts: SocialPost[]; nextCursor: string | null }> {
     if ( !isSupabaseConfigured ) return { posts: [], nextCursor: null };
+    if ( !params.cursor ) {
+      const { data } = await fetchWithCache( {
+        userId: params.userId,
+        namespace: 'feed',
+        paramsKey: `${ params.filter }:${ params.groupId || 'all' }:${ params.limit ?? 15 }`,
+        staleTimeMs: 60_000,
+        force: params.force,
+        fetcher: () => this._fetchFeedPage( params ),
+      } );
+      return data;
+    }
+    return this._fetchFeedPage( params );
+  },
+
+  async _fetchFeedPage( params: {
+    userId: string;
+    filter: FeedFilter;
+    groupId?: string | null;
+    cursor?: string | null;
+    limit?: number;
+  } ): Promise<{ posts: SocialPost[]; nextCursor: string | null }> {
     const limit = params.limit ?? 15;
 
     let query = supabase
@@ -39,6 +75,14 @@ export const communityRepository = {
 
     if ( params.filter === 'group' && params.groupId ) {
       query = query.eq( 'group_id', params.groupId );
+    } else if ( params.filter === 'saved' ) {
+      const { data: savedRows } = await supabase
+        .from( 'saved_posts' )
+        .select( 'post_id' )
+        .eq( 'user_id', params.userId );
+      const savedList = ( savedRows ?? [] ) as { post_id: string }[];
+      if ( savedList.length === 0 ) return { posts: [], nextCursor: null };
+      query = query.in( 'id', savedList.map( ( s ) => s.post_id ) );
     } else if ( params.filter === 'friends' ) {
       const { data: friendships } = await supabase
         .from( 'friendships' )
@@ -108,16 +152,40 @@ export const communityRepository = {
     };
   },
 
+  async uploadPostMedia( userId: string, file: Blob, ext: string = 'jpg', contentType: string = 'image/jpeg' ): Promise<string> {
+    if ( !isSupabaseConfigured ) throw new Error( 'Connect your account to upload images.' );
+    if ( file.size > 5 * 1024 * 1024 ) {
+      throw new Error( 'Image must be 5 MB or smaller.' );
+    }
+    const allowed = new Set( [ 'image/jpeg', 'image/png', 'image/webp' ] );
+    if ( !allowed.has( contentType ) ) {
+      throw new Error( 'Only JPEG, PNG, and WebP images are supported.' );
+    }
+    const cleanExt = ext.replace( /[^a-z0-9]/gi, '' ).toLowerCase() || 'jpg';
+    const path = `${ userId }/${ Crypto.randomUUID() }.${ cleanExt }`;
+    const { error: uploadError } = await supabase.storage
+      .from( 'post-media' )
+      .upload( path, file, { contentType, upsert: false } );
+    if ( uploadError ) throw new Error( uploadError.message );
+    const { data } = supabase.storage.from( 'post-media' ).getPublicUrl( path );
+    return data.publicUrl;
+  },
+
   async createPost( params: {
     userId: string;
     postType: PostType;
     title?: string | null;
     content: string;
+    mediaUrl?: string | null;
     visibility: PostVisibility;
     groupId?: string | null;
     metadata?: Record<string, unknown>;
   } ): Promise<SocialPost> {
     if ( !isSupabaseConfigured ) throw new Error( 'Sign in and connect to publish posts.' );
+    const safeMediaUrl = sanitizeImageUrl( params.mediaUrl );
+    if ( params.mediaUrl && params.mediaUrl.trim().length > 0 && !safeMediaUrl ) {
+      throw new Error( 'Image URL must use https://.' );
+    }
     const { data, error } = await supabase
       .from( 'posts' )
       .insert( {
@@ -125,6 +193,7 @@ export const communityRepository = {
         post_type: params.postType,
         title: params.title?.trim() || null,
         content: params.content.trim(),
+        media_url: safeMediaUrl,
         visibility: params.visibility,
         group_id: params.visibility === 'group' ? ( params.groupId ?? null ) : null,
         metadata: params.metadata ?? {},
@@ -132,12 +201,14 @@ export const communityRepository = {
       .select( '*' )
       .single();
     if ( error ) throw new Error( error.message );
+    invalidateCachePrefix( params.userId, 'feed' );
     return data as SocialPost;
   },
 
   async deletePost( postId: string, userId: string ): Promise<void> {
     const { error } = await supabase.from( 'posts' ).delete().eq( 'id', postId ).eq( 'user_id', userId );
     if ( error ) throw new Error( error.message );
+    invalidateCachePrefix( userId, 'feed' );
   },
 
   async toggleLike( postId: string, userId: string, currentlyLiked: boolean ): Promise<void> {
@@ -148,6 +219,7 @@ export const communityRepository = {
       const { error } = await supabase.from( 'post_likes' ).upsert( { post_id: postId, user_id: userId } );
       if ( error ) throw new Error( error.message );
     }
+    invalidateCachePrefix( userId, 'feed' );
   },
 
   async toggleSave( postId: string, userId: string, currentlySaved: boolean ): Promise<void> {
@@ -158,11 +230,13 @@ export const communityRepository = {
       const { error } = await supabase.from( 'saved_posts' ).upsert( { post_id: postId, user_id: userId } );
       if ( error ) throw new Error( error.message );
     }
+    invalidateCachePrefix( userId, 'feed' );
   },
 
   async hidePost( postId: string, userId: string ): Promise<void> {
     const { error } = await supabase.from( 'hidden_posts' ).upsert( { post_id: postId, user_id: userId } );
     if ( error ) throw new Error( error.message );
+    invalidateCachePrefix( userId, 'feed' );
   },
 
   async getComments( postId: string ): Promise<PostComment[]> {
@@ -316,21 +390,31 @@ export const communityRepository = {
   },
 
   // ─── Social Notifications ──────────────────────────────────────────────────
-  async getNotifications( userId: string ): Promise<SocialNotification[]> {
+  async getNotifications( userId: string, force = false ): Promise<SocialNotification[]> {
     if ( !isSupabaseConfigured ) return [];
-    const { data, error } = await supabase
-      .from( 'social_notifications' )
-      .select( '*' )
-      .eq( 'user_id', userId )
-      .order( 'created_at', { ascending: false } )
-      .limit( 50 );
-    if ( error ) throw new Error( error.message );
-    return ( data ?? [] ) as SocialNotification[];
+    const { data } = await fetchWithCache( {
+      userId,
+      namespace: 'notifications',
+      staleTimeMs: 30_000,
+      force,
+      fetcher: async () => {
+        const { data: rows, error } = await supabase
+          .from( 'social_notifications' )
+          .select( '*' )
+          .eq( 'user_id', userId )
+          .order( 'created_at', { ascending: false } )
+          .limit( 50 );
+        if ( error ) throw new Error( error.message );
+        return ( rows ?? [] ) as SocialNotification[];
+      },
+    } );
+    return data;
   },
 
   async markNotificationsRead( userId: string ): Promise<void> {
     if ( !isSupabaseConfigured ) return;
     await supabase.from( 'social_notifications' ).update( { is_read: true } ).eq( 'user_id', userId ).eq( 'is_read', false );
+    invalidateCachePrefix( userId, 'notifications' );
   },
 };
 
@@ -344,24 +428,390 @@ export interface CommunityLeaderboardEntry {
   level_num: number;
 }
 
+export interface WorldCountryCluster {
+  country: string;
+  active_users: number;
+  active_rooms?: number;
+  available_rooms?: number;
+}
+
+export interface WorldCityCluster {
+  country: string;
+  city: string;
+  active_users: number;
+  available_rooms?: number;
+  active_rooms?: number;
+}
+
+export interface DiscoverableWorldRoom {
+  id: string;
+  created_by?: string;
+  name: string;
+  subject_name: string | null;
+  visibility: string;
+  goal_minutes: number;
+  max_participants: number;
+  member_count: number;
+  host_username: string | null;
+  host_display_name?: string | null;
+  country?: string | null;
+  city?: string | null;
+  timer_phase?: string | null;
+  session_started_at?: string | null;
+}
+
 export interface CommunityWorldActivity {
   updated_at: string;
-  countries: {country: string; active_users: number}[];
-  cities: {country: string; city: string; active_users: number}[];
+  studying_now?: number;
+  active_rooms_count?: number;
+  available_rooms_count?: number;
+  public_rooms_count?: number;
+  global_rooms_count?: number;
+  friends_studying_count?: number;
+  usingLegacyFallback?: boolean;
+  countries: WorldCountryCluster[];
+  cities: WorldCityCluster[];
+  rooms?: DiscoverableWorldRoom[];
 }
 
-export async function getCommunityLeaderboard(metric: 'focus' | 'xp', timeframe: 'today' | 'week' | 'month' | 'all') {
-  if (!isSupabaseConfigured) return [] as CommunityLeaderboardEntry[];
-  const {data,error} = await supabase.rpc('get_leaderboard', {
-    p_metric: metric === 'xp' ? 'xp' : 'focus', p_scope: 'global', p_timeframe: timeframe, p_group_id: null,
-  });
-  if (error) throw new Error(error.message);
-  return (data ?? []) as CommunityLeaderboardEntry[];
+export interface CountryStudyDetails {
+  country: string;
+  active_users: number;
+  cities: { city: string; active_users: number }[];
+  subjects: { subject: string; active_users: number }[];
+  rooms: DiscoverableWorldRoom[];
 }
 
-export async function getCommunityWorldActivity() {
-  if (!isSupabaseConfigured) throw new Error('Connect an account to see community activity.');
-  const {data,error} = await supabase.rpc('get_world_activity');
-  if (error) throw new Error(error.message);
-  return data as CommunityWorldActivity;
+const FALLBACK_COUNTRY_PROBES = [
+  'India',
+  'Indian',
+  'United States',
+  'USA',
+  'United Kingdom',
+  'UK',
+  'Canada',
+  'Germany',
+  'Singapore',
+  'Japan',
+  'Australia',
+  'United Arab Emirates',
+];
+
+function isRoomSessionLive( room: Pick<DiscoverableWorldRoom, 'timer_phase' | 'session_started_at'> ): boolean {
+  return Boolean( room.session_started_at || room.timer_phase === 'focus' || room.timer_phase === 'break' );
+}
+
+export async function getCommunityLeaderboard(
+  metric: 'focus' | 'xp',
+  timeframe: 'today' | 'week' | 'month' | 'all',
+  scope: 'global' | 'country' | 'city' | 'friends' = 'global',
+  userId = 'guest_user',
+  force = false
+) {
+  if ( !isSupabaseConfigured ) return [] as CommunityLeaderboardEntry[];
+  const { data } = await fetchWithCache( {
+    userId,
+    namespace: 'leaderboard',
+    paramsKey: `${ metric }:${ timeframe }:${ scope }`,
+    staleTimeMs: 120_000,
+    force,
+    fetcher: async () => {
+      const { data: rows, error } = await supabase.rpc( 'get_leaderboard', {
+        p_metric: metric === 'xp' ? 'xp' : 'focus',
+        p_scope: scope,
+        p_timeframe: timeframe,
+        p_group_id: null,
+      } );
+      if ( error ) throw new Error( error.message );
+      return ( rows ?? [] ) as CommunityLeaderboardEntry[];
+    },
+  } );
+  return data;
+}
+
+async function fetchAuthorizedRoomsSnapshot( userId: string ): Promise<Map<string, DiscoverableWorldRoom>> {
+  const roomMap = new Map<string, DiscoverableWorldRoom>();
+  if ( !isUuid( userId ) ) return roomMap;
+
+  const [ discRes, memberRoomsRes ] = await Promise.all( [
+    supabase.rpc( 'list_discoverable_focus_rooms', { p_visibility: 'all', p_subject: null } ),
+    supabase
+      .from( 'focus_rooms' )
+      .select( 'id,created_by,name,subject_name,visibility,goal_minutes,max_participants,country,city,timer_phase,session_started_at,is_active,ends_at' )
+      .eq( 'is_active', true ),
+  ] );
+
+  const nowMs = Date.now();
+  const memberMetaMap = new Map<string, { country: string | null; city: string | null; timer_phase: string | null; session_started_at: string | null; visibility: string; is_active: boolean; ends_at: string | null }>();
+  for ( const row of ( memberRoomsRes.data ?? [] ) as Array<{
+    id: string;
+    country?: string | null;
+    city?: string | null;
+    timer_phase?: string | null;
+    session_started_at?: string | null;
+    visibility?: string;
+    is_active?: boolean;
+    ends_at?: string | null;
+    created_by?: string;
+    name?: string;
+    subject_name?: string | null;
+    goal_minutes?: number;
+    max_participants?: number;
+  }> ) {
+    if ( row.ends_at && Date.parse( row.ends_at ) <= nowMs ) continue;
+    memberMetaMap.set( row.id, {
+      country: normalizeCountryName( row.country ) ?? null,
+      city: row.city?.trim() || null,
+      timer_phase: row.timer_phase ?? null,
+      session_started_at: row.session_started_at ?? null,
+      visibility: row.visibility ?? 'private',
+      is_active: row.is_active !== false,
+      ends_at: row.ends_at ?? null,
+    } );
+    if ( row.visibility && row.visibility !== 'private' ) {
+      roomMap.set( row.id, {
+        id: row.id,
+        created_by: row.created_by,
+        name: row.name ?? 'Study Room',
+        subject_name: row.subject_name ?? null,
+        visibility: row.visibility,
+        goal_minutes: row.goal_minutes ?? 25,
+        max_participants: row.max_participants ?? 12,
+        member_count: 1,
+        host_username: null,
+        country: normalizeCountryName( row.country ),
+        city: row.city?.trim() || null,
+        timer_phase: row.timer_phase ?? null,
+        session_started_at: row.session_started_at ?? null,
+      } );
+    }
+  }
+
+  for ( const d of ( discRes.data ?? [] ) as DiscoverableWorldRoom[] ) {
+    const meta = memberMetaMap.get( d.id );
+    roomMap.set( d.id, {
+      ...d,
+      country: normalizeCountryName( d.country ?? meta?.country ) ?? null,
+      city: ( d.city ?? meta?.city )?.trim() || null,
+      timer_phase: d.timer_phase ?? meta?.timer_phase ?? null,
+      session_started_at: d.session_started_at ?? meta?.session_started_at ?? null,
+    } );
+  }
+
+  return roomMap;
+}
+
+export async function getCommunityWorldActivity( userId = 'guest_user', force = false ) {
+  if ( !isSupabaseConfigured ) throw new Error( 'Connect an account to see community activity.' );
+  const { data } = await fetchWithCache( {
+    userId,
+    namespace: 'world_activity',
+    staleTimeMs: 25_000,
+    force,
+    fetcher: async () => {
+      const [ worldRes, roomMap ] = await Promise.all( [
+        supabase.rpc( 'get_world_activity' ),
+        fetchAuthorizedRoomsSnapshot( userId ).catch( () => new Map<string, DiscoverableWorldRoom>() ),
+      ] );
+
+      if ( !worldRes.error && worldRes.data ) {
+        const raw = worldRes.data as CommunityWorldActivity;
+        const mergedMap = new Map<string, WorldCountryCluster>();
+        for ( const item of raw.countries ?? [] ) {
+          const clean = normalizeCountryName( item.country ) ?? item.country;
+          const prev = mergedMap.get( clean );
+          if ( prev ) {
+            prev.active_users += item.active_users ?? 0;
+            prev.active_rooms = ( prev.active_rooms ?? 0 ) + ( item.active_rooms ?? 0 );
+            prev.available_rooms = ( prev.available_rooms ?? 0 ) + ( item.available_rooms ?? item.active_rooms ?? 0 );
+          } else {
+            mergedMap.set( clean, {
+              country: clean,
+              active_users: item.active_users ?? 0,
+              active_rooms: item.active_rooms ?? 0,
+              available_rooms: item.available_rooms ?? item.active_rooms ?? 0,
+            } );
+          }
+        }
+        return {
+          ...raw,
+          countries: Array.from( mergedMap.values() ),
+          cities: ( raw.cities ?? [] ).map( ( c ) => ( {
+            ...c,
+            country: normalizeCountryName( c.country ) ?? c.country,
+          } ) ),
+          rooms: Array.from( roomMap.values() ),
+        } as CommunityWorldActivity;
+      }
+
+      // If primary get_world_activity() RPC throws PostgreSQL 42809/0A000 before remote SQL migration is applied,
+      // aggregate real live discoverable rooms + regional country details so Focus World never hides open rooms.
+      const errMsg = worldRes.error?.message ?? '';
+      if ( !/non-volatile|DELETE is not allowed/i.test( errMsg ) ) {
+        throw new Error( errMsg || 'Community activity unavailable.' );
+      }
+
+      const countryResults = await Promise.allSettled(
+        FALLBACK_COUNTRY_PROBES.map( ( probe ) =>
+          supabase.rpc( 'get_country_study_details', { p_country: probe } ).then( ( res ) => ( { probe, res } ) )
+        )
+      );
+
+      const countryStats = new Map<string, WorldCountryCluster>();
+      const cityStats = new Map<string, WorldCityCluster>();
+      let studyingNow = 0;
+
+      for ( const item of countryResults ) {
+        if ( item.status !== 'fulfilled' || item.value.res.error || !item.value.res.data ) continue;
+        const details = item.value.res.data as CountryStudyDetails;
+        const normCountry = normalizeCountryName( details.country || item.value.probe );
+        if ( !normCountry ) continue;
+
+        const existingCountry = countryStats.get( normCountry ) ?? {
+          country: normCountry,
+          active_users: 0,
+          active_rooms: 0,
+          available_rooms: 0,
+        };
+        if ( ( details.active_users ?? 0 ) > existingCountry.active_users ) {
+          studyingNow += ( details.active_users ?? 0 ) - existingCountry.active_users;
+          existingCountry.active_users = details.active_users ?? 0;
+        }
+
+        for ( const rm of details.rooms ?? [] ) {
+          const prior = roomMap.get( rm.id );
+          roomMap.set( rm.id, {
+            ...prior,
+            ...rm,
+            country: normCountry,
+            city: ( rm.city ?? prior?.city )?.trim() || null,
+          } );
+        }
+
+        for ( const ct of details.cities ?? [] ) {
+          const cleanCity = ct.city.trim();
+          const cKey = `${ normCountry }:${ cleanCity.toLowerCase() }`;
+          const prevCity = cityStats.get( cKey ) ?? {
+            country: normCountry,
+            city: cleanCity,
+            active_users: 0,
+            available_rooms: 0,
+            active_rooms: 0,
+          };
+          prevCity.active_users = Math.max( prevCity.active_users, ct.active_users ?? 0 );
+          cityStats.set( cKey, prevCity );
+        }
+
+        countryStats.set( normCountry, existingCountry );
+      }
+
+      const allRooms = Array.from( roomMap.values() );
+      for ( const rm of allRooms ) {
+        const cName = normalizeCountryName( rm.country );
+        if ( cName ) {
+          const prev = countryStats.get( cName ) ?? {
+            country: cName,
+            active_users: 0,
+            active_rooms: 0,
+            available_rooms: 0,
+          };
+          prev.available_rooms = ( prev.available_rooms ?? 0 ) + 1;
+          if ( isRoomSessionLive( rm ) ) prev.active_rooms = ( prev.active_rooms ?? 0 ) + 1;
+          countryStats.set( cName, prev );
+
+          if ( rm.city ) {
+            const cleanCity = rm.city.trim();
+            const cKey = `${ cName }:${ cleanCity.toLowerCase() }`;
+            const prevCity = cityStats.get( cKey ) ?? {
+              country: cName,
+              city: cleanCity,
+              active_users: 0,
+              available_rooms: 0,
+              active_rooms: 0,
+            };
+            prevCity.available_rooms = ( prevCity.available_rooms ?? 0 ) + 1;
+            if ( isRoomSessionLive( rm ) ) prevCity.active_rooms = ( prevCity.active_rooms ?? 0 ) + 1;
+            cityStats.set( cKey, prevCity );
+          }
+        }
+      }
+
+      const countries = Array.from( countryStats.values() )
+        .filter( ( c ) => c.active_users > 0 || ( c.available_rooms ?? 0 ) > 0 || ( c.active_rooms ?? 0 ) > 0 )
+        .sort( ( a, b ) => ( b.active_users - a.active_users ) || ( ( b.available_rooms ?? 0 ) - ( a.available_rooms ?? 0 ) ) );
+
+      return {
+        updated_at: new Date().toISOString(),
+        studying_now: studyingNow,
+        available_rooms_count: allRooms.length,
+        active_rooms_count: allRooms.filter( isRoomSessionLive ).length,
+        public_rooms_count: allRooms.filter( ( r ) => r.visibility === 'public' ).length,
+        global_rooms_count: allRooms.filter( ( r ) => !normalizeCountryName( r.country ) ).length,
+        friends_studying_count: 0,
+        usingLegacyFallback: true,
+        countries,
+        cities: Array.from( cityStats.values() ),
+        rooms: allRooms,
+      } as CommunityWorldActivity;
+    },
+  } );
+  return data;
+}
+
+export async function getCountryStudyDetails( country: string, userId = 'guest_user' ): Promise<CountryStudyDetails> {
+  if ( !isSupabaseConfigured ) {
+    throw new Error( 'Regional activity is unavailable.' );
+  }
+  const canonical = normalizeCountryName( country ) ?? country.trim();
+  const { data } = await fetchWithCache( {
+    userId,
+    namespace: 'country_details',
+    paramsKey: canonical.toLowerCase(),
+    staleTimeMs: 25_000,
+    fetcher: async () => {
+      const aliases = getCountryAliases( canonical );
+      const [ rpcResults, ownedRooms ] = await Promise.all( [
+        Promise.allSettled(
+          aliases.map( ( alias ) => supabase.rpc( 'get_country_study_details', { p_country: alias } ) )
+        ),
+        fetchAuthorizedRoomsSnapshot( userId ).catch( () => new Map<string, DiscoverableWorldRoom>() ),
+      ] );
+
+      const roomMap = new Map<string, DiscoverableWorldRoom>();
+      const cityMap = new Map<string, number>();
+      const subjectMap = new Map<string, number>();
+      let maxActiveUsers = 0;
+
+      for ( const result of rpcResults ) {
+        if ( result.status !== 'fulfilled' || result.value.error || !result.value.data ) continue;
+        const payload = result.value.data as CountryStudyDetails;
+        maxActiveUsers = Math.max( maxActiveUsers, payload.active_users ?? 0 );
+        for ( const c of payload.cities ?? [] ) {
+          cityMap.set( c.city, Math.max( cityMap.get( c.city ) ?? 0, c.active_users ) );
+        }
+        for ( const s of payload.subjects ?? [] ) {
+          subjectMap.set( s.subject, Math.max( subjectMap.get( s.subject ) ?? 0, s.active_users ) );
+        }
+        for ( const rm of payload.rooms ?? [] ) {
+          const localMeta = ownedRooms.get( rm.id );
+          roomMap.set( rm.id, { ...localMeta, ...rm, country: canonical } );
+        }
+      }
+
+      for ( const rm of ownedRooms.values() ) {
+        if ( normalizeCountryName( rm.country ) === canonical && !roomMap.has( rm.id ) ) {
+          roomMap.set( rm.id, rm );
+        }
+      }
+
+      return {
+        country: canonical,
+        active_users: maxActiveUsers,
+        cities: Array.from( cityMap.entries() ).map( ( [ city, active_users ] ) => ( { city, active_users } ) ),
+        subjects: Array.from( subjectMap.entries() ).map( ( [ subject, active_users ] ) => ( { subject, active_users } ) ),
+        rooms: Array.from( roomMap.values() ),
+      } satisfies CountryStudyDetails;
+    },
+  } );
+  return data;
 }

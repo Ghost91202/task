@@ -15,6 +15,12 @@ import { learningRepository } from '../../repositories/learningRepository';
 import { useAuthStore } from '../../stores/authStore';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { useSubjectStore } from '../../stores/subjectStore';
+import { clearDraft, loadDraft, saveDraft } from '../../utils/draftStorage';
+import {
+  loadTaskReminderConfig,
+  saveTaskReminderConfig,
+  scheduleLearningReminder,
+} from '../../utils/learningNotifications';
 import { BorderRadius, Spacing, TouchTarget } from '../../theme/spacing';
 import { Typography } from '../../theme/typography';
 import type { StudyPlan, StudyPriority, StudyTask } from '../../types';
@@ -49,8 +55,51 @@ export default function TaskEditorScreen() {
   const [ priority, setPriority ] = useState<StudyPriority>( 2 );
   const [ estimatedMinutes, setEstimatedMinutes ] = useState( 30 );
   const [ subjectPickerOpen, setSubjectPickerOpen ] = useState( false );
+  const [ reminderOffsets, setReminderOffsets ] = useState<number[]>( [ 15 ] );
   const [ titleError, setTitleError ] = useState<string | null>( null );
   const [ saving, setSaving ] = useState( false );
+  const [ draftRestored, setDraftRestored ] = useState( false );
+  const draftRecordKey = id || 'new';
+
+  useEffect( () => {
+    if ( id ) return;
+    let active = true;
+    void loadDraft<{
+      title?: string;
+      details?: string;
+      dueDate?: string | null;
+      priority?: StudyPriority;
+      estimatedMinutes?: number;
+      subjectId?: string | null;
+    }>( 'task', userId, 'new' ).then( ( draft ) => {
+      if ( !active || !draft ) return;
+      if ( draft.title || draft.details ) {
+        if ( draft.title ) setTitle( draft.title );
+        if ( draft.details ) setDetails( draft.details );
+        if ( draft.dueDate !== undefined ) setDueDate( draft.dueDate );
+        if ( draft.priority ) setPriority( draft.priority );
+        if ( draft.estimatedMinutes ) setEstimatedMinutes( draft.estimatedMinutes );
+        if ( draft.subjectId !== undefined ) setSubjectId( draft.subjectId );
+        setDraftRestored( true );
+      }
+    } );
+    return () => { active = false; };
+  }, [ id, userId ] );
+
+  useEffect( () => {
+    if ( id || ( !title.trim() && !details.trim() ) ) return;
+    const t = setTimeout( () => {
+      void saveDraft( 'task', userId, 'new', {
+        title,
+        details,
+        dueDate,
+        priority,
+        estimatedMinutes,
+        subjectId,
+      } );
+    }, 450 );
+    return () => clearTimeout( t );
+  }, [ details, dueDate, estimatedMinutes, id, priority, subjectId, title, userId ] );
 
   useEffect( () => {
     void loadSubjects( userId );
@@ -72,6 +121,7 @@ export default function TaskEditorScreen() {
           setDueDate( found.due_at ? found.due_at.slice( 0, 10 ) : null );
           setPriority( found.priority );
           setEstimatedMinutes( found.estimated_minutes || 25 );
+          void loadTaskReminderConfig( found.id ).then( ( cfg ) => setReminderOffsets( cfg.offsets ) );
         }
       }
     } );
@@ -103,9 +153,18 @@ export default function TaskEditorScreen() {
           priority,
           estimated_minutes: estimatedMinutes,
         } );
+        await saveTaskReminderConfig( loadedTask.id, dueDate ? reminderOffsets : [] );
+        void scheduleLearningReminder(
+          'task',
+          loadedTask.id,
+          userId,
+          title.trim(),
+          dueDate,
+          { subjectName: selectedSubject?.name ?? null }
+        );
         useToastStore.getState().show( 'Study task updated.', 'success' );
       } else {
-        await learningRepository.createTask( userId, {
+        const created = await learningRepository.createTask( userId, {
           title: title.trim(),
           details: details.trim() || undefined,
           planId,
@@ -115,8 +174,18 @@ export default function TaskEditorScreen() {
           priority,
           estimatedMinutes,
         } );
+        await saveTaskReminderConfig( created.id, dueDate ? reminderOffsets : [] );
+        void scheduleLearningReminder(
+          'task',
+          created.id,
+          userId,
+          title.trim(),
+          dueDate ? `${ dueDate }T09:00:00` : null,
+          { subjectName: selectedSubject?.name ?? null }
+        );
         useToastStore.getState().show( 'Study task added.', 'success' );
       }
+      await clearDraft( 'task', userId, draftRecordKey );
       router.back();
     } catch ( error ) {
       useToastStore.getState().show(
@@ -131,9 +200,12 @@ export default function TaskEditorScreen() {
   return (
     <FullScreenEditor
       title={loadedTask ? 'Edit Study Task' : parentTaskId ? 'New Subtask' : 'New Study Task'}
-      subtitle="Set subject, deadline date, priority, and duration"
+      subtitle={draftRestored ? 'Restored unsaved task draft' : 'Set subject, deadline date, priority, and duration'}
       primaryLabel="Save"
-      onBack={() => router.back()}
+      onBack={() => {
+        if ( !id ) void clearDraft( 'task', userId, 'new' );
+        router.back();
+      }}
       onPrimaryAction={handleSave}
       hasUnsavedChanges={Boolean( title.trim() ) && !loadedTask}
       saving={saving}
@@ -196,6 +268,39 @@ export default function TaskEditorScreen() {
         onChange={setDueDate}
         placeholder="Pick a deadline"
       />
+
+      {dueDate ? (
+        <View style={styles.section}>
+          <Text style={[ styles.label, { color: colors.textSecondary } ]}>REMINDERS</Text>
+          <View style={styles.chipWrap}>
+            {( [
+              [ 0, 'At time' ],
+              [ 5, '5m before' ],
+              [ 10, '10m before' ],
+              [ 15, '15m before' ],
+              [ 30, '30m before' ],
+              [ 60, '1h before' ],
+              [ 1440, '1d before' ],
+            ] as [ number, string ][] ).map( ( [ offset, lbl ] ) => {
+              const selected = reminderOffsets.includes( offset );
+              return (
+                <Chip
+                  key={offset}
+                  label={lbl}
+                  selected={selected}
+                  onPress={() =>
+                    setReminderOffsets( ( prev ) =>
+                      prev.includes( offset )
+                        ? prev.filter( ( m ) => m !== offset )
+                        : [ ...prev, offset ]
+                    )
+                  }
+                />
+              );
+            } )}
+          </View>
+        </View>
+      ) : null}
 
       <View style={styles.section}>
         <Text style={[ styles.label, { color: colors.textSecondary } ]}>PRIORITY</Text>

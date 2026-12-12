@@ -101,6 +101,16 @@ class DigitalWellbeingModule : Module() {
         .apply()
     }
 
+    Function("updateWidgetSnapshot") { snapshotJson: String ->
+      val context = requireContext()
+      context
+        .getSharedPreferences(preferencesName(), Context.MODE_PRIVATE)
+        .edit()
+        .putString("widget_snapshot_json", snapshotJson)
+        .apply()
+      WidgetSnapshotStore.updateAllWidgets(context)
+    }
+
     Function("getBlockedAttemptsCount") {
       val prefs = requireContext().getSharedPreferences(preferencesName(), Context.MODE_PRIVATE)
       prefs.getInt("blocked_attempts_today", 0)

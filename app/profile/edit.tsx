@@ -111,8 +111,19 @@ export default function EditPublicProfileScreen() {
         setOriginalUsername( claimed );
       }
 
+      const cleanCity = profile.city?.trim() || null;
+      const cleanCountry =
+        profile.country?.trim().toLowerCase() === 'indian'
+          ? 'India'
+          : profile.country?.trim() || null;
+
       await socialProfileRepository.saveEditableProfile( user.id, {
         ...profile,
+        display_name: profile.display_name?.trim() || null,
+        bio: profile.bio?.trim() || null,
+        education: profile.education?.trim() || null,
+        city: cleanCity,
+        country: cleanCountry,
         interests: normalizedInterests,
       } );
       useToastStore.getState().show( 'Public profile & visibility saved.', 'success' );
@@ -153,7 +164,7 @@ export default function EditPublicProfileScreen() {
       <Button
         title="Preview Public Profile"
         variant="outline"
-        onPress={() => router.push( `/profile/public?userId=${ user.id }` as never )}
+        onPress={() => router.push( `/profile/public?preview=1&userId=${ user.id }` as never )}
       />
 
       <TextInputField
@@ -208,9 +219,19 @@ export default function EditPublicProfileScreen() {
           label="City (manual opt-in)"
           value={profile.city ?? ''}
           onChangeText={( txt ) => setProfile( ( p ) => ( { ...p, city: txt } ) )}
-          placeholder="Bengaluru"
+          placeholder="Kanpur"
           containerStyle={{ flex: 1 }}
         />
+      </View>
+      <View style={styles.visChips}>
+        {[ 'India', 'United States', 'United Kingdom', 'Canada', 'Germany', 'Australia', 'Singapore', 'Japan' ].map( ( countryOption ) => (
+          <Chip
+            key={countryOption}
+            label={countryOption}
+            selected={( profile.country ?? '' ).trim().toLowerCase() === countryOption.toLowerCase()}
+            onPress={() => setProfile( ( p ) => ( { ...p, country: countryOption } ) )}
+          />
+        ) )}
       </View>
 
       <Card variant="outlined" style={styles.cardGroup}>
@@ -223,6 +244,18 @@ export default function EditPublicProfileScreen() {
           <Switch
             value={profile.is_private}
             onValueChange={( val ) => setProfile( ( p ) => ( { ...p, is_private: val } ) )}
+            trackColor={{ false: colors.border, true: colors.accent }}
+          />
+        </View>
+        <View style={styles.switchRow}>
+          <View style={styles.switchCopy}>
+            <Text style={[ styles.rowTitle, { color: colors.text } ]}>Study Buddy discovery</Text>
+            <Text style={[ styles.helpText, { color: colors.textSecondary } ]}>Show your public profile to peers who share a study interest.</Text>
+          </View>
+          <Switch
+            accessibilityLabel="Study Buddy discovery"
+            value={Boolean( profile.study_buddy_opt_in )}
+            onValueChange={( enabled ) => setProfile( ( p ) => ( { ...p, study_buddy_opt_in: enabled } ) )}
             trackColor={{ false: colors.border, true: colors.accent }}
           />
         </View>

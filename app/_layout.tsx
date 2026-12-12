@@ -10,7 +10,10 @@ import { useSettingsStore } from '../stores/settingsStore';
 import { useSubjectStore } from '../stores/subjectStore';
 import { syncManager } from '../services/sync/syncManager';
 import { realtimeSync } from '../services/supabase/realtimeSync';
+import { supabase } from '../services/supabase/client';
 import { ToastHost } from '../components/ui/Toast';
+import { AppAlertHost } from '../components/ui/AppAlertHost';
+import { AppErrorBoundary } from '../components/ui/AppErrorBoundary';
 
 export default function RootLayout() {
   const initializeAuth = useAuthStore( ( state ) => state.initializeAuth );
@@ -26,7 +29,7 @@ export default function RootLayout() {
   const reducedMotion = useSettingsStore( ( state ) => state.reducedMotion );
   const systemReducedMotion = useSettingsStore( ( state ) => state.systemReducedMotion );
   const effectiveReducedMotion = reducedMotion || systemReducedMotion;
-  const notificationsEnabled = useSettingsStore(state => state.notificationsEnabled);
+  const notificationsEnabled = useSettingsStore( state => state.notificationsEnabled );
   const router = useRouter();
   const segments = useSegments();
   const searchParams = useGlobalSearchParams<{ revisit?: string }>();
@@ -34,53 +37,193 @@ export default function RootLayout() {
 
   useEffect( () => {
     if ( Platform.OS === 'web' && typeof document !== 'undefined' ) {
-      document.title = 'Focus — Study & Digital Wellbeing';
+      document.title = '7ask — Study & Digital Wellbeing';
+      const styleId = 'sevenask-focus-visible-ring';
+      let styleEl = document.getElementById( styleId ) as HTMLStyleElement | null;
+      if ( !styleEl ) {
+        styleEl = document.createElement( 'style' );
+        styleEl.id = styleId;
+        document.head.appendChild( styleEl );
+      }
+      styleEl.textContent = `
+        [role="button"]:focus:not(:focus-visible),
+        [role="tab"]:focus:not(:focus-visible),
+        button:focus:not(:focus-visible),
+        a:focus:not(:focus-visible) {
+          outline: none !important;
+        }
+        [role="button"]:focus-visible,
+        [role="tab"]:focus-visible,
+        button:focus-visible,
+        a:focus-visible {
+          outline: 2px solid ${ colors.accent } !important;
+          outline-offset: 2px;
+        }
+      `;
     }
-  }, [] );
+  }, [ colors.accent ] );
 
   useEffect( () => {
-    void import('../utils/deviceNotifications').then(m => m.configureNotifications()).catch(console.warn);
+    void import( '../utils/deviceNotifications' ).then( m => m.configureNotifications() ).catch( console.warn );
     void initializeAuth();
   }, [ initializeAuth ] );
 
+  const onHomeTab = segments[ 0 ] === '(tabs)';
+  const checkedUsername = React.useRef<string | null>( null );
+  useEffect( () => {
+    if ( !user || isGuest ) { checkedUsername.current = null; return; }
+    if ( !onHomeTab || checkedUsername.current === user.id ) return;
+    let active = true;
+    void supabase.from( 'profiles' ).select( 'username' ).eq( 'id', user.id ).maybeSingle().then( ( { data, error } ) => {
+      if ( !active || error || !data ) return;
+      checkedUsername.current = user.id;
+      if ( !data.username ) router.push( '/(auth)/username-setup' );
+    } );
+    return () => { active = false; };
+  }, [ isGuest, onHomeTab, router, user ] );
+
   const activeUserId = user?.id ?? ( isGuest ? 'guest_user' : null );
 
-  useEffect(() => {
-    if (isLoading || Platform.OS === 'web') return;
+  useEffect( () => {
+    if ( isLoading || Platform.OS === 'web' ) return;
     let active = true;
-    void import('../utils/learningNotifications').then(async reminders => {
-      await reminders.cancelOtherLearningReminders(notificationsEnabled ? activeUserId : null);
-      if (active && activeUserId && notificationsEnabled) await reminders.refreshLearningReminders(activeUserId);
-    }).catch(console.warn);
+    void import( '../utils/learningNotifications' ).then( async reminders => {
+      await reminders.cancelOtherLearningReminders( notificationsEnabled ? activeUserId : null );
+      if ( active && activeUserId && notificationsEnabled ) await reminders.refreshLearningReminders( activeUserId );
+    } ).catch( console.warn );
     return () => { active = false; };
-  }, [activeUserId, notificationsEnabled, isLoading]);
+  }, [ activeUserId, notificationsEnabled, isLoading ] );
 
-  useEffect(() => {
-    if (!activeUserId || isLoading || Platform.OS === 'web') return;
+  useEffect( () => {
+    if ( !activeUserId || isLoading || Platform.OS === 'web' || isGuest ) return;
+    void import( '../utils/pushNotifications' )
+      .then( module => module.registerPushDevice( activeUserId ) )
+      .catch( console.warn );
+  }, [ activeUserId, isGuest, isLoading ] );
+
+  useEffect( () => {
+    if ( !activeUserId || isLoading || Platform.OS === 'web' ) return;
     let active = true;
-    let remove: (() => void) | undefined;
-    void import('expo-notifications').then(notifications => {
-      if (!active) return;
-      const navigate = (response: import('expo-notifications').NotificationResponse | null) => {
-        if (!response) return;
+    let remove: ( () => void ) | undefined;
+    void import( 'expo-notifications' ).then( notifications => {
+      if ( !active ) return;
+      const navigate = ( response: import( 'expo-notifications' ).NotificationResponse | null ) => {
+        if ( !response ) return;
+        const actionId = response.actionIdentifier;
+        if ( actionId === 'snooze_alarm' ) {
+          const data = response.notification.request.content.data ?? {};
+          const reminderId = typeof data.reminderId === 'string' ? data.reminderId : null;
+          if ( reminderId ) {
+            void import( '../utils/reminderEngine' )
+              .then( engine => engine.snoozeLocalReminder(
+                reminderId,
+                typeof data.snoozeMinutes === 'number' ? data.snoozeMinutes : 10
+              ) )
+              .catch( console.warn );
+          }
+          notifications.clearLastNotificationResponse();
+          return;
+        }
+        if ( actionId === 'dismiss_alarm' ) {
+          const data = response.notification.request.content.data ?? {};
+          const reminderId = typeof data.reminderId === 'string' ? data.reminderId : null;
+          if ( reminderId ) {
+            void import( '../utils/reminderEngine' )
+              .then( engine => engine.dismissLocalReminder( reminderId ) )
+              .catch( console.warn );
+          }
+          notifications.clearLastNotificationResponse();
+          return;
+        }
+        if ( actionId === 'mark_task_complete' ) {
+          const data = response.notification.request.content.data ?? {};
+          const taskId = typeof data.sourceId === 'string' ? data.sourceId : null;
+          const targetUser = typeof data.userId === 'string' ? data.userId : activeUserId;
+          if ( taskId && targetUser === activeUserId ) {
+            void import( '../repositories/learningRepository' )
+              .then( async ( { learningRepository } ) => {
+                const tasks = await learningRepository.getTasks( targetUser );
+                const found = tasks.find( ( t ) => t.id === taskId );
+                if ( found && !found.completed_at ) {
+                  await learningRepository.toggleTask( targetUser, taskId, true );
+                }
+              } )
+              .catch( console.warn );
+          }
+          notifications.clearLastNotificationResponse();
+          return;
+        }
+        if ( actionId === 'mark_habit_complete' ) {
+          const data = response.notification.request.content.data ?? {};
+          const habitId = typeof data.sourceId === 'string' ? data.sourceId : null;
+          const targetUser = typeof data.userId === 'string' ? data.userId : activeUserId;
+          if ( habitId && targetUser === activeUserId ) {
+            void Promise.all( [
+              import( '../repositories/habitRepository' ),
+              import( '../utils/dateUtils' ),
+              import( '../utils/reminderEngine' ),
+            ] )
+              .then( async ( [ { habitRepository }, { getCurrentLocalDate }, { cancelLocalReminder } ] ) => {
+                await habitRepository.toggleCompletion( targetUser, habitId, getCurrentLocalDate() );
+                await cancelLocalReminder( `habit-${ habitId }` );
+              } )
+              .catch( console.warn );
+          }
+          notifications.clearLastNotificationResponse();
+          return;
+        }
+        if ( actionId === 'start_focus_from_reminder' ) {
+          const data = response.notification.request.content.data ?? {};
+          if ( typeof data.taskId === 'string' ) useTimerStore.getState().selectTask( data.taskId );
+          else if ( typeof data.sourceId === 'string' && data.kind === 'task' ) useTimerStore.getState().selectTask( data.sourceId );
+          if ( typeof data.subjectId === 'string' ) useTimerStore.getState().selectSubject( data.subjectId );
+          notifications.clearLastNotificationResponse();
+          router.push( '/(tabs)/timer' );
+          return;
+        }
+        if ( actionId === 'pause_focus' ) {
+          void useTimerStore.getState().pauseTimer();
+          notifications.clearLastNotificationResponse();
+          return;
+        }
+        if ( actionId === 'resume_focus' ) {
+          void useTimerStore.getState().resumeTimer();
+          notifications.clearLastNotificationResponse();
+          return;
+        }
         const data = response.notification.request.content.data ?? {};
         notifications.clearLastNotificationResponse();
-        if (data.userId && data.userId !== activeUserId) return;
-        const section = data.kind === 'exam' ? 'exams' : data.kind === 'task' ? 'planner' : data.routine === 'review' ? 'cards' : null;
-        if (section) router.push({pathname: '/(tabs)/subjects', params: {section, opened: String(Date.now())}});
-        else if (data.routine === 'report' || data.routine === 'challenge') router.push('/insights');
-        else router.push('/(tabs)/timer');
+        if ( data.userId && data.userId !== activeUserId ) return;
+        const kind = typeof data.kind === 'string' ? data.kind : '';
+        const entityType = typeof data.entityType === 'string' ? data.entityType : '';
+        const entityId = typeof data.entityId === 'string' ? data.entityId : typeof data.sourceId === 'string' ? data.sourceId : null;
+
+        if ( kind === 'follow_request' || kind === 'friend_request' ) router.push( '/social/connections?tab=requests' as never );
+        else if ( entityType === 'room' || kind === 'room_invite' ) router.push( '/(tabs)/timer?view=rooms' as never );
+        else if ( entityType === 'plan' || kind === 'plan_shared' || kind === 'task_assigned' ) router.push( '/planner/shared' as never );
+        else if ( entityType === 'journal' && entityId ) router.push( `/journal/shared?id=${ entityId }` as never );
+        else if ( entityType === 'group' && entityId ) router.push( `/groups/${ entityId }` as never );
+        else if ( entityType === 'profile' && entityId ) router.push( `/profile/public?userId=${ entityId }` as never );
+        else if ( kind === 'exam' ) router.push( '/learn/exams' );
+        else if ( kind === 'task' && entityId ) router.push( `/planner/task-editor?id=${ entityId }` as never );
+        else if ( kind === 'task' ) router.push( '/planner' );
+        else if ( kind === 'habit' ) router.push( '/learn/habits' as never );
+        else if ( kind === 'alarm' ) router.push( '/notifications-settings' as never );
+        else if ( kind === 'flashcard' || data.routine === 'review' ) router.push( '/learn/cards' );
+        else if ( data.routine === 'report' || data.routine === 'challenge' ) router.push( '/insights' );
+        else if ( kind === 'like' || kind === 'comment' || kind === 'reply' || kind === 'mention' ) router.push( '/notifications' );
+        else router.push( '/(tabs)/timer' );
       };
-      const subscription = notifications.addNotificationResponseReceivedListener(navigate);
+      const subscription = notifications.addNotificationResponseReceivedListener( navigate );
       remove = () => subscription.remove();
-      navigate(notifications.getLastNotificationResponse());
-    }).catch(console.warn);
+      navigate( notifications.getLastNotificationResponse() );
+    } ).catch( console.warn );
     return () => { active = false; remove?.(); };
-  }, [activeUserId, isLoading, router]);
-  useEffect(() => {
-    if (!isLoading) void import('../components/learning/StudyReminders')
-      .then(m => m.restoreStudyReminders(activeUserId, notificationsEnabled)).catch(console.warn);
-  }, [activeUserId, notificationsEnabled, isLoading]);
+  }, [ activeUserId, isLoading, router ] );
+  useEffect( () => {
+    if ( !isLoading ) void import( '../components/learning/StudyReminders' )
+      .then( m => m.restoreStudyReminders( activeUserId, notificationsEnabled ) ).catch( console.warn );
+  }, [ activeUserId, notificationsEnabled, isLoading ] );
 
   useEffect( () => {
     if ( !isLoading && activeUserId ) {
@@ -123,7 +266,7 @@ export default function RootLayout() {
     }
 
     if (
-      ( user && !isGuest && isAuthRoute && !isPasswordResetRoute ) ||
+      ( user && !isGuest && isAuthRoute && !isPasswordResetRoute && segments.join( '/' ) !== '(auth)/username-setup' ) ||
       ( ( user || isGuest ) && isOnboardingRoute && !isRevisitingOnboarding )
     ) {
       router.replace( '/(tabs)' );
@@ -148,20 +291,23 @@ export default function RootLayout() {
     <SafeAreaProvider>
       <GestureHandlerRootView style={{ flex: 1, backgroundColor: colors.background }}>
         <StatusBar style={resolvedTheme === 'dark' ? 'light' : 'dark'} />
-        <Stack
-          screenOptions={{
-            headerShown: false,
-            animation: effectiveReducedMotion ? 'none' : 'fade',
-          }}
-        >
-          <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-          <Stack.Screen name="(onboarding)/index" options={{ headerShown: false }} />
-          <Stack.Screen name="(auth)/login" options={{ headerShown: false }} />
-          <Stack.Screen name="(auth)/register" options={{ headerShown: false }} />
-          <Stack.Screen name="(auth)/forgot-password" options={{ headerShown: false }} />
-          <Stack.Screen name="(auth)/reset-password" options={{ headerShown: false }} />
-        </Stack>
+        <AppErrorBoundary scope="7ask">
+          <Stack
+            screenOptions={{
+              headerShown: false,
+              animation: effectiveReducedMotion ? 'none' : 'fade',
+            }}
+          >
+            <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+            <Stack.Screen name="(onboarding)/index" options={{ headerShown: false }} />
+            <Stack.Screen name="(auth)/login" options={{ headerShown: false }} />
+            <Stack.Screen name="(auth)/register" options={{ headerShown: false }} />
+            <Stack.Screen name="(auth)/forgot-password" options={{ headerShown: false }} />
+            <Stack.Screen name="(auth)/reset-password" options={{ headerShown: false }} />
+          </Stack>
+        </AppErrorBoundary>
         <ToastHost />
+        <AppAlertHost />
       </GestureHandlerRootView>
     </SafeAreaProvider>
   );

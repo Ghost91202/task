@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   Modal,
   RefreshControl,
@@ -79,21 +79,19 @@ export default function ManageSubjectsScreen() {
     [ allSubjects, deleteTarget?.id ]
   );
 
+  const deleteRequest = useRef(0);
   const openDeleteFlow = async ( subject: Subject ) => {
+    const request = ++deleteRequest.current;
     setDeleteTarget( subject );
+    setAssociations( null );
     setReassignTargetId( null );
     try {
       const counts = await subjectRepository.getAssociations( userId, subject.id );
-      setAssociations( counts );
+      if (request === deleteRequest.current) setAssociations( counts );
     } catch {
-      setAssociations( {
-        sessionsCount: 0,
-        tasksCount: 0,
-        examsCount: 0,
-        flashcardsCount: 0,
-        notesCount: 0,
-        goalsCount: 0,
-      } );
+      if (request !== deleteRequest.current) return;
+      setDeleteTarget(null);
+      useToastStore.getState().show('Could not check linked records. Try again.', 'error');
     }
   };
 
@@ -114,7 +112,7 @@ export default function ManageSubjectsScreen() {
   };
 
   const executeDelete = async ( strategy: SubjectDeleteStrategy ) => {
-    if ( !deleteTarget || deleteBusy ) return;
+    if ( !deleteTarget || !associations || deleteBusy ) return;
     if ( strategy === 'reassign' && !reassignTargetId ) {
       useToastStore.getState().show( 'Choose a destination subject first.', 'warning' );
       return;
@@ -141,7 +139,7 @@ export default function ManageSubjectsScreen() {
         associations.examsCount +
         associations.flashcardsCount +
         associations.notesCount +
-        associations.goalsCount >
+        associations.decksCount + associations.goalsCount >
       0
     : false;
 
@@ -318,13 +316,13 @@ export default function ManageSubjectsScreen() {
               <Text style={[ styles.modalCopy, { color: colors.textSecondary } ]}>
                 Associated data: {associations.sessionsCount} focus session(s), {associations.tasksCount} task(s),{' '}
                 {associations.examsCount} exam(s), {associations.flashcardsCount} flashcard(s),{' '}
-                {associations.notesCount} journal note(s).
+                {associations.notesCount} journal note(s), {associations.goalsCount} goal(s), {associations.decksCount} deck(s).
                 {'\n\n'}
                 Historical focus sessions and exam records are always preserved unless you move them to another subject.
               </Text>
             ) : (
               <Text style={[ styles.modalCopy, { color: colors.textSecondary } ]}>
-                This subject has no linked records yet. You can archive or delete it permanently.
+                {associations ? 'This subject has no linked records on this device.' : 'Checking linked records…'}
               </Text>
             )}
 
@@ -368,6 +366,7 @@ export default function ManageSubjectsScreen() {
               <Button
                 title={hasAssociatedData ? 'Unlink History & Delete Subject' : 'Delete Subject'}
                 variant="danger"
+                disabled={!associations}
                 loading={deleteBusy}
                 onPress={() => void executeDelete( 'unlink' )}
                 style={{ width: '100%' }}
