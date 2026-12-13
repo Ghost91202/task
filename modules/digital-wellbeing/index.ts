@@ -6,10 +6,32 @@ export interface AppUsageSnapshot {
 	launches: number;
 }
 
+export interface MostUsedAppSnapshot extends AppUsageSnapshot {
+	label: string;
+}
+
+export interface InstalledAppInfo {
+	packageName: string;
+	label: string;
+	iconUri?: string | null;
+}
+
+export interface BlockedFeedbackPayload {
+	packageName: string;
+	label: string;
+	reason: string;
+	ruleLabel: string;
+	remainingMillis: number;
+}
+
 export interface AndroidPermissionHealth {
 	accessibilityEnabled: boolean;
+	accessibilityConnected: boolean;
+	accessibilityConsent?: boolean;
 	usageAccessEnabled: boolean;
+	notificationEnabled: boolean;
 	ignoringBatteryOptimizations: boolean;
+	exactAlarmAccess: boolean;
 }
 
 interface DigitalWellbeingNativeModule {
@@ -19,6 +41,8 @@ interface DigitalWellbeingNativeModule {
 	getPermissionHealth(): AndroidPermissionHealth;
 	setAccessibilityConsent(consented: boolean): void;
 	openAccessibilitySettings(): void;
+	openAppInfoSettings(): void;
+	openNotificationSettings(): void;
 	openUsageAccessSettings(): void;
 	openBatteryOptimizationSettings(): void;
 	setBlockingRules(
@@ -29,10 +53,14 @@ interface DigitalWellbeingNativeModule {
 	): void;
 	setStrictFocusUntil(untilTimestamp: number): void;
 	setDetoxUntil(untilTimestamp: number): void;
+	setTemporaryException(packageName: string, untilTimestamp: number): void;
+	emergencyExitFocus(): void;
+	consumePendingBlockedFeedback(): BlockedFeedbackPayload | null;
 	updateWidgetSnapshot(snapshotJson: string): void;
 	getBlockedAttemptsCount(): number;
-	getInstalledApps(): Promise<Array<{ packageName: string; label: string }>>;
+	getInstalledApps(): Promise<InstalledAppInfo[]>;
 	getDailyUsage(packageNames: string[]): Promise<AppUsageSnapshot[]>;
+	getMostUsedApps(days: number): Promise<MostUsedAppSnapshot[]>;
 	writeTempShareImage(base64Data: string, fileName: string, format: 'png' | 'jpeg'): Promise<string>;
 	saveGalleryShareImage(base64Data: string, fileName: string, format: 'png' | 'jpeg'): Promise<string>;
 }
@@ -52,8 +80,12 @@ export async function hasUsageAccess(): Promise<boolean> {
 export async function getPermissionHealth(): Promise<AndroidPermissionHealth> {
 	return nativeModule?.getPermissionHealth() ?? {
 		accessibilityEnabled: false,
+		accessibilityConnected: false,
+		accessibilityConsent: false,
 		usageAccessEnabled: false,
+		notificationEnabled: false,
 		ignoringBatteryOptimizations: false,
+		exactAlarmAccess: true,
 	};
 }
 
@@ -63,6 +95,14 @@ export function setAccessibilityConsent( consented: boolean ): void {
 
 export function openAccessibilitySettings(): void {
 	nativeModule?.openAccessibilitySettings();
+}
+
+export function openAppInfoSettings(): void {
+	nativeModule?.openAppInfoSettings();
+}
+
+export function openNotificationSettings(): void {
+	nativeModule?.openNotificationSettings();
 }
 
 export function openUsageAccessSettings(): void {
@@ -95,6 +135,18 @@ export function setDetoxUntil(untilTimestamp: number): void {
 	nativeModule?.setDetoxUntil(untilTimestamp);
 }
 
+export function setTemporaryException(packageName: string, untilTimestamp: number): void {
+	nativeModule?.setTemporaryException?.(packageName, untilTimestamp);
+}
+
+export function emergencyExitFocus(): void {
+	nativeModule?.emergencyExitFocus?.();
+}
+
+export function consumePendingBlockedFeedback(): BlockedFeedbackPayload | null {
+	return nativeModule?.consumePendingBlockedFeedback?.() ?? null;
+}
+
 export function updateWidgetSnapshot(snapshot: Record<string, unknown>): void {
 	nativeModule?.updateWidgetSnapshot(JSON.stringify(snapshot));
 }
@@ -121,10 +173,14 @@ export async function saveGalleryShareImage(
 	return nativeModule.saveGalleryShareImage(base64Data, fileName, format);
 }
 
-export async function getInstalledApps(): Promise<Array<{ packageName: string; label: string }>> {
+export async function getInstalledApps(): Promise<InstalledAppInfo[]> {
 	return nativeModule?.getInstalledApps() ?? [];
 }
 
 export async function getDailyUsage(packageNames: string[]): Promise<AppUsageSnapshot[]> {
 	return nativeModule?.getDailyUsage(packageNames) ?? [];
+}
+
+export async function getMostUsedApps(days = 1): Promise<MostUsedAppSnapshot[]> {
+	return nativeModule?.getMostUsedApps?.(days) ?? [];
 }

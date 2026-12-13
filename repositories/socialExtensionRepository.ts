@@ -1,3 +1,4 @@
+import { fetchWithCache, invalidateCachePrefix } from '../utils/queryCache';
 import * as Crypto from 'expo-crypto';
 import { getDb } from '../database/localDb';
 import { isSupabaseConfigured, supabase } from '../services/supabase/client';
@@ -429,7 +430,15 @@ export const socialExtensionRepository = {
   },
 
   // ─── 24h Study Stories ──────────────────────────────────────────────────────
-  async listActiveStories(userId: string): Promise<StudyStoryRecord[]> {
+  async listActiveStories(userId: string, force = false): Promise<StudyStoryRecord[]> {
+    const result = await fetchWithCache({
+      userId, namespace: 'stories', staleTimeMs: 30000, force,
+      fetcher: () => this.fetchActiveStories(userId),
+    });
+    return result.data.filter(story => Date.parse(story.expires_at) > Date.now());
+  },
+
+  async fetchActiveStories(userId: string): Promise<StudyStoryRecord[]> {
     if (!isSupabaseConfigured || !isUuid(userId)) return [];
     const { data, error } = await supabase
       .from('study_stories')
@@ -475,12 +484,14 @@ export const socialExtensionRepository = {
       expires_at: new Date(Date.now() + 24 * 3600 * 1000).toISOString(),
     });
     if (error) throw new Error(error.message);
+    invalidateCachePrefix(userId, 'stories');
   },
 
   async deleteStudyStory(userId: string, storyId: string): Promise<void> {
     if (!isSupabaseConfigured || !isUuid(userId)) return;
     const { error } = await supabase.from('study_stories').delete().eq('id', storyId).eq('user_id', userId);
     if (error) throw new Error(error.message);
+    invalidateCachePrefix(userId, 'stories');
   },
 
   async reportStory(reporterId: string, storyId: string, reason: string): Promise<void> {

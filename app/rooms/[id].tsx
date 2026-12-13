@@ -389,7 +389,7 @@ export default function ActiveStudyRoomScreen() {
                 await supabase.from( 'focus_rooms' ).update( { is_active: false } ).eq( 'id', room.id ).eq( 'created_by', userId );
               }
               await supabase.from( 'focus_room_members' ).delete().eq( 'room_id', room.id ).eq( 'user_id', userId );
-              invalidateCachePrefix( 'world_activity', userId );
+              invalidateCachePrefix( userId, 'world_activity' );
               router.back();
             } )();
           },

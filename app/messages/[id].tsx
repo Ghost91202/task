@@ -24,6 +24,7 @@ import { VoiceMessageComposer } from '../../components/social/VoiceMessageCompos
 import { VoiceMessageBubble } from '../../components/social/VoiceMessageBubble';
 import { ChatPollCard } from '../../components/social/ChatPollCard';
 import { StudyEventCard } from '../../components/social/StudyEventCard';
+import { ChatWallpaperBackdrop } from '../../components/social/ChatWallpaperBackdrop';
 import { CHAT_ACCENTS, ConversationToolsModals } from '../../components/social/ConversationToolsModals';
 import { formatStudyStatusLabel } from '../../components/social/StudyStatusSheet';
 import { useToastStore } from '../../components/ui/Toast';
@@ -87,6 +88,7 @@ export default function ConversationScreen() {
   const [ replyTo, setReplyTo ] = useState<ChatMessage[ 'reply_preview' ] | null>( null );
   const [ editingMsg, setEditingMsg ] = useState<ChatMessage | null>( null );
   const [ selectedMsg, setSelectedMsg ] = useState<ChatMessage | null>( null );
+  const [ reactionTargetMsg, setReactionTargetMsg ] = useState<ChatMessage | null>( null );
   const [ forwardSource, setForwardSource ] = useState<ChatMessage | null>( null );
   const [ emojiOpen, setEmojiOpen ] = useState( false );
   const [ attachOpen, setAttachOpen ] = useState( false );
@@ -394,12 +396,18 @@ export default function ConversationScreen() {
       )}
 
       <KeyboardAvoidingView
-        style={{ flex: 1 }}
+        style={{ flex: 1, position: 'relative' }}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         keyboardVerticalOffset={10}
       >
+        <ChatWallpaperBackdrop
+          styleMode={chatWallpaper}
+          accentColor={activeAccent}
+          baseBackground={wallpaperBg}
+        />
         <FlatList
           ref={flatListRef}
+          style={{ flex: 1, backgroundColor: 'transparent' }}
           data={messages}
           keyExtractor={( item ) => item.client_message_id || item.id}
           contentContainerStyle={[
@@ -468,7 +476,7 @@ export default function ConversationScreen() {
                     } else if ( item.message_type === 'study_plan' ) {
                       router.push( '/planner/shared' as never );
                     } else if ( item.message_type === 'flashcard_deck' ) {
-                      router.push( '/(tabs)/learn' as never );
+                      router.push( '/(tabs)/subjects' as never );
                     } else if ( item.message_type === 'task_share' || item.message_type === 'goal_share' ) {
                       router.push( '/planner/shared' as never );
                     } else if ( item.message_type === 'achievement_share' ) {
@@ -494,14 +502,23 @@ export default function ConversationScreen() {
                     )}
 
                     {item.reply_preview && (
-                      <View style={[ styles.replyQuote, { borderLeftColor: colors.accent, backgroundColor: colors.surfaceSecondary } ]}>
-                        <Text style={[ styles.replySender, { color: colors.accent } ]} numberOfLines={1}>
+                      <TouchableOpacity
+                        activeOpacity={0.75}
+                        onPress={() => {
+                          const targetIdx = messages.findIndex( ( m ) => m.id === item.reply_preview?.id );
+                          if ( targetIdx >= 0 ) {
+                            flatListRef.current?.scrollToIndex( { index: targetIdx, animated: true, viewPosition: 0.4 } );
+                          }
+                        }}
+                        style={[ styles.replyQuote, { borderLeftColor: activeAccent, backgroundColor: colors.surfaceSecondary } ]}
+                      >
+                        <Text style={[ styles.replySender, { color: activeAccent } ]} numberOfLines={1}>
                           {item.reply_preview.sender_name}
                         </Text>
                         <Text style={[ styles.replySnippet, { color: colors.textSecondary } ]} numberOfLines={1}>
                           {item.reply_preview.content}
                         </Text>
-                      </View>
+                      </TouchableOpacity>
                     )}
 
                     {item.forwarded_from_message_id && (
@@ -636,27 +653,59 @@ export default function ConversationScreen() {
                     </Text>
 
                     <View style={styles.msgFooter}>
+                      {!isDeleted && (
+                        <TouchableOpacity
+                          onPress={() =>
+                            setReplyTo( {
+                              id: item.id,
+                              sender_name:
+                                item.sender_id === userId
+                                  ? 'You'
+                                  : item.sender_display_name || ( item.sender_username ? `@${ item.sender_username }` : 'Study partner' ),
+                              content: item.content,
+                              message_type: item.message_type,
+                            } )
+                          }
+                          hitSlop={6}
+                          accessibilityRole="button"
+                          accessibilityLabel="Reply to message"
+                          style={{ marginRight: 2 }}
+                        >
+                          <Ionicons name="arrow-undo-outline" size={12} color={colors.textTertiary} />
+                        </TouchableOpacity>
+                      )}
                       <Text style={[ styles.timeText, { color: colors.textTertiary } ]}>
                         {formatTime( item.created_at )}
                         {item.edited_at && !isDeleted ? ' · edited' : ''}
                       </Text>
                       {item.is_starred && <Ionicons name="star" size={11} color={colors.highlight} />}
-                      {deliveryLabel && (
-                        <Text
-                          style={[
-                            styles.deliveryText,
-                            {
-                              color:
-                                item.delivery_state === 'failed'
-                                  ? colors.danger
-                                  : item.delivery_state === 'read'
-                                    ? colors.accent
-                                    : colors.textTertiary,
-                            },
-                          ]}
-                        >
-                          {deliveryLabel}
-                        </Text>
+                      {isMine && (
+                        <View style={styles.receiptWrap}>
+                          {item.delivery_state === 'sending' || item.delivery_state === 'retrying' ? (
+                            <Ionicons name="time-outline" size={12} color={colors.textTertiary} />
+                          ) : item.delivery_state === 'failed' ? (
+                            <Ionicons name="alert-circle-outline" size={12} color={colors.danger} />
+                          ) : item.delivery_state === 'read' ? (
+                            <View style={styles.seenChip}>
+                              <Ionicons name="checkmark-done" size={14} color={activeAccent} />
+                              <Text style={[ styles.deliveryText, { color: activeAccent } ]}>Seen</Text>
+                            </View>
+                          ) : item.delivery_state === 'delivered' ? (
+                            <Ionicons name="checkmark-done" size={14} color={colors.textTertiary} />
+                          ) : (
+                            <Ionicons name="checkmark" size={13} color={colors.textTertiary} />
+                          )}
+                          {( item.delivery_state === 'failed' || item.delivery_state === 'sending' || item.delivery_state === 'retrying' ) && deliveryLabel && (
+                            <Text
+                              style={[
+                                styles.deliveryText,
+                                { color: item.delivery_state === 'failed' ? colors.danger : colors.textTertiary },
+                              ]}
+                            >
+                              {deliveryLabel}
+                            </Text>
+                          )}
+                        </View>
                       )}
                     </View>
 
@@ -691,13 +740,30 @@ export default function ConversationScreen() {
           </View>
         )}
 
-        {( replyTo || editingMsg ) && (
-          <View style={[ styles.replyBanner, { backgroundColor: colors.surfaceSecondary, borderTopColor: colors.borderSubtle } ]}>
-            <Text style={[ styles.replySnippet, { color: colors.textSecondary, flex: 1 } ]} numberOfLines={1}>
-              {editingMsg
-                ? `Editing: ${ editingMsg.content }`
-                : `Replying to ${ replyTo?.sender_name }: ${ replyTo?.content }`}
+        {activeTypers.length > 0 && (
+          <View style={[ styles.typingStreamPill, { backgroundColor: colors.surface, borderColor: activeAccent } ]}>
+            <View style={[ styles.typingDot, { backgroundColor: activeAccent } ]} />
+            <View style={[ styles.typingDot, { backgroundColor: activeAccent, opacity: 0.7 } ]} />
+            <View style={[ styles.typingDot, { backgroundColor: activeAccent, opacity: 0.45 } ]} />
+            <Text style={[ styles.typingStreamText, { color: colors.text } ]} numberOfLines={1}>
+              {activeTypers.length === 1
+                ? `${ activeTypers[ 0 ].name } is typing…`
+                : `${ activeTypers.length } participants are typing…`}
             </Text>
+          </View>
+        )}
+
+        {( replyTo || editingMsg ) && (
+          <View style={[ styles.replyBanner, { backgroundColor: colors.surface, borderTopColor: colors.borderSubtle } ]}>
+            <View style={[ styles.replyAccentBar, { backgroundColor: activeAccent } ]} />
+            <View style={{ flex: 1 }}>
+              <Text style={[ styles.replySender, { color: activeAccent } ]} numberOfLines={1}>
+                {editingMsg ? 'Editing message' : `Replying to ${ replyTo?.sender_name }`}
+              </Text>
+              <Text style={[ styles.replySnippet, { color: colors.textSecondary } ]} numberOfLines={1}>
+                {editingMsg ? editingMsg.content : replyTo?.content}
+              </Text>
+            </View>
             <TouchableOpacity
               onPress={() => {
                 setReplyTo( null );
@@ -764,7 +830,10 @@ export default function ConversationScreen() {
         ) : (
           <View style={[ styles.composer, { backgroundColor: colors.surface, borderTopColor: colors.borderSubtle } ]}>
             <TouchableOpacity
-              onPress={() => setEmojiOpen( true )}
+              onPress={() => {
+                setReactionTargetMsg( null );
+                setEmojiOpen( true );
+              }}
               accessibilityRole="button"
               accessibilityLabel="Open emoji picker"
               style={styles.iconBtn}
@@ -790,8 +859,14 @@ export default function ConversationScreen() {
               value={draft}
               onChangeText={( val ) => {
                 setDraft( val );
-                if ( conversationId && val.trim() ) {
-                  sendTypingSignal( conversationId, userId, user?.display_name || 'Someone', showTypingSetting );
+                if ( conversationId ) {
+                  sendTypingSignal(
+                    conversationId,
+                    userId,
+                    user?.display_name || 'Someone',
+                    showTypingSetting,
+                    Boolean( val.trim() )
+                  );
                 }
               }}
               placeholder="Write a message…"
@@ -823,126 +898,171 @@ export default function ConversationScreen() {
         )}
       </KeyboardAvoidingView>
 
-      {/* Message Long-Press Sheet */}
+      {/* Message Long-Press Bento Action Deck (distinct 7ask design) */}
       <BottomSheet
         visible={Boolean( selectedMsg )}
         onClose={() => setSelectedMsg( null )}
-        title="Message actions"
+        title="Message Studio"
       >
         {selectedMsg && (
-          <View style={{ gap: Spacing.sm, paddingBottom: Spacing.md }}>
+          <View style={{ gap: Spacing.md, paddingBottom: Spacing.md }}>
             {!selectedMsg.deleted_for_everyone_at && (
-              <ReactionBar
-                reactions={selectedMsg.reactions}
-                onToggleReaction={( emoji ) => {
-                  setSelectedMsg( null );
-                  if ( conversationId ) void toggleReaction( userId, conversationId, selectedMsg.id, emoji );
-                }}
-              />
+              <View style={styles.reactionDeckRow}>
+                <View style={{ flex: 1 }}>
+                  <ReactionBar
+                    reactions={selectedMsg.reactions}
+                    onToggleReaction={( emoji ) => {
+                      setSelectedMsg( null );
+                      if ( conversationId ) void toggleReaction( userId, conversationId, selectedMsg.id, emoji );
+                    }}
+                  />
+                </View>
+                <TouchableOpacity
+                  onPress={() => {
+                    const target = selectedMsg;
+                    setSelectedMsg( null );
+                    setReactionTargetMsg( target );
+                    setEmojiOpen( true );
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="More emojis"
+                  style={[ styles.moreEmojiBtn, { backgroundColor: colors.surfaceSecondary, borderColor: colors.borderSubtle } ]}
+                >
+                  <Ionicons name="add" size={18} color={activeAccent} />
+                </TouchableOpacity>
+              </View>
             )}
-            <ListRow
-              icon="arrow-undo-outline"
-              title="Reply"
-              onPress={() => {
-                setReplyTo( {
-                  id: selectedMsg.id,
-                  sender_name:
-                    selectedMsg.sender_id === userId
-                      ? 'You'
-                      : selectedMsg.sender_display_name || 'Study partner',
-                  content: selectedMsg.content,
-                  message_type: selectedMsg.message_type,
-                } );
-                setSelectedMsg( null );
-              }}
-            />
-            {selectedMsg.content && !selectedMsg.deleted_for_everyone_at ? (
-              <ListRow
-                icon="copy-outline"
-                title="Copy text"
+
+            <View style={styles.bentoGrid}>
+              <TouchableOpacity
                 onPress={() => {
-                  const text = selectedMsg.content;
-                  setSelectedMsg( null );
-                  void handleCopyText( text );
-                }}
-              />
-            ) : null}
-            {!selectedMsg.deleted_for_everyone_at && selectedMsg.message_type !== 'journal' && (
-              <ListRow
-                icon="arrow-redo-outline"
-                title="Forward message"
-                onPress={() => {
-                  setForwardSource( selectedMsg );
+                  setReplyTo( {
+                    id: selectedMsg.id,
+                    sender_name:
+                      selectedMsg.sender_id === userId
+                        ? 'You'
+                        : selectedMsg.sender_display_name || 'Study partner',
+                    content: selectedMsg.content,
+                    message_type: selectedMsg.message_type,
+                  } );
                   setSelectedMsg( null );
                 }}
-              />
-            )}
-            <ListRow
-              icon={selectedMsg.is_starred ? 'star' : 'star-outline'}
-              title={selectedMsg.is_starred ? 'Unstar message' : 'Star message'}
-              onPress={async () => {
-                const m = selectedMsg;
-                setSelectedMsg( null );
-                await messagingRepository.toggleStarMessage( m.id, userId, Boolean( m.is_starred ) );
-                if ( conversationId ) await openConversation( userId, conversationId );
-              }}
-            />
-            {conv?.kind === 'group' && ( conv.role === 'owner' || conv.role === 'admin' ) && (
-              <ListRow
-                icon="pin-outline"
-                title={selectedMsg.is_pinned ? 'Unpin message' : 'Pin message'}
+                style={[ styles.bentoTile, { backgroundColor: colors.surfaceSecondary, borderColor: colors.borderSubtle } ]}
+              >
+                <Ionicons name="arrow-undo-outline" size={20} color={activeAccent} />
+                <Text style={[ styles.bentoLabel, { color: colors.text } ]}>Reply</Text>
+              </TouchableOpacity>
+
+              {selectedMsg.content && !selectedMsg.deleted_for_everyone_at ? (
+                <TouchableOpacity
+                  onPress={() => {
+                    const text = selectedMsg.content;
+                    setSelectedMsg( null );
+                    void handleCopyText( text );
+                  }}
+                  style={[ styles.bentoTile, { backgroundColor: colors.surfaceSecondary, borderColor: colors.borderSubtle } ]}
+                >
+                  <Ionicons name="copy-outline" size={20} color={colors.text} />
+                  <Text style={[ styles.bentoLabel, { color: colors.text } ]}>Copy</Text>
+                </TouchableOpacity>
+              ) : null}
+
+              {!selectedMsg.deleted_for_everyone_at && selectedMsg.message_type !== 'journal' && (
+                <TouchableOpacity
+                  onPress={() => {
+                    setForwardSource( selectedMsg );
+                    setSelectedMsg( null );
+                  }}
+                  style={[ styles.bentoTile, { backgroundColor: colors.surfaceSecondary, borderColor: colors.borderSubtle } ]}
+                >
+                  <Ionicons name="arrow-redo-outline" size={20} color={colors.text} />
+                  <Text style={[ styles.bentoLabel, { color: colors.text } ]}>Forward</Text>
+                </TouchableOpacity>
+              )}
+
+              <TouchableOpacity
                 onPress={async () => {
                   const m = selectedMsg;
                   setSelectedMsg( null );
-                  if ( conversationId ) {
-                    await messagingRepository.togglePinMessage( conversationId, m.id, userId, Boolean( m.is_pinned ) );
-                    await openConversation( userId, conversationId );
-                  }
+                  await messagingRepository.toggleStarMessage( m.id, userId, Boolean( m.is_starred ) );
+                  if ( conversationId ) await openConversation( userId, conversationId );
                 }}
-              />
-            )}
-            {selectedMsg.sender_id === userId &&
-              !selectedMsg.deleted_for_everyone_at &&
-              nowMs - Date.parse( selectedMsg.created_at ) < 15 * 60_000 && (
-                <ListRow
-                  icon="pencil-outline"
-                  title="Edit message"
-                  onPress={() => {
-                    setEditingMsg( selectedMsg );
-                    setDraft( selectedMsg.content );
-                    setSelectedMsg( null );
-                  }}
-                />
-              )}
-            <ListRow
-              icon="trash-outline"
-              title="Delete for me"
-              onPress={async () => {
-                const m = selectedMsg;
-                setSelectedMsg( null );
-                await messagingRepository.deleteMessage( m.id, 'self' );
-                if ( conversationId ) await openConversation( userId, conversationId );
-              }}
-            />
-            {( selectedMsg.sender_id === userId || ( conv?.kind === 'group' && ( conv.role === 'owner' || conv.role === 'admin' ) ) ) &&
-              !selectedMsg.deleted_for_everyone_at && (
-                <ListRow
-                  icon="close-circle-outline"
-                  title="Delete for everyone"
-                  subtitle="Removes message from chat; does not remove prior screenshots or copies."
-                  showDivider={false}
+                style={[ styles.bentoTile, { backgroundColor: colors.surfaceSecondary, borderColor: colors.borderSubtle } ]}
+              >
+                <Ionicons name={selectedMsg.is_starred ? 'star' : 'star-outline'} size={20} color={colors.highlight} />
+                <Text style={[ styles.bentoLabel, { color: colors.text } ]}>
+                  {selectedMsg.is_starred ? 'Unstar' : 'Star'}
+                </Text>
+              </TouchableOpacity>
+
+              {conv?.kind === 'group' && ( conv.role === 'owner' || conv.role === 'admin' ) && (
+                <TouchableOpacity
                   onPress={async () => {
                     const m = selectedMsg;
                     setSelectedMsg( null );
-                    try {
-                      await messagingRepository.deleteMessage( m.id, 'everyone' );
-                      if ( conversationId ) await openConversation( userId, conversationId );
-                    } catch ( err ) {
-                      useToastStore.getState().show( err instanceof Error ? err.message : 'Unable to delete.', 'error' );
+                    if ( conversationId ) {
+                      await messagingRepository.togglePinMessage( conversationId, m.id, userId, Boolean( m.is_pinned ) );
+                      await openConversation( userId, conversationId );
                     }
                   }}
-                />
+                  style={[ styles.bentoTile, { backgroundColor: colors.surfaceSecondary, borderColor: colors.borderSubtle } ]}
+                >
+                  <Ionicons name="pin-outline" size={20} color={activeAccent} />
+                  <Text style={[ styles.bentoLabel, { color: colors.text } ]}>
+                    {selectedMsg.is_pinned ? 'Unpin' : 'Pin'}
+                  </Text>
+                </TouchableOpacity>
               )}
+
+              {selectedMsg.sender_id === userId &&
+                !selectedMsg.deleted_for_everyone_at &&
+                nowMs - Date.parse( selectedMsg.created_at ) < 15 * 60_000 && (
+                  <TouchableOpacity
+                    onPress={() => {
+                      setEditingMsg( selectedMsg );
+                      setDraft( selectedMsg.content );
+                      setSelectedMsg( null );
+                    }}
+                    style={[ styles.bentoTile, { backgroundColor: colors.surfaceSecondary, borderColor: colors.borderSubtle } ]}
+                  >
+                    <Ionicons name="pencil-outline" size={20} color={colors.text} />
+                    <Text style={[ styles.bentoLabel, { color: colors.text } ]}>Edit</Text>
+                  </TouchableOpacity>
+                )}
+
+              <TouchableOpacity
+                onPress={async () => {
+                  const m = selectedMsg;
+                  setSelectedMsg( null );
+                  await messagingRepository.deleteMessage( m.id, 'self' );
+                  if ( conversationId ) await openConversation( userId, conversationId );
+                }}
+                style={[ styles.bentoTile, { backgroundColor: colors.surfaceSecondary, borderColor: colors.borderSubtle } ]}
+              >
+                <Ionicons name="eye-off-outline" size={20} color={colors.textSecondary} />
+                <Text style={[ styles.bentoLabel, { color: colors.text } ]}>Hide for me</Text>
+              </TouchableOpacity>
+
+              {( selectedMsg.sender_id === userId || ( conv?.kind === 'group' && ( conv.role === 'owner' || conv.role === 'admin' ) ) ) &&
+                !selectedMsg.deleted_for_everyone_at && (
+                  <TouchableOpacity
+                    onPress={async () => {
+                      const m = selectedMsg;
+                      setSelectedMsg( null );
+                      try {
+                        await messagingRepository.deleteMessage( m.id, 'everyone' );
+                        if ( conversationId ) await openConversation( userId, conversationId );
+                      } catch ( err ) {
+                        useToastStore.getState().show( err instanceof Error ? err.message : 'Unable to delete.', 'error' );
+                      }
+                    }}
+                    style={[ styles.bentoTile, { backgroundColor: colors.surfaceSecondary, borderColor: colors.danger } ]}
+                  >
+                    <Ionicons name="trash-outline" size={20} color={colors.danger} />
+                    <Text style={[ styles.bentoLabel, { color: colors.danger } ]}>Unsend</Text>
+                  </TouchableOpacity>
+                )}
+            </View>
           </View>
         )}
       </BottomSheet>
@@ -1108,96 +1228,143 @@ export default function ConversationScreen() {
         </View>
       </BottomSheet>
 
-      {/* Conversation Options Sheet */}
+      {/* Distinct 7ask Chat Studio Bento Options Sheet (not WhatsApp list menu) */}
       <BottomSheet
         visible={optionsOpen}
         onClose={() => setOptionsOpen( false )}
-        title={conv?.title || 'Conversation'}
+        title={`${ conv?.title || 'Chat' } · Studio`}
       >
-        <View style={{ paddingBottom: Spacing.md }}>
-          {conv?.kind === 'group' && conv.group_id && (
-            <>
-              <ListRow
-                icon="people-outline"
-                title="Group settings & members"
+        <View style={{ gap: Spacing.md, paddingBottom: Spacing.md }}>
+          <View style={styles.studioBannerRow}>
+            <Avatar name={conv?.title || 'Chat'} uri={conv?.avatar_url} size={42} />
+            <View style={{ flex: 1 }}>
+              <Text style={[ styles.headerTitle, { color: colors.text } ]} numberOfLines={1}>
+                {conv?.title || 'Conversation'}
+              </Text>
+              <Text style={[ styles.headerSub, { color: colors.textSecondary } ]}>
+                {conv?.kind === 'group' ? 'Study Circle Workspace' : 'Private Study Thread'}
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.bentoGrid}>
+            <TouchableOpacity
+              onPress={() => {
+                setOptionsOpen( false );
+                setPersonalizeOpen( true );
+              }}
+              style={[ styles.bentoTileLarge, { backgroundColor: colors.surfaceSecondary, borderColor: activeAccent } ]}
+            >
+              <Ionicons name="color-palette-outline" size={22} color={activeAccent} />
+              <Text style={[ styles.bentoLabel, { color: colors.text } ]}>Background &amp; Theme</Text>
+              <Text style={[ styles.bentoSub, { color: colors.textSecondary } ]}>Canvas &amp; density</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={() => {
+                setOptionsOpen( false );
+                setResourcesOpen( true );
+              }}
+              style={[ styles.bentoTileLarge, { backgroundColor: colors.surfaceSecondary, borderColor: colors.borderSubtle } ]}
+            >
+              <Ionicons name="folder-open-outline" size={22} color={colors.accent} />
+              <Text style={[ styles.bentoLabel, { color: colors.text } ]}>Shared Vault</Text>
+              <Text style={[ styles.bentoSub, { color: colors.textSecondary } ]}>Files, decks &amp; links</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={() => {
+                setOptionsOpen( false );
+                setConvSearchOpen( true );
+              }}
+              style={[ styles.bentoTileLarge, { backgroundColor: colors.surfaceSecondary, borderColor: colors.borderSubtle } ]}
+            >
+              <Ionicons name="search-outline" size={22} color={colors.text} />
+              <Text style={[ styles.bentoLabel, { color: colors.text } ]}>Search Chat</Text>
+              <Text style={[ styles.bentoSub, { color: colors.textSecondary } ]}>Messages &amp; dates</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={() => {
+                setOptionsOpen( false );
+                router.push( `/events/create?conversationId=${ conversationId ?? '' }` as never );
+              }}
+              style={[ styles.bentoTileLarge, { backgroundColor: colors.surfaceSecondary, borderColor: colors.borderSubtle } ]}
+            >
+              <Ionicons name="calendar-outline" size={22} color={colors.accent} />
+              <Text style={[ styles.bentoLabel, { color: colors.text } ]}>Study Session</Text>
+              <Text style={[ styles.bentoSub, { color: colors.textSecondary } ]}>Schedule together</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={async () => {
+                setOptionsOpen( false );
+                if ( conv ) {
+                  await messagingRepository.updateConversationPref( conv.conversation_id, userId, { is_muted: !conv.is_muted } );
+                  await loadInbox( userId, 'all', undefined, true );
+                }
+              }}
+              style={[ styles.bentoTileLarge, { backgroundColor: colors.surfaceSecondary, borderColor: colors.borderSubtle } ]}
+            >
+              <Ionicons name={conv?.is_muted ? 'volume-high-outline' : 'volume-mute-outline'} size={22} color={colors.text} />
+              <Text style={[ styles.bentoLabel, { color: colors.text } ]}>
+                {conv?.is_muted ? 'Unmute Alerts' : 'Mute Alerts'}
+              </Text>
+              <Text style={[ styles.bentoSub, { color: colors.textSecondary } ]}>
+                {conv?.is_muted ? 'Currently silenced' : 'Active push alerts'}
+              </Text>
+            </TouchableOpacity>
+
+            {conv?.kind === 'group' && conv.group_id ? (
+              <TouchableOpacity
                 onPress={() => {
                   setOptionsOpen( false );
                   router.push( `/groups/${ conv.group_id }` as never );
                 }}
-              />
-              {( conv.role === 'owner' || conv.role === 'admin' ) && (
-                <ListRow
-                  icon="megaphone-outline"
-                  title={conv.announcement_only ? 'Allow all members to message' : 'Enable announcement-only mode'}
-                  onPress={async () => {
-                    setOptionsOpen( false );
-                    await supabase
-                      .from( 'conversations' )
-                      .update( { announcement_only: !conv.announcement_only } )
-                      .eq( 'id', conv.conversation_id );
-                    await loadInbox( userId, 'all', undefined, true );
-                  }}
-                />
-              )}
-            </>
-          )}
-          <ListRow
-            icon="search-outline"
-            title="Search conversation"
-            subtitle="Filter by messages, photos, documents, links, voice"
-            onPress={() => {
-              setOptionsOpen( false );
-              setConvSearchOpen( true );
-            }}
-          />
-          <ListRow
-            icon="folder-open-outline"
-            title="Shared resources & media"
-            subtitle="Browse study plans, decks, docs, and links"
-            onPress={() => {
-              setOptionsOpen( false );
-              setResourcesOpen( true );
-            }}
-          />
-          <ListRow
-            icon="color-palette-outline"
-            title="Chat wallpaper & appearance"
-            subtitle="Wallpaper, bubble accent, spacing & downloads"
-            onPress={() => {
-              setOptionsOpen( false );
-              setPersonalizeOpen( true );
-            }}
-          />
-          <ListRow
-            icon={conv?.is_muted ? 'volume-high-outline' : 'volume-mute-outline'}
-            title={conv?.is_muted ? 'Unmute conversation' : 'Mute conversation'}
-            onPress={async () => {
-              setOptionsOpen( false );
-              if ( conv ) {
-                await messagingRepository.updateConversationPref( conv.conversation_id, userId, { is_muted: !conv.is_muted } );
-                await loadInbox( userId, 'all', undefined, true );
-              }
-            }}
-          />
-          {conv?.kind === 'direct' && conv.peer_id && (
-            <ListRow
-              icon="ban-outline"
-              title="Block user"
-              showDivider={false}
-              onPress={() => {
-                setOptionsOpen( false );
-                Alert.alert( `Block ${ conv.title }?`, 'You will stop receiving messages from this user.', [
-                  { text: 'Cancel', style: 'cancel' },
-                  {
-                    text: 'Block',
-                    style: 'destructive',
-                    onPress: () => {
-                      void socialProfileRepository.blockUser( conv.peer_id! ).then( () => {
-                        router.back();
-                      } );
+                style={[ styles.bentoTileLarge, { backgroundColor: colors.surfaceSecondary, borderColor: colors.borderSubtle } ]}
+              >
+                <Ionicons name="people-outline" size={22} color={colors.text} />
+                <Text style={[ styles.bentoLabel, { color: colors.text } ]}>Circle Hub</Text>
+                <Text style={[ styles.bentoSub, { color: colors.textSecondary } ]}>Members &amp; streaks</Text>
+              </TouchableOpacity>
+            ) : conv?.kind === 'direct' && conv.peer_id ? (
+              <TouchableOpacity
+                onPress={() => {
+                  setOptionsOpen( false );
+                  Alert.alert( `Block ${ conv.title }?`, 'You will stop receiving messages from this user.', [
+                    { text: 'Cancel', style: 'cancel' },
+                    {
+                      text: 'Block',
+                      style: 'destructive',
+                      onPress: () => {
+                        void socialProfileRepository.blockUser( conv.peer_id!, userId ).then( () => {
+                          router.back();
+                        } );
+                      },
                     },
-                  },
-                ] );
+                  ] );
+                }}
+                style={[ styles.bentoTileLarge, { backgroundColor: colors.surfaceSecondary, borderColor: colors.danger } ]}
+              >
+                <Ionicons name="ban-outline" size={22} color={colors.danger} />
+                <Text style={[ styles.bentoLabel, { color: colors.danger } ]}>Block Contact</Text>
+                <Text style={[ styles.bentoSub, { color: colors.textSecondary } ]}>Safety &amp; privacy</Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
+
+          {conv?.kind === 'group' && ( conv.role === 'owner' || conv.role === 'admin' ) && (
+            <Button
+              title={conv.announcement_only ? 'Allow all members to message' : 'Switch to announcement-only mode'}
+              size="sm"
+              variant="outline"
+              onPress={async () => {
+                setOptionsOpen( false );
+                await supabase
+                  .from( 'conversations' )
+                  .update( { announcement_only: !conv.announcement_only } )
+                  .eq( 'id', conv.conversation_id );
+                await loadInbox( userId, 'all', undefined, true );
               }}
             />
           )}
@@ -1206,8 +1373,18 @@ export default function ConversationScreen() {
 
       <EmojiPickerSheet
         visible={emojiOpen}
-        onClose={() => setEmojiOpen( false )}
-        onSelect={( emoji ) => setDraft( ( prev ) => `${ prev }${ emoji }` )}
+        onClose={() => {
+          setEmojiOpen( false );
+          setReactionTargetMsg( null );
+        }}
+        onSelect={( emoji ) => {
+          if ( reactionTargetMsg && conversationId ) {
+            void toggleReaction( userId, conversationId, reactionTargetMsg.id, emoji );
+            setReactionTargetMsg( null );
+          } else {
+            setDraft( ( prev ) => `${ prev }${ emoji }` );
+          }
+        }}
       />
 
       {conversationId && (
@@ -1245,7 +1422,7 @@ export default function ConversationScreen() {
             } else if ( m.message_type === 'study_plan' || m.message_type === 'task_share' ) {
               router.push( '/planner/shared' as never );
             } else if ( m.message_type === 'flashcard_deck' ) {
-              router.push( '/(tabs)/learn' as never );
+              router.push( '/(tabs)/subjects' as never );
             } else if ( m.message_type === 'journal' && typeof m.metadata?.journal_id === 'string' ) {
               router.push( `/journal/shared?id=${ m.metadata.journal_id }` as never );
             }
@@ -1314,6 +1491,64 @@ const styles = StyleSheet.create( {
   msgFooter: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 6 },
   timeText: { fontSize: 10 },
   deliveryText: { fontSize: 10, fontWeight: '600' },
+  receiptWrap: { flexDirection: 'row', alignItems: 'center', gap: 3 },
+  seenChip: { flexDirection: 'row', alignItems: 'center', gap: 2 },
+  typingStreamPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    marginHorizontal: Spacing.md,
+    marginBottom: Spacing.xs,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: BorderRadius.full,
+    borderWidth: 1,
+    gap: 5,
+  },
+  typingDot: { width: 6, height: 6, borderRadius: 3 },
+  typingStreamText: { fontSize: 11, fontWeight: '600', marginLeft: 2 },
+  replyAccentBar: { width: 3, alignSelf: 'stretch', borderRadius: 2 },
+  reactionDeckRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.xs },
+  moreEmojiBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  bentoGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.xs,
+  },
+  bentoTile: {
+    width: '31.5%',
+    minHeight: 72,
+    borderRadius: BorderRadius.md,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 8,
+    gap: 6,
+  },
+  bentoTileLarge: {
+    width: '48.5%',
+    minHeight: 86,
+    borderRadius: BorderRadius.md,
+    borderWidth: 1,
+    padding: Spacing.sm,
+    gap: 4,
+    justifyContent: 'center',
+  },
+  bentoLabel: { fontSize: 12, fontWeight: '700' },
+  bentoSub: { fontSize: 11 },
+  studioBannerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    paddingBottom: 4,
+  },
   mentionBar: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.xs, padding: Spacing.xs, borderTopWidth: 1 },
   mentionPill: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: BorderRadius.full },
   mentionText: { fontSize: Typography.fontSize.xs, fontWeight: '700' },

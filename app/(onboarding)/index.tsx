@@ -1,6 +1,8 @@
 import { AppText as Text } from '../../components/ui/AppText';
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  AppState,
+  Linking,
   View,
   StyleSheet,
   TouchableOpacity,
@@ -17,6 +19,29 @@ import { THEME_PALETTES, type ThemePalette } from '../../theme/colors';
 import { Typography } from '../../theme/typography';
 import { BorderRadius, Spacing } from '../../theme/spacing';
 import { storage } from '../../utils/storage';
+import {
+  getPermissionHealth,
+  isDigitalWellbeingModuleAvailable,
+  openAccessibilitySettings,
+  openBatteryOptimizationSettings,
+  openUsageAccessSettings,
+  setAccessibilityConsent,
+  type AndroidPermissionHealth,
+} from '../../modules/digital-wellbeing';
+import {
+  getOnboardingSkipDestination,
+  ONBOARDING_REVISIT_STEPS,
+  ONBOARDING_STEPS,
+} from '../../utils/onboardingFlow';
+
+const TOUR_FEATURES = [
+  { icon: 'timer-outline', title: 'Focus', description: 'Pomodoro and stopwatch sessions, ambient sounds, and focus rooms.' },
+  { icon: 'calendar-outline', title: 'Plan', description: 'Tasks, habits, exam timelines, schedules, and reminders.' },
+  { icon: 'school-outline', title: 'Learn', description: 'Flashcards, spaced repetition, study notes, and learning tools.' },
+  { icon: 'phone-portrait-outline', title: 'Digital wellbeing', description: 'App limits, distraction blocking, detox sessions, and usage insights.' },
+  { icon: 'people-outline', title: 'Study together', description: 'Groups, messages, shared sessions, posts, and progress.' },
+  { icon: 'analytics-outline', title: 'Track progress', description: 'Streaks, achievements, insights, and offline-first study history.' },
+] as const;
 
 const GOALS = [
   { id: 'study', label: 'Study better', desc: 'Organize subjects, flashcards & study blocks', icon: '📚' },
@@ -60,14 +85,89 @@ export default function OnboardingScreen() {
   } = useSettingsStore();
 
   const activeUserId = user?.id || 'guest_user';
-  const totalSteps = isRevisit ? 5 : 6; // 0..4 (or 0..5 with ready screen)
-  const readyStep = 5;
+  const featureTourStep = ONBOARDING_STEPS.featureTour;
+  const permissionsStep = ONBOARDING_STEPS.permissions;
+  const readyStep = ONBOARDING_STEPS.ready;
+  const totalSteps = isRevisit ? 5 : readyStep + 1;
 
   const [ step, setStep ] = useState( 0 );
   const [ selectedGoal, setSelectedGoal ] = useState( 'study' );
   const [ selectedTarget, setSelectedTarget ] = useState( user?.daily_goal_minutes || 120 );
   const [ selectedCadenceIndex, setSelectedCadenceIndex ] = useState( 0 );
   const [ enableAlerts, setEnableAlerts ] = useState( notificationsEnabled );
+  const [ notificationsGranted, setNotificationsGranted ] = useState( false );
+  const [ notificationsCanAskAgain, setNotificationsCanAskAgain ] = useState( true );
+  const [ notificationPromptAttempted, setNotificationPromptAttempted ] = useState( false );
+  const [ permissionHealth, setPermissionHealth ] = useState<AndroidPermissionHealth>( {
+    accessibilityEnabled: false,
+    accessibilityConnected: false,
+    usageAccessEnabled: false,
+    notificationEnabled: false,
+    ignoringBatteryOptimizations: false,
+    exactAlarmAccess: true,
+  } );
+  const notificationPromptInFlight = useRef( false );
+
+  const requestNotifications = async () => {
+    setEnableAlerts( true );
+    if ( Platform.OS === 'web' || notificationsGranted ) return;
+    if ( notificationPromptAttempted || !notificationsCanAskAgain ) {
+      void Linking.openSettings().catch( () => { } );
+      return;
+    }
+    if ( notificationPromptInFlight.current ) return;
+
+    notificationPromptInFlight.current = true;
+    setNotificationPromptAttempted( true );
+    try {
+      const { getNotificationSystemStatus, requestStudyNotifications } = await import( '../../utils/deviceNotifications' );
+      await requestStudyNotifications();
+      const status = await getNotificationSystemStatus();
+      setNotificationsGranted( status.notificationsGranted );
+      setNotificationsCanAskAgain( status.canAskAgain );
+    } catch { }
+    finally {
+      notificationPromptInFlight.current = false;
+    }
+  };
+
+  useEffect( () => {
+    if ( isRevisit || step !== permissionsStep ) return;
+    let active = true;
+
+    const refreshPermissions = async () => {
+      try {
+        const [ notificationStatus, wellbeingStatus ] = await Promise.all( [
+          Platform.OS === 'web'
+            ? Promise.resolve( null )
+            : import( '../../utils/deviceNotifications' ).then( ( module ) => module.getNotificationSystemStatus() ),
+          Platform.OS === 'android' && isDigitalWellbeingModuleAvailable
+            ? getPermissionHealth()
+            : Promise.resolve( {
+              accessibilityEnabled: false,
+              accessibilityConnected: false,
+              usageAccessEnabled: false,
+              notificationEnabled: false,
+              ignoringBatteryOptimizations: false,
+              exactAlarmAccess: true,
+            } ),
+        ] );
+        if ( !active ) return;
+        setNotificationsGranted( notificationStatus?.notificationsGranted ?? false );
+        setNotificationsCanAskAgain( notificationStatus?.canAskAgain ?? false );
+        setPermissionHealth( wellbeingStatus );
+      } catch { }
+    };
+
+    void refreshPermissions();
+    const subscription = AppState.addEventListener( 'change', ( state ) => {
+      if ( state === 'active' ) void refreshPermissions();
+    } );
+    return () => {
+      active = false;
+      subscription.remove();
+    };
+  }, [ isRevisit, permissionsStep, step ] );
 
   const applyPreferencesAndFinish = async ( asGuest: boolean ) => {
     const cadence = CADENCES[ selectedCadenceIndex ] ?? CADENCES[ 0 ];
@@ -87,22 +187,23 @@ export default function OnboardingScreen() {
     if ( enableAlerts !== notificationsEnabled ) {
       await toggleNotifications( targetOwnerId );
     }
-    if ( enableAlerts && Platform.OS !== 'web' ) {
-      try {
-        const { requestStudyNotifications } = await import( '../../utils/deviceNotifications' );
-        await requestStudyNotifications();
-      } catch { }
-    }
     await setOnboardingCompleted();
     router.replace( '/(tabs)' );
   };
 
   const handleNext = async () => {
-    if ( isRevisit && step === 4 ) {
+    if ( isRevisit && step === ONBOARDING_REVISIT_STEPS.last ) {
       await applyPreferencesAndFinish( isGuest || !user );
       return;
     }
-    if ( step < ( isRevisit ? 4 : readyStep ) ) {
+    if ( !isRevisit && step === permissionsStep ) {
+      if ( enableAlerts && !notificationsGranted && notificationsCanAskAgain && !notificationPromptAttempted ) {
+        await requestNotifications();
+      }
+      setStep( step + 1 );
+      return;
+    }
+    if ( step < ( isRevisit ? ONBOARDING_REVISIT_STEPS.last : readyStep ) ) {
       setStep( step + 1 );
     } else {
       await applyPreferencesAndFinish( true );
@@ -110,8 +211,13 @@ export default function OnboardingScreen() {
   };
 
   const handleSkip = async () => {
-    if ( isRevisit ) {
+    const destination = getOnboardingSkipDestination( step, isRevisit );
+    if ( destination === 'close' ) {
       router.replace( '/(tabs)' );
+      return;
+    }
+    if ( destination === 'permissions' ) {
+      setStep( permissionsStep );
       return;
     }
     if ( !user ) await setGuestMode( true );
@@ -181,7 +287,7 @@ export default function OnboardingScreen() {
           </View>
         )}
 
-        {step === 1 && (
+        {step === ( isRevisit ? ONBOARDING_REVISIT_STEPS.goals : ONBOARDING_STEPS.goals ) && (
           <View style={styles.slide}>
             <Text style={[ styles.title, { color: colors.text } ]}>
               What brings you to 7ask?
@@ -229,7 +335,7 @@ export default function OnboardingScreen() {
           </View>
         )}
 
-        {step === 2 && (
+        {step === ( isRevisit ? ONBOARDING_REVISIT_STEPS.dailyGoal : ONBOARDING_STEPS.dailyGoal ) && (
           <View style={styles.slide}>
             <Text style={[ styles.title, { color: colors.text } ]}>
               Daily Focus Goal
@@ -276,7 +382,7 @@ export default function OnboardingScreen() {
           </View>
         )}
 
-        {step === 3 && (
+        {step === ( isRevisit ? ONBOARDING_REVISIT_STEPS.cadence : ONBOARDING_STEPS.cadence ) && (
           <View style={styles.slide}>
             <Text style={[ styles.title, { color: colors.text } ]}>
               Focus & Break Rhythm
@@ -318,7 +424,7 @@ export default function OnboardingScreen() {
           </View>
         )}
 
-        {step === 4 && (
+        {step === ( isRevisit ? ONBOARDING_REVISIT_STEPS.theme : ONBOARDING_STEPS.theme ) && (
           <View style={styles.slide}>
             <Text style={[ styles.title, { color: colors.text } ]}>
               Theme & Reminders
@@ -417,6 +523,154 @@ export default function OnboardingScreen() {
                 color={enableAlerts ? colors.accent : colors.textTertiary}
               />
             </TouchableOpacity>
+          </View>
+        )}
+
+        {!isRevisit && step === featureTourStep && (
+          <View style={styles.slide}>
+            <Text style={[ styles.title, { color: colors.text } ]}>A study space for the whole routine</Text>
+            <Text style={[ styles.subtitle, { color: colors.textSecondary } ]}>
+              Start with one tool and explore the rest whenever you need it.
+            </Text>
+            <View style={styles.tourList}>
+              {TOUR_FEATURES.map( ( feature ) => (
+                <View key={feature.title} style={styles.tourRow}>
+                  <View style={[ styles.tourIconWrap, { backgroundColor: colors.accentLight } ]}>
+                    <Ionicons name={feature.icon} size={20} color={colors.accent} />
+                  </View>
+                  <View style={styles.tourCopy}>
+                    <Text style={[ styles.optionLabel, { color: colors.text } ]}>{feature.title}</Text>
+                    <Text style={[ styles.optionDesc, { color: colors.textSecondary } ]}>{feature.description}</Text>
+                  </View>
+                </View>
+              ) )}
+            </View>
+          </View>
+        )}
+
+        {!isRevisit && step === permissionsStep && (
+          <View style={styles.slide}>
+            <Text style={[ styles.title, { color: colors.text } ]}>Choose what 7ask can do</Text>
+            <Text style={[ styles.subtitle, { color: colors.textSecondary } ]}>
+              These are optional. You can use the study tools without enabling Digital Wellbeing.
+            </Text>
+
+            <View style={styles.permissionList}>
+              <View style={[ styles.permissionGroup, { borderBottomColor: colors.borderSubtle } ]}>
+                <Text style={[ styles.optionLabel, { color: colors.text } ]}>Study reminders</Text>
+                <Text style={[ styles.optionDesc, { color: colors.textSecondary } ]}>
+                  Allow notifications for timers, deadlines, and reminders.
+                </Text>
+                <View style={styles.permissionActionRow}>
+                  <Text style={[ styles.permissionStatus, { color: notificationsGranted ? colors.success : colors.textSecondary } ]}>
+                    {notificationsGranted ? 'System access allowed' : enableAlerts ? 'Selected' : 'Off'}
+                  </Text>
+                  {!notificationsGranted && Platform.OS !== 'web' && (
+                    <Button
+                      title={notificationPromptAttempted || !notificationsCanAskAgain ? 'Open app settings' : 'Allow notifications'}
+                      onPress={() => void requestNotifications()}
+                      variant="outline"
+                      size="sm"
+                    />
+                  )}
+                  {notificationsGranted && !enableAlerts && (
+                    <Button title="Turn on reminders" onPress={() => setEnableAlerts( true )} variant="outline" size="sm" />
+                  )}
+                </View>
+              </View>
+
+              {Platform.OS === 'android' && isDigitalWellbeingModuleAvailable && (
+                <>
+                  <View style={[ styles.permissionGroup, { borderBottomColor: colors.borderSubtle } ]}>
+                    <Text style={[ styles.optionLabel, { color: colors.text } ]}>Step 1 — Screen-Time Access</Text>
+                    <Text style={[ styles.optionDesc, { color: colors.textSecondary } ]}>
+                      Usage Access measures real foreground app usage and supports daily app limits.
+                    </Text>
+                    <View style={styles.permissionActionRow}>
+                      <Text style={[ styles.permissionStatus, { color: permissionHealth.usageAccessEnabled ? colors.success : colors.textSecondary } ]}>
+                        {permissionHealth.usageAccessEnabled ? 'Enabled' : 'Not enabled (optional)'}
+                      </Text>
+                      <Button
+                        title={permissionHealth.usageAccessEnabled ? 'Manage' : 'Enable'}
+                        onPress={openUsageAccessSettings}
+                        variant="outline"
+                        size="sm"
+                      />
+                    </View>
+                  </View>
+
+                  <View style={[ styles.permissionGroup, { borderBottomColor: colors.borderSubtle } ]}>
+                    <Text style={[ styles.optionLabel, { color: colors.text } ]}>Step 2 — Distraction Shield</Text>
+                    <Text style={[ styles.optionDesc, { color: colors.textSecondary } ]}>
+                      7ask needs Accessibility access only to identify the foreground app and enforce rules you configure. It does not read screen text, passwords, messages, or private content.
+                    </Text>
+                    <View style={styles.permissionActionRow}>
+                      <Text style={[ styles.permissionStatus, { color: permissionHealth.accessibilityEnabled ? colors.success : colors.textSecondary } ]}>
+                        {permissionHealth.accessibilityEnabled
+                          ? permissionHealth.accessibilityConnected ? 'Enabled' : 'Enabled, not connected'
+                          : 'Setup required (optional)'}
+                      </Text>
+                      <Button
+                        title={permissionHealth.accessibilityEnabled ? 'Manage' : 'Agree & Enable'}
+                        onPress={() => {
+                          setAccessibilityConsent( true );
+                          openAccessibilitySettings();
+                        }}
+                        variant="outline"
+                        size="sm"
+                      />
+                    </View>
+                    {!permissionHealth.accessibilityEnabled && (
+                      <Button
+                        title="Restricted settings? Open App Info"
+                        onPress={() => {
+                          import( '../../modules/digital-wellbeing' ).then( ( m ) => m.openAppInfoSettings() );
+                        }}
+                        variant="ghost"
+                        size="sm"
+                      />
+                    )}
+                  </View>
+
+                  <View style={[ styles.permissionGroup, { borderBottomColor: colors.borderSubtle } ]}>
+                    <Text style={[ styles.optionLabel, { color: colors.text } ]}>Step 3 — Background Reliability</Text>
+                    <Text style={[ styles.optionDesc, { color: colors.textSecondary } ]}>
+                      Allow unrestricted battery use to help timers and wellbeing limits run reliably in the background.
+                    </Text>
+                    <View style={styles.permissionActionRow}>
+                      <Text style={[ styles.permissionStatus, { color: permissionHealth.ignoringBatteryOptimizations ? colors.success : colors.textSecondary } ]}>
+                        {permissionHealth.ignoringBatteryOptimizations ? 'Unrestricted' : 'Battery optimized'}
+                      </Text>
+                      <Button
+                        title={permissionHealth.ignoringBatteryOptimizations ? 'Manage' : 'Review'}
+                        onPress={openBatteryOptimizationSettings}
+                        variant="outline"
+                        size="sm"
+                      />
+                    </View>
+                  </View>
+
+                  <View style={[ styles.permissionGroup, { borderBottomColor: colors.borderSubtle } ]}>
+                    <Text style={[ styles.optionLabel, { color: colors.text } ]}>Step 4 — Test Protection</Text>
+                    <Text style={[ styles.optionDesc, { color: colors.textSecondary } ]}>
+                      Once Distraction Shield is enabled, open Focus → Wellbeing → Apps to select a nonessential app and run a short voluntary test restriction.
+                    </Text>
+                  </View>
+                </>
+              )}
+
+              {Platform.OS === 'android' && !isDigitalWellbeingModuleAvailable && (
+                <Text style={[ styles.optionDesc, { color: colors.textSecondary } ]}>
+                  App blocking and screen-time access are available in the Android install build.
+                </Text>
+              )}
+
+              {Platform.OS !== 'android' && (
+                <Text style={[ styles.optionDesc, { color: colors.textSecondary } ]}>
+                  App blocking and screen-time access are Android-only. Your other study tools remain available.
+                </Text>
+              )}
+            </View>
           </View>
         )}
 
@@ -537,6 +791,45 @@ const styles = StyleSheet.create( {
   optionsList: {
     width: '100%',
     gap: Spacing.sm,
+  },
+  tourList: {
+    width: '100%',
+    gap: Spacing.sm,
+  },
+  tourRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.md,
+    paddingVertical: Spacing.xs,
+  },
+  tourIconWrap: {
+    width: 40,
+    height: 40,
+    borderRadius: BorderRadius.lg,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tourCopy: {
+    flex: 1,
+  },
+  permissionList: {
+    width: '100%',
+  },
+  permissionGroup: {
+    paddingVertical: Spacing.md,
+    borderBottomWidth: 1,
+  },
+  permissionActionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.sm,
+    marginTop: Spacing.sm,
+  },
+  permissionStatus: {
+    fontSize: Typography.fontSize.xs,
+    fontWeight: '600',
+    flex: 1,
   },
   optionCard: {
     flexDirection: 'row',

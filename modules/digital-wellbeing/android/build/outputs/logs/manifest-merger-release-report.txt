@@ -1,0 +1,16 @@
+-- Merging decision tree log ---
+manifest
+ADDED from /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/build/intermediates/tmp/ProcessLibraryManifest/release/tempAndroidManifest15592622519538566003.xml:2:13-83
+INJECTED from /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/build/intermediates/tmp/ProcessLibraryManifest/release/tempAndroidManifest15592622519538566003.xml:2:13-83
+	package
+		INJECTED from /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/build/intermediates/tmp/ProcessLibraryManifest/release/tempAndroidManifest15592622519538566003.xml
+	xmlns:android
+		ADDED from /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/build/intermediates/tmp/ProcessLibraryManifest/release/tempAndroidManifest15592622519538566003.xml:2:23-81
+uses-sdk
+INJECTED from /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/build/intermediates/tmp/ProcessLibraryManifest/release/tempAndroidManifest15592622519538566003.xml reason: use-sdk injection requested
+INJECTED from /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/build/intermediates/tmp/ProcessLibraryManifest/release/tempAndroidManifest15592622519538566003.xml
+INJECTED from /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/build/intermediates/tmp/ProcessLibraryManifest/release/tempAndroidManifest15592622519538566003.xml
+	android:targetSdkVersion
+		INJECTED from /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/build/intermediates/tmp/ProcessLibraryManifest/release/tempAndroidManifest15592622519538566003.xml
+	android:minSdkVersion
+		INJECTED from /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/build/intermediates/tmp/ProcessLibraryManifest/release/tempAndroidManifest15592622519538566003.xml

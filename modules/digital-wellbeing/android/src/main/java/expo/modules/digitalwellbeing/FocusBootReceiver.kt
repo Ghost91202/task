@@ -5,7 +5,8 @@ import android.content.Context
 import android.content.Intent
 
 /**
- * Reconciles persisted focus, detox, and temporary restriction deadlines after device reboot.
+ * Reconciles persisted focus, detox, temporary block, and temporary exception deadlines
+ * after device reboot, package replacement, or clock/timezone changes.
  * SharedPreferences persists across reboots; expired one-shot deadlines are cleared cleanly,
  * while recurring schedules and daily limits remain intact for the AccessibilityService.
  */
@@ -25,24 +26,6 @@ class FocusBootReceiver : BroadcastReceiver() {
       "${context.packageName}.digital_wellbeing",
       Context.MODE_PRIVATE
     )
-    val now = System.currentTimeMillis()
-    val editor = prefs.edit()
-    var changed = false
-
-    val strictUntil = prefs.getLong("strict_focus_until", 0L)
-    if (strictUntil in 1L..now) {
-      editor.putLong("strict_focus_until", 0L)
-      changed = true
-    }
-
-    val detoxUntil = prefs.getLong("detox_until", 0L)
-    if (detoxUntil in 1L..now) {
-      editor.putLong("detox_until", 0L)
-      changed = true
-    }
-
-    if (changed) {
-      editor.apply()
-    }
+    FocusRestrictionAccessibilityService.reconcileExpiredDeadlines(prefs)
   }
 }

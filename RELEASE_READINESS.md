@@ -1,22 +1,22 @@
 # 7ask — Release Readiness & Quality Gate Report (`RELEASE_READINESS.md`)
 
-**Date:** 2026-12-13  
+**Date:** 2026-12-13
 **Codebase:** Expo SDK 58 (`~58.0.23`), React Native `0.88.1`, Expo Router, SQLite, Supabase, Kotlin Digital Wellbeing & AppWidget module (`modules/digital-wellbeing`)
 
 ---
 
 ## 1. Release Blockers Status
 
-| Gate / Blocker | Status | Evidence & Notes |
-| --- | --- | --- |
-| **Offline-first personal storage & drafts** | **Verified in code & unit tests** | Additive SQLite schema, `accountTransaction` mutex, `importGuestHistory`, draft recovery across tasks, exams, study plans, journals, and posts (`utils/draftStorage.ts`). |
-| **Realtime crash elimination (`FocusRoomPanel` & channels)** | **Verified by unit tests & web runtime** | Monotonic channel generations + single pre-subscribe listener registration in `RoomRealtimeManager` & `managedChannel.ts`. Zero `postgres_changes after subscribe()` errors across repeated navigation. |
-| **Local reminders & recurring alarms engine** | **Verified by unit tests & web UI** | `reminderEngine.ts` + `reminderSchedule.ts` + `/alarm-editor` + `/notifications-settings` support monthly/custom-weekday/weekend clamping, canonical snooze dedupe, dismiss, and task/exam interval scheduling. |
-| **Error recovery, i18n & Sage Flow UI** | **Verified by tests, static checks & web QA** | `AppErrorBoundary`, sanitized error copy on world banner, `en`/`hi` dictionary parity, PII-redacting observability, and theme-aware `FlowCard` variants verified across Light/Dark mobile viewports. |
-| **Android native APK & Kotlin module compilation** | **Needs JDK recompile for Share Studio helpers** | Earlier `22 MB` `arm64-v8a` APK compiled; `writeTempShareImage` & `saveGalleryShareImage` added in `DigitalWellbeingModule.kt` await local JDK / EAS build verification. |
-| **Remote Supabase migrations & Edge Function deployment** | **Blocked on remote CLI deployment** | `20261213000100`–`20261213000500` (including messaging, room timer/chat, reactions, polls, engagement RLS) & updated `send-push-notifications` await deployment via `supabase`/`deno`. |
-| **Physical Android runtime verification** | **Blocked on hardware availability** | `adb` and JDK unavailable in environment. Device runtime for DM quick-reply notifications, Share Studio native export, App Blocker, `BootReceiver`, alarms, and widgets remains unverified on hardware. |
-| **Google Play Billing / RevenueCat** | **Blocked on external credentials** | `EXPO_PUBLIC_REVENUECAT_ANDROID_KEY` and store product IDs are not configured. |
+| Gate / Blocker                                               | Status                                           | Evidence & Notes                                                                                                                                                                                                |
+| ------------------------------------------------------------ | ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Offline-first personal storage & drafts**                  | **Verified in code & unit tests**                | Additive SQLite schema, `accountTransaction` mutex, `importGuestHistory`, draft recovery across tasks, exams, study plans, journals, and posts (`utils/draftStorage.ts`).                                       |
+| **Realtime crash elimination (`FocusRoomPanel` & channels)** | **Verified by unit tests & web runtime**         | Monotonic channel generations + single pre-subscribe listener registration in `RoomRealtimeManager` & `managedChannel.ts`. Zero `postgres_changes after subscribe()` errors across repeated navigation.         |
+| **Local reminders & recurring alarms engine**                | **Verified by unit tests & web UI**              | `reminderEngine.ts` + `reminderSchedule.ts` + `/alarm-editor` + `/notifications-settings` support monthly/custom-weekday/weekend clamping, canonical snooze dedupe, dismiss, and task/exam interval scheduling. |
+| **Error recovery, i18n & Sage Flow UI**                      | **Verified by tests, static checks & web QA**    | `AppErrorBoundary`, sanitized error copy on world banner, `en`/`hi` dictionary parity, PII-redacting observability, and theme-aware `FlowCard` variants verified across Light/Dark mobile viewports.            |
+| **Android native APK & Kotlin module compilation**           | **Needs JDK recompile for Share Studio helpers** | Earlier `22 MB` `arm64-v8a` APK compiled; `writeTempShareImage` & `saveGalleryShareImage` added in `DigitalWellbeingModule.kt` await local JDK / EAS build verification.                                        |
+| **Remote Supabase migrations & Edge Function deployment**    | **Blocked on remote CLI deployment**             | `20261213000100`–`20261213000500` (including messaging, room timer/chat, reactions, polls, engagement RLS) & updated `send-push-notifications` await deployment via `supabase`/`deno`.                          |
+| **Physical Android runtime verification**                    | **Blocked on hardware availability**             | `adb` and JDK unavailable in environment. Device runtime for DM quick-reply notifications, Share Studio native export, App Blocker, `BootReceiver`, alarms, and widgets remains unverified on hardware.         |
+| **Google Play Billing / RevenueCat**                         | **Blocked on external credentials**              | `EXPO_PUBLIC_REVENUECAT_ANDROID_KEY` and store product IDs are not configured.                                                                                                                                  |
 
 ---
 
@@ -33,5 +33,5 @@
 
 ## 3. Classification Summary
 
-- **Static, Unit & Mobile Web Readiness:** **Passing.** `67/67` unit tests, `0` TS errors, `0` ESLint errors/warnings, Android (`2,312` modules) & Web (`1,906` modules) exports pass, and mobile web QA passes across `320–430px`.
+- **Static, Unit & Mobile Web Readiness:** **Passing.** `75/75` unit tests, `0` TS errors, `0` ESLint errors/warnings, Android (`2,329` modules) & Web (`1,906` modules) exports pass, and mobile web QA passes across `320–430px`.
 - **Ready for Google Play production release:** **Pending** Supabase migration (`20261213000100`–`000500`) & Edge Function deployment, multi-account RLS/messaging test, JDK/EAS Android APK build & physical device runtime verification, and Play Billing setup.

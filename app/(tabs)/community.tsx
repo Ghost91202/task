@@ -32,7 +32,8 @@ export default function CommunityScreen() {
   const { user, isGuest } = useAuthStore();
   const { colors, communityDailyLimitMinutes, setCommunityDailyLimit } = useSettingsStore();
   const { unreadCount, refresh: refreshNotifications } = useNotificationStore();
-  const { totalUnreadMessages, loadInbox } = useMessagingStore();
+  const totalUnreadMessages = useMessagingStore( s => s.totalUnreadMessages );
+  const loadInbox = useMessagingStore( s => s.loadInbox );
 
   const [ section, setSection ] = useState<CommunitySection>( 'discover' );
   const [ refreshSignal, setRefreshSignal ] = useState( 0 );
@@ -40,17 +41,20 @@ export default function CommunityScreen() {
   const [ browsedSeconds, setBrowsedSeconds ] = useState( 0 );
   const [ dismissedLimitMinutes, setDismissedLimitMinutes ] = useState<number | null>( null );
 
+  const userId = user?.id ?? null;
+
   useFocusEffect(
     useCallback( () => {
-      if ( !isGuest && user?.id ) {
-        void refreshNotifications( user.id );
-        void loadInbox( user.id, 'all', undefined, false );
+      if ( !isGuest && userId ) {
+        void refreshNotifications( userId );
+        void loadInbox( userId, 'all', undefined, false );
       }
+      if ( !communityDailyLimitMinutes ) return;
       const interval = setInterval( () => {
         setBrowsedSeconds( ( s ) => s + 5 );
       }, 5000 );
       return () => clearInterval( interval );
-    }, [ isGuest, loadInbox, refreshNotifications, user ] )
+    }, [ isGuest, loadInbox, refreshNotifications, userId, communityDailyLimitMinutes ] )
   );
 
   const limitReached =

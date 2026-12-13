@@ -145,9 +145,9 @@ export default function CreateStudyRoomScreen() {
         }
 
         if ( !error && created?.id ) {
-          invalidateCachePrefix( 'world_activity', user.id );
-          invalidateCachePrefix( 'world_activity', 'guest_user' );
-          invalidateCachePrefix( 'country_details', user.id );
+          invalidateCachePrefix( user.id, 'world_activity' );
+          invalidateCachePrefix( 'guest_user', 'world_activity' );
+          invalidateCachePrefix( user.id, 'country_details' );
           useToastStore.getState().show( 'Study room created.', 'success' );
           router.replace( `/rooms/${ created.id }` as never );
           return;

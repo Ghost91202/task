@@ -5,10 +5,10 @@ import { create } from 'zustand';
 import { AppState, type AppStateStatus } from 'react-native';
 import { getCurrentLocalDate, isSameLocalDay } from '../utils/dateUtils';
 import { toWholeFocusMinutes } from '../utils/timeUtils';
-import { sessionRepository } from '../repositories/sessionRepository';
 import { statsRepository } from '../repositories/statsRepository';
 import { learningRepository } from '../repositories/learningRepository';
 import { getLocalSessionsForDate, getSyncQueueStatus } from '../database/localDb';
+import { StudyStorageTabConflictError } from '../utils/persistentDatabase';
 import type { AnalyticsSummary, FocusSession, StudyTask, WeeklyData } from '../types';
 
 export type SyncState = 'synced' | 'syncing' | 'offline' | 'pending' | 'error';
@@ -45,6 +45,8 @@ interface StudyState {
 
 let appStateSubscription: { remove: () => void } | null = null;
 let rolloverCheckInterval: ReturnType<typeof setInterval> | null = null;
+let refreshVersion = 0;
+let activeGoal = 120;
 let activeInitOwner: string | null = null;
 
 export const useStudyStore = create<StudyState>( ( set, get ) => ( {
@@ -76,6 +78,7 @@ export const useStudyStore = create<StudyState>( ( set, get ) => ( {
   },
 
   init: async ( userId: string, dailyGoalMinutes: number = 120 ) => {
+    activeGoal = dailyGoalMinutes;
     if ( activeInitOwner !== userId ) {
       appStateSubscription?.remove();
       appStateSubscription = null;
@@ -89,12 +92,12 @@ export const useStudyStore = create<StudyState>( ( set, get ) => ( {
     // 1. Initial quick load from local SQLite
     await get().refreshDashboard( userId, dailyGoalMinutes );
 
+    if ( activeInitOwner !== userId ) return;
     // 2. Setup AppState listener to detect foregrounding and date rollover
     if ( !appStateSubscription ) {
       appStateSubscription = AppState.addEventListener( 'change', ( nextState: AppStateStatus ) => {
         if ( nextState === 'active' ) {
-          void get().checkDateRollover( userId, dailyGoalMinutes );
-          void get().refreshDashboard( userId, dailyGoalMinutes );
+          void get().refreshDashboard( userId, activeGoal );
         }
       } );
     }
@@ -102,12 +105,13 @@ export const useStudyStore = create<StudyState>( ( set, get ) => ( {
     // 3. Periodic midnight rollover check every 60 seconds
     if ( !rolloverCheckInterval ) {
       rolloverCheckInterval = setInterval( () => {
-        void get().checkDateRollover( userId, dailyGoalMinutes );
+        void get().checkDateRollover( userId, activeGoal );
       }, 60000 );
     }
   },
 
   reset: () => {
+    refreshVersion++;
     appStateSubscription?.remove();
     appStateSubscription = null;
     if ( rolloverCheckInterval ) {
@@ -155,11 +159,20 @@ export const useStudyStore = create<StudyState>( ( set, get ) => ( {
     return false;
   },
 
-  refreshDashboard: async ( userId: string, dailyGoalMinutes: number = 120 ) => {
+  refreshDashboard: async ( userId: string, dailyGoalMinutes: number = activeGoal ) => {
     const todayKey = getCurrentLocalDate();
     try {
-      // 1. Load today's sessions strictly matching local day window from SQLite (instant)
-      const todaySessions = await getLocalSessionsForDate( userId, todayKey );
+      if ( activeInitOwner && activeInitOwner !== userId ) return;
+      const version = ++refreshVersion;
+      const [ todaySessions, analyticsSummary, allTasks, allCards, allExams, queueStatus ] = await Promise.all( [
+        getLocalSessionsForDate( userId, todayKey ),
+        statsRepository.getAnalytics( userId ),
+        learningRepository.getTasks( userId ),
+        learningRepository.getFlashcards( userId ),
+        learningRepository.getExams( userId ),
+        getSyncQueueStatus( userId ),
+      ] );
+      if ( version !== refreshVersion ) return;
       const todayFocusSeconds = todaySessions.reduce(
         ( sum, s ) => sum + ( s.duration_seconds || 0 ),
         0
@@ -167,14 +180,7 @@ export const useStudyStore = create<StudyState>( ( set, get ) => ( {
       const todayMinutes = toWholeFocusMinutes( todayFocusSeconds );
       const progressRatio = Math.min( 1, todayMinutes / Math.max( 1, dailyGoalMinutes ) );
 
-      // 2. Load analytics and weekly stats from local repositories (instant)
-      const analyticsSummary = await statsRepository.getAnalytics( userId );
-      const recommendedTask = await learningRepository.getTodayRecommendation( userId );
-      const allTasks = await learningRepository.getTasks( userId );
-      const allCards = await learningRepository.getFlashcards( userId );
-      const allExams = await learningRepository.getExams( userId );
-      const queueStatus = await getSyncQueueStatus( userId );
-
+      const recommendedTask = learningRepository.recommendTask( allTasks );
       const pendingTasksCount = allTasks.filter( ( t ) => !t.completed_at ).length;
       const nowTime = Date.now();
       const dueFlashcardsCount = allCards.filter(
@@ -202,6 +208,7 @@ export const useStudyStore = create<StudyState>( ( set, get ) => ( {
         syncState: queueStatus.blocked > 0 ? 'error' : queueStatus.pending > 0 ? 'pending' : 'synced',
       } );
     } catch ( error ) {
+      if ( error instanceof StudyStorageTabConflictError ) return;
       console.error( '[StudyStore] Error refreshing local dashboard:', error );
     }
   },

@@ -42,7 +42,12 @@ export const subjectRepository = {
       }
 
       if ( isSupabaseConfigured && isUuid( userId ) && !isPublicSchemaMissing() ) {
-        const remote = await this.fetchAndCacheRemote( userId );
+        const result = await fetchWithCache( {
+          userId, namespace: 'subjects_sync', staleTimeMs: SUBJECT_CLOUD_COOLDOWN_MS,
+          force: forceCloudSync, fetcher: () => this.fetchAndCacheRemote( userId ),
+        } );
+        if ( result.fromCache ) return local;
+        const remote = result.data;
         if ( !remote ) return local;
         const queuedActions = await getQueuedRecordActions( 'subjects', userId );
         const merged = new Map( remote.map( ( subject ) => [ subject.id, subject ] ) );

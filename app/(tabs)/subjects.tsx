@@ -1,7 +1,8 @@
+import { useLocalRefresh } from '../../components/useLocalRefresh';
 import React, { useCallback, useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { AppText as Text } from '../../components/ui/AppText';
 import { Button } from '../../components/ui/Button';
@@ -63,12 +64,9 @@ export default function LearnScreen() {
     }
   }, [userId]);
 
-  useFocusEffect(
-    useCallback(() => {
-      void loadSubjects(userId);
-      void loadSummary();
-    }, [loadSubjects, loadSummary, userId])
-  );
+  useLocalRefresh(userId, useCallback(async () => {
+    await Promise.all([loadSubjects(userId), loadSummary()]);
+  }, [loadSubjects, loadSummary, userId]));
 
   const activeSubjectsCount = subjects.filter((s) => !s.is_archived).length;
 

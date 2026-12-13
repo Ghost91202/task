@@ -1,3 +1,6 @@
+import { readPage } from '../services/supabase/pageRpc';
+import { fetchWithCache } from '../utils/queryCache';
+import { backfillRewardSql } from '../database/rewardBackfill';
 import * as Crypto from 'expo-crypto';
 import {
   getDb,
@@ -36,7 +39,6 @@ export interface EngagementRewards {
 
 interface LocalXpRow {
   id: string;
-  source_key: string;
   amount: number;
   reason: string;
   created_at: string;
@@ -45,66 +47,24 @@ interface LocalXpRow {
 async function computeLocalEngagementRewards( userId: string ): Promise<EngagementRewards> {
   const db = await getDb();
 
-  const [ sessions, tasks, dailyStats, detoxSessions ] = await Promise.all( [
-    db.getAllAsync<{ id: string; duration_seconds: number | null; start_time: string; end_time: string | null }>(
-      `SELECT id, duration_seconds, start_time, end_time FROM local_sessions
-       WHERE user_id = ? AND status = 'completed' AND session_type != 'break' AND COALESCE(duration_seconds, 0) >= ?`,
-      [ userId, MIN_SESSION_SECONDS ]
+  await db.runAsync( backfillRewardSql, { $owner: userId, $minimum: MIN_SESSION_SECONDS } );
+  // Allow for timezone offsets in older stored timestamps. Bucket by local day below.
+  const earliest = new Date( Date.now() - 9 * 86400000 ).toISOString().slice( 0, 10 );
+  const [ sessions, total, localXpRows ] = await Promise.all( [
+    db.getAllAsync<{ duration_seconds: number; start_time: string }>(
+      `SELECT duration_seconds, start_time FROM local_sessions
+       WHERE user_id = ? AND start_time >= ? AND status = 'completed'
+         AND session_type != 'break' AND duration_seconds >= ?`,
+      userId, earliest, MIN_SESSION_SECONDS
     ),
-    db.getAllAsync<{ id: string; title: string; completed_at: string }>(
-      `SELECT id, title, completed_at FROM local_study_tasks WHERE user_id = ? AND completed_at IS NOT NULL`,
-      [ userId ]
+    db.getFirstAsync<{ amount: number }>(
+      'SELECT sum(max(amount, 0)) AS amount FROM local_xp_events WHERE user_id = ?', userId
     ),
-    db.getAllAsync<{ stat_date: string; created_at: string | null }>(
-      `SELECT stat_date, created_at FROM local_daily_stats WHERE user_id = ? AND goal_achieved = 1`,
-      [ userId ]
-    ),
-    db.getAllAsync<{ id: string; started_at: string; ended_at: string | null }>(
-      `SELECT id, started_at, ended_at FROM local_detox_sessions WHERE user_id = ? AND completed = 1`,
-      [ userId ]
+    db.getAllAsync<LocalXpRow>(
+      `SELECT id, amount, reason, created_at FROM local_xp_events
+       WHERE user_id = ? ORDER BY created_at DESC LIMIT 10`, userId
     ),
   ] );
-
-  const seedEvents: Array<{ source_key: string; amount: number; reason: string; created_at: string }> = [
-    ...sessions.map( ( s ) => ( {
-      source_key: `session:${ s.id }`,
-      amount: 10,
-      reason: 'Completed focus session',
-      created_at: s.end_time || s.start_time,
-    } ) ),
-    ...tasks.map( ( t ) => ( {
-      source_key: `task:${ t.id }`,
-      amount: 5,
-      reason: `Completed task: ${ t.title }`,
-      created_at: t.completed_at,
-    } ) ),
-    ...dailyStats.map( ( d ) => ( {
-      source_key: `daily_goal:${ d.stat_date }`,
-      amount: 20,
-      reason: `Met daily focus goal (${ d.stat_date })`,
-      created_at: d.created_at || `${ d.stat_date }T23:59:00.000Z`,
-    } ) ),
-    ...detoxSessions.map( ( x ) => ( {
-      source_key: `detox:${ x.id }`,
-      amount: 25,
-      reason: 'Completed digital detox',
-      created_at: x.ended_at || x.started_at,
-    } ) ),
-  ];
-
-  for ( const evt of seedEvents ) {
-    await db.runAsync(
-      `INSERT OR IGNORE INTO local_xp_events (id, user_id, source_key, amount, reason, created_at)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-      [ Crypto.randomUUID(), userId, evt.source_key, evt.amount, evt.reason, evt.created_at ]
-    );
-  }
-
-  const localXpRows = await db.getAllAsync<LocalXpRow>(
-    `SELECT id, source_key, amount, reason, created_at FROM local_xp_events
-     WHERE user_id = ? ORDER BY created_at DESC`,
-    [ userId ]
-  );
 
   const todayKey = getCurrentLocalDate();
   const weekDates = new Set( getLastNDaysLocal( 7 ) );
@@ -117,7 +77,7 @@ async function computeLocalEngagementRewards( userId: string ): Promise<Engageme
     if ( weekDates.has( localDate ) ) weekFocusSeconds += secs;
   }
 
-  const totalXp = localXpRows.reduce( ( sum, row ) => sum + Math.max( 0, row.amount ), 0 );
+  const totalXp = total?.amount ?? 0;
   const localChallenges: ChallengeProgressSummary[] = [
     {
       id: 'local-daily-30m',
@@ -170,47 +130,66 @@ export const statsRepository = {
     );
   },
 
-  async getEngagementRewards( userId: string ): Promise<EngagementRewards> {
+  async getEngagementRewards( userId: string, onLocal?: ( rewards: EngagementRewards ) => void ): Promise<EngagementRewards> {
     const localRewards = await computeLocalEngagementRewards( userId );
+    onLocal?.( localRewards );
     if ( !isSupabaseConfigured || !isUuid( userId ) || isPublicSchemaMissing() ) {
       return localRewards;
     }
 
     try {
-      const [ progressResult, challengeResult ] = await Promise.all( [
-        supabase.from( 'challenge_progress' ).select( 'challenge_id, progress_seconds, completed_at' ).eq( 'user_id', userId ),
-        supabase.from( 'challenges' )
-          .select( 'id, title, target_seconds, starts_at, ends_at' )
-          .gte( 'ends_at', new Date().toISOString() )
-          .order( 'ends_at', { ascending: true } ),
-      ] );
-      const failedResult = [ progressResult, challengeResult ].find( ( result ) => result.error );
-      if ( failedResult?.error ) {
-        reportPublicSchemaError( failedResult.error );
-        return localRewards;
-      }
+      const { data: remote } = await fetchWithCache( {
+        userId, namespace: 'remote_rewards', staleTimeMs: 60000,
+        fetcher: async () => {
+          const summary = await readPage<{
+            history: { id: string; amount: number; reason: string; created_at: string }[];
+            total: number;
+            challenges: unknown[];
+            progress: unknown[];
+          }>('get_reward_summary');
+          if (summary) return summary;
+          const [ progressResult, challengeResult ] = await Promise.all( [
+            supabase.from( 'challenge_progress' ).select( 'challenge_id, progress_seconds, completed_at' ).eq( 'user_id', userId ),
+            supabase.from( 'challenges' )
+              .select( 'id, title, target_seconds, starts_at, ends_at' )
+              .gte( 'ends_at', new Date().toISOString() )
+              .order( 'ends_at', { ascending: true } ),
+          ] );
+          const failedResult = [ progressResult, challengeResult ].find( ( result ) => result.error );
+          if ( failedResult?.error ) {
+            reportPublicSchemaError( failedResult.error );
+            throw new Error( 'Rewards unavailable.' );
+          }
 
-      const xpRows: { id: string; amount: number; reason: string; created_at: string }[] = [];
-      for ( let offset = 0; ; offset += 500 ) {
-        const { data, error } = await supabase.from( 'xp_events' )
-          .select( 'id, amount, reason, created_at' )
-          .eq( 'user_id', userId )
-          .order( 'created_at', { ascending: false } )
-          .range( offset, offset + 499 );
-        if ( error ) {
-          reportPublicSchemaError( error );
-          return localRewards;
-        }
-        xpRows.push( ...( data ?? [] ) );
-        if ( !data || data.length < 500 ) break;
-      }
+          const xpRows: { id: string; amount: number; reason: string; created_at: string }[] = [];
+          for ( let offset = 0; ; offset += 500 ) {
+            const { data, error } = await supabase.from( 'xp_events' )
+              .select( 'id, amount, reason, created_at' )
+              .eq( 'user_id', userId )
+              .order( 'created_at', { ascending: false } )
+              .range( offset, offset + 499 );
+            if ( error ) {
+              reportPublicSchemaError( error );
+              throw new Error( 'Rewards unavailable.' );
+            }
+            xpRows.push( ...( data ?? [] ) );
+            if ( !data || data.length < 500 ) break;
+          }
 
-      const progressRows = ( progressResult.data ?? [] ) as {
+          return {
+            progress: progressResult.data, challenges: challengeResult.data,
+            total: xpRows.reduce( ( sum, row ) => sum + Math.max( 0, row.amount ), 0 ),
+            history: xpRows.slice( 0, 10 ),
+          };
+        },
+      } );
+      const xpRows = remote.history;
+      const progressRows = ( remote.progress ?? [] ) as {
         challenge_id: string;
         progress_seconds: number;
         completed_at: string | null;
       }[];
-      const challengeRows = ( challengeResult.data ?? [] ) as {
+      const challengeRows = ( remote.challenges ?? [] ) as {
         id: string;
         title: string;
         target_seconds: number;
@@ -232,7 +211,7 @@ export const statsRepository = {
           };
         } );
 
-      const cloudTotalXp = xpRows.reduce( ( total, row ) => total + Math.max( 0, row.amount ), 0 );
+      const cloudTotalXp = remote.total;
       const useCloudXp = xpRows.length > 0 && cloudTotalXp >= localRewards.totalXp;
       const totalXp = useCloudXp ? cloudTotalXp : localRewards.totalXp;
 
@@ -295,16 +274,23 @@ export const statsRepository = {
 
     // 2. Weekly Bar Chart Data (last 7 local days)
     const last7Dates = getLastNDaysLocal( 7 );
+    const week = new Map( last7Dates.map( key => [ key, { seconds: 0, sessions: 0 } ] ) );
+    for ( const session of completedSessions ) {
+      const bucket = week.get( toLocalDateKey( session.start_time ) );
+      if ( bucket ) {
+        bucket.seconds += session.duration_seconds || 0;
+        bucket.sessions++;
+      }
+    }
     const weeklyData: WeeklyData[] = last7Dates.map( ( dateStr ) => {
-      const daySessions = completedSessions.filter( ( s ) => toLocalDateKey( s.start_time ) === dateStr );
-      const daySeconds = daySessions.reduce( ( acc, s ) => acc + ( s.duration_seconds || 0 ), 0 );
+      const bucket = week.get( dateStr )!;
       const [ y, m, d ] = dateStr.split( '-' ).map( Number );
       const dateObj = new Date( Date.UTC( y, m - 1, d ) );
       return {
         day: dateObj.toLocaleDateString( 'en-US', { weekday: 'short', timeZone: 'UTC' } ),
         date: dateStr,
-        minutes: Math.floor( daySeconds / 60 ),
-        sessions: daySessions.length,
+        minutes: Math.floor( bucket.seconds / 60 ),
+        sessions: bucket.sessions,
       };
     } );
 
@@ -382,9 +368,18 @@ export const statsRepository = {
 
   async getDailyStatistics( userId: string, forceCloudSync: boolean = false ): Promise<DailyStatistic[]> {
     const localStats = await getLocalDailyStats( userId );
+    if ( !isSupabaseConfigured || !isUuid( userId ) || isPublicSchemaMissing() ) return localStats;
     if ( localStats.length > 0 && !forceCloudSync ) {
       return localStats;
     }
+    const result = await fetchWithCache( {
+      userId, namespace: 'daily_stats', staleTimeMs: 60000, force: forceCloudSync,
+      fetcher: () => this.fetchDailyStatistics( userId ),
+    } );
+    return result.data;
+  },
+
+  async fetchDailyStatistics( userId: string ): Promise<DailyStatistic[]> {
     if ( isSupabaseConfigured && isUuid( userId ) && !isPublicSchemaMissing() ) {
       const statistics: DailyStatistic[] = [];
       const pageSize = 500;

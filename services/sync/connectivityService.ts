@@ -32,10 +32,12 @@ class ConnectivityService {
       this.isOnlineState = typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
       if ( typeof window !== 'undefined' && typeof window.addEventListener === 'function' ) {
         const onOnline = () => {
+          if ( this.isOnlineState ) return;
           this.isOnlineState = true;
           this.notify( true );
         };
         const onOffline = () => {
+          if ( !this.isOnlineState ) return;
           this.isOnlineState = false;
           this.notify( false );
         };
@@ -59,11 +61,6 @@ class ConnectivityService {
       }
     } );
 
-    // Fetch initial state
-    NetInfo.fetch().then( ( state: NetInfoState ) => {
-      this.isOnlineState = evaluateOnline( state );
-      this.notify( this.isOnlineState );
-    } ).catch( () => {} );
   }
 
   isOnline(): boolean {

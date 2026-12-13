@@ -464,7 +464,7 @@ export default function MessagesInboxScreen() {
                       text: 'Block',
                       style: 'destructive',
                       onPress: () => {
-                        void socialProfileRepository.blockUser( t.peer_id! ).then( () => {
+                        void socialProfileRepository.blockUser( t.peer_id!, userId ).then( () => {
                           useToastStore.getState().show( 'User blocked.', 'info' );
                           void loadInbox( userId, 'all', undefined, true );
                         } );

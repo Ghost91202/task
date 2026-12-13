@@ -70,7 +70,7 @@ export function resolveNotificationRoute(data: NotificationNavPayload, activeUse
     return `/profile/public?id=${entityId}`;
   }
   if (entityType === 'journal') {
-    return '/journal';
+    return '/learn/journal';
   }
   return null;
 }

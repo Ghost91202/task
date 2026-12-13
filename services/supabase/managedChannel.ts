@@ -87,7 +87,7 @@ export function subscribeManagedPostgresChannel( options: ManagedChannelOptions 
         retryTimer = setTimeout( () => {
           retryTimer = null;
           connect();
-        }, delayMs );
+        }, delayMs * (0.75 + Math.random() * 0.5) );
       }
     } );
   };

@@ -63,7 +63,7 @@ export const FeedView: React.FC<FeedViewProps> = ( {
       setNextCursor( null );
       return;
     }
-    if ( posts.length === 0 || cursor !== null ) {
+    if ( cursor !== null ) {
       setLoading( true );
     }
     setLoadError( null );
@@ -82,7 +82,7 @@ export const FeedView: React.FC<FeedViewProps> = ( {
     } finally {
       setLoading( false );
     }
-  }, [ filter, isGuest, posts.length, user ] );
+  }, [ filter, isGuest, user ] );
 
   useEffect( () => {
     const id = setTimeout( () => {

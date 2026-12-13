@@ -1,3 +1,7 @@
+import { readPage } from '../services/supabase/pageRpc';
+import { pageBoundary } from '../utils/pageCursor';
+import { messageKey, mergeMessages } from '../utils/chatMerge';
+import { acknowledgeMessages, saveInbox, saveMessages } from '../database/chatCacheSql';
 import * as Crypto from 'expo-crypto';
 import { accountTransaction, getDb } from '../database/localDb';
 import { isSupabaseConfigured, supabase } from '../services/supabase/client';
@@ -121,22 +125,12 @@ export const messagingRepository = {
 
     // Cache full 'all' unfiltered snapshot into SQLite for instant startup rendering
     if ( filter === 'all' && !search?.trim() ) {
-      const nowIso = new Date().toISOString();
-      await accountTransaction( async ( tx ) => {
-        await tx.runAsync( 'DELETE FROM local_inbox_conversations WHERE user_id = ?', userId );
-        for ( const item of hydrated ) {
-          await tx.runAsync(
-            `INSERT OR REPLACE INTO local_inbox_conversations
-             (user_id, conversation_id, payload_json, is_pinned, last_message_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?)`,
-            userId,
-            item.conversation_id,
-            JSON.stringify( item ),
-            item.is_pinned ? 1 : 0,
-            item.last_message_at ?? null,
-            nowIso
-          );
-        }
+      const bindings = { $user: userId, $batch: JSON.stringify( hydrated ) };
+      await accountTransaction( async tx => {
+        await tx.runAsync(
+          `DELETE FROM local_inbox_conversations WHERE user_id=$user AND conversation_id NOT IN
+            (SELECT json_extract(value,'$.conversation_id') FROM json_each($batch))`, bindings );
+        if ( hydrated.length ) await tx.runAsync( saveInbox, { ...bindings, $now: new Date().toISOString() } );
       } );
     }
 
@@ -149,7 +143,7 @@ export const messagingRepository = {
       const db = await getDb();
       const [ cachedRows, pendingRows ] = await Promise.all( [
         db.getAllAsync<{ payload_json: string }>(
-          'SELECT payload_json FROM local_messages WHERE user_id = ? AND conversation_id = ? ORDER BY created_at DESC LIMIT ?',
+          'SELECT payload_json FROM local_messages WHERE user_id = ? AND conversation_id = ? ORDER BY created_at DESC, id DESC LIMIT ?',
           userId,
           conversationId,
           limit
@@ -165,23 +159,21 @@ export const messagingRepository = {
       for ( const row of cachedRows.reverse() ) {
         try {
           const msg = JSON.parse( row.payload_json ) as ChatMessage;
-          merged.set( msg.client_message_id || msg.id, msg );
+          merged.set( messageKey( msg ), msg );
         } catch { }
       }
       for ( const row of pendingRows ) {
         try {
           const msg = JSON.parse( row.payload_json ) as ChatMessage;
-          if ( !merged.has( msg.client_message_id ) ) {
-            merged.set( msg.client_message_id, {
+          if ( !merged.has( messageKey( msg ) ) ) {
+            merged.set( messageKey( msg ), {
               ...msg,
               delivery_state: row.status === 'failed' ? 'failed' : 'sending',
             } );
           }
         } catch { }
       }
-      return Array.from( merged.values() ).sort(
-        ( a, b ) => Date.parse( a.created_at ) - Date.parse( b.created_at )
-      );
+      return mergeMessages( [], Array.from( merged.values() ) );
     } catch {
       return [];
     }
@@ -191,41 +183,74 @@ export const messagingRepository = {
     userId: string;
     conversationId: string;
     beforeCreatedAt?: string | null;
+    beforeId?: string;
+    messageIds?: string[];
     limit?: number;
   } ): Promise<{ messages: ChatMessage[]; hasMore: boolean }> {
-    const { userId, conversationId, beforeCreatedAt, limit = 30 } = params;
+    const { userId, conversationId, beforeCreatedAt, beforeId, messageIds } = params;
+    const limit = Math.min( 50, Math.max( 1, params.limit ?? 30 ) );
     if ( !isSupabaseConfigured || !isUuid( userId ) || !isUuid( conversationId ) ) {
       return { messages: [], hasMore: false };
     }
+
+    const { time, id } = pageBoundary( beforeId ? beforeCreatedAt + '|' + beforeId : beforeCreatedAt );
+    const persist = async ( messages: ChatMessage[] ) => {
+      const bindings = { $user: userId, $batch: JSON.stringify( messages ) };
+      await accountTransaction( async tx => {
+        // Replace only the authoritative window. Never prune pending sends.
+        if ( messageIds ) {
+          await tx.runAsync( `DELETE FROM local_messages WHERE user_id=$user AND conversation_id=$conversation
+            AND id IN (SELECT value FROM json_each($ids))
+            AND id NOT IN (SELECT json_extract(value,'$.id') FROM json_each($batch))`,
+            { ...bindings, $conversation: conversationId, $ids: JSON.stringify( messageIds ) } );
+        } else if ( !time ) {
+          await tx.runAsync( `DELETE FROM local_messages WHERE user_id=$user AND conversation_id=$conversation
+            AND ($start IS NULL OR (created_at,id)>=($start,$id))
+            AND id NOT IN (SELECT json_extract(value,'$.id') FROM json_each($batch))`,
+            {
+              ...bindings, $conversation: conversationId,
+              $start: messages.length === limit ? messages[ 0 ].created_at : null, $id: messages[ 0 ]?.id ?? null
+            } );
+        }
+        if ( !messages.length ) return;
+        await tx.runAsync( saveMessages, bindings );
+        await tx.runAsync( acknowledgeMessages, { ...bindings, $conversation: conversationId } );
+      } );
+      return { messages, hasMore: messages.length === limit };
+    };
+    const page = await readPage<ChatMessage[]>( 'get_message_page', {
+      p_conversation_id: conversationId, p_before: time, p_id: id, p_limit: limit, p_ids: messageIds ?? null,
+    } );
+    if ( page ) return persist( page );
 
     let query = supabase
       .from( 'messages' )
       .select( '*' )
       .eq( 'conversation_id', conversationId )
       .order( 'created_at', { ascending: false } )
+      .order( 'id', { ascending: false } )
       .limit( limit );
 
-    if ( beforeCreatedAt ) {
-      query = query.lt( 'created_at', beforeCreatedAt );
-    }
+    if ( messageIds ) query = query.in( 'id', messageIds );
+    if ( time && id ) query = query.or( `created_at.lt.${ time },and(created_at.eq.${ time },id.lt.${ id })` );
+    else if ( time ) query = query.lt( 'created_at', time );
 
     const { data, error } = await query;
     if ( error ) throw new Error( error.message );
 
     const rows = ( ( data ?? [] ) as RawMessageRow[] ).reverse();
-    const hasMore = rows.length === limit;
-    if ( rows.length === 0 ) return { messages: [], hasMore: false };
+    if ( rows.length === 0 ) return persist( [] );
 
-    const messageIds = rows.map( ( r ) => r.id );
+    const fetchedMessageIds = rows.map( ( r ) => r.id );
     const senderIds = Array.from( new Set( rows.map( ( r ) => r.sender_id ) ) );
     const replyIds = Array.from( new Set( rows.map( ( r ) => r.reply_to_message_id ).filter( Boolean ) as string[] ) );
 
     const [ profRes, reactRes, receiptRes, starredRes, pinnedRes, replyRes ] = await Promise.all( [
       supabase.from( 'profiles' ).select( 'id,username,display_name,avatar_url' ).in( 'id', senderIds ),
-      supabase.from( 'message_reactions' ).select( 'message_id,user_id,emoji' ).in( 'message_id', messageIds ),
-      supabase.from( 'message_receipts' ).select( 'message_id,user_id,delivered_at,read_at' ).in( 'message_id', messageIds ),
-      supabase.from( 'starred_messages' ).select( 'message_id' ).eq( 'user_id', userId ).in( 'message_id', messageIds ),
-      supabase.from( 'pinned_messages' ).select( 'message_id' ).eq( 'conversation_id', conversationId ).in( 'message_id', messageIds ),
+      supabase.from( 'message_reactions' ).select( 'message_id,user_id,emoji' ).in( 'message_id', fetchedMessageIds ),
+      supabase.from( 'message_receipts' ).select( 'message_id,user_id,delivered_at,read_at' ).in( 'message_id', fetchedMessageIds ),
+      supabase.from( 'starred_messages' ).select( 'message_id' ).eq( 'user_id', userId ).in( 'message_id', fetchedMessageIds ),
+      supabase.from( 'pinned_messages' ).select( 'message_id' ).eq( 'conversation_id', conversationId ).in( 'message_id', fetchedMessageIds ),
       replyIds.length > 0
         ? supabase.from( 'messages' ).select( 'id,sender_id,content,message_type' ).in( 'id', replyIds )
         : Promise.resolve( { data: [] } ),
@@ -311,29 +336,7 @@ export const messagingRepository = {
       };
     } );
 
-    // Cache into SQLite
-    await accountTransaction( async ( tx ) => {
-      for ( const msg of hydrated ) {
-        await tx.runAsync(
-          `INSERT OR REPLACE INTO local_messages
-           (user_id, id, conversation_id, client_message_id, payload_json, created_at)
-           VALUES (?, ?, ?, ?, ?, ?)`,
-          userId,
-          msg.id,
-          msg.conversation_id,
-          msg.client_message_id,
-          JSON.stringify( msg ),
-          msg.created_at
-        );
-        await tx.runAsync(
-          'DELETE FROM local_pending_messages WHERE user_id = ? AND client_message_id = ?',
-          userId,
-          msg.client_message_id
-        );
-      }
-    } );
-
-    return { messages: hydrated, hasMore };
+    return persist( hydrated );
   },
 
   async startOrGetDirectConversation( targetUserId: string ): Promise<{ conversationId: string; status: string }> {
@@ -394,6 +397,8 @@ export const messagingRepository = {
     if ( !isSupabaseConfigured || !isUuid( userId ) ) {
       throw new Error( 'Offline — message saved to retry queue.' );
     }
+    const { data: session } = await supabase.auth.getSession();
+    if ( session.session?.user.id !== userId || msg.sender_id !== userId ) throw new Error( 'Account changed.' );
     const { data, error } = await supabase.rpc( 'send_conversation_message', {
       p_conversation_id: msg.conversation_id,
       p_client_message_id: msg.client_message_id,
@@ -483,10 +488,11 @@ export const messagingRepository = {
 
   async markConversationRead( conversationId: string, messageId?: string | null ): Promise<void> {
     if ( !isSupabaseConfigured ) return;
-    await supabase.rpc( 'mark_conversation_read', {
+    const { error } = await supabase.rpc( 'mark_conversation_read', {
       p_conversation_id: conversationId,
       p_message_id: messageId ?? null,
     } );
+    if ( error ) throw new Error( error.message );
   },
 
   async markConversationUnread( conversationId: string ): Promise<void> {

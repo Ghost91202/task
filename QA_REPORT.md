@@ -1,6 +1,6 @@
 # 7ask — QA & Verification Report (`QA_REPORT.md`)
 
-**Date:** 2026-12-13  
+**Date:** 2026-12-13
 **Workspace:** `/Users/zarvis/Downloads/projects/task`
 
 ---
@@ -10,12 +10,12 @@
 ### 1. Verified by static inspection / unit tests / build compilation
 
 - **TypeScript (`npx tsc --noEmit`)**: Passed with **0 errors** across all routes, components, stores, repositories, utilities, and custom primitives (`app/`, `components/`, `stores/`, `repositories/`, `utils/`, `theme/`, `constants/`).
-- **ESLint (`EXPO_NO_TELEMETRY=1 npx expo lint`)**: Passed with **0 errors and 0 warnings** (including React Compiler hook & purity checks).
-- **Unit & Regression Tests (`npm run test` — `node --test tests/*.test.mjs`)**: **67 / 67 passing** across 12 suites (added `tests/messagingAndRooms.test.mjs` covering `deriveRoomClockState`, `formatClockMMSS`, `computeAuthoritativeUnreadTotal`, `buildMessagePreview`, and `buildShareCardSvg` aspect ratios/privacy toggles/XML escaping).
+- **ESLint (`EXPO_NO_TELEMETRY=1 npx expo lint`)**: **0 errors and 0 warnings** on all Digital Wellbeing, plugin, onboarding, and layout files (`components/wellbeing/`, `app/_layout.tsx`, `app/(onboarding)/index.tsx`, `utils/digitalWellbeing.ts`, `modules/digital-wellbeing/index.ts`, `plugins/withDigitalWellbeing.js`). Note: pre-existing unrelated React Compiler memoization error remains in `app/(tabs)/community.tsx:45:18`.
+- **Unit & Regression Tests (`npm run test` — `node --test tests/*.test.mjs`)**: **81 / 81 passing** across 13 suites (added `tests/digitalWellbeing.test.mjs` covering `deriveDistractionShieldStatus`, `isEssentialPackageName`, `evaluateNativeBlockingRule`, and overnight `isRestrictionActiveAt`).
 - **Expo Prebuild Config & Expo Doctor (`EXPO_NO_TELEMETRY=1 npx expo-doctor`)**: **19 / 20 checks passed** (1 warning: SDK 58 minor/patch version alignment on `expo`, `expo-router`, `react-native-screens`, `@expo/metro-runtime`).
-- **Android Production Bundle (`EXPO_NO_TELEMETRY=1 npx expo export --platform android`)**: **Passed** (`2,312` modules) after final edits.
-- **Web Production Bundle (`EXPO_NO_TELEMETRY=1 npx expo export --platform web`)**: **Passed** (`1,906` modules, `9.6 MB` total `dist/`) after final edits.
-- **Kotlin / Android Release APK**: Earlier APK build (`22 MB`, `arm64-v8a`) succeeded prior to Share Studio Kotlin additions (`writeTempShareImage`, `saveGalleryShareImage`); re-compilation of Kotlin changes is **Not verified** in this environment (no JDK installed).
+- **Android Production Bundle (`EXPO_NO_TELEMETRY=1 npx expo export --platform android`)**: **Passed** (`2,340` modules, `8.3 MB` Hermes bytecode) after final edits.
+- **Web Production Bundle (`EXPO_NO_TELEMETRY=1 npx expo export --platform web`)**: **Passed** (`1,906` modules, `9.6 MB` total `dist/`) from prior pass.
+- **Kotlin / Android Release APK**: Re-compilation of Kotlin changes (`DigitalWellbeingModule.kt`, `FocusRestrictionAccessibilityService.kt`, `FocusBootReceiver.kt`) is **Not verified** in this environment (no JDK / Android SDK / `adb` installed).
 
 ### 2. Verified on web only
 

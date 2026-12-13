@@ -23,7 +23,8 @@ import { formatStudyStatusLabel, StudyStatusSheet } from '../../components/socia
 import { ACHIEVEMENTS } from '../../constants/achievements';
 import { achievementRepository } from '../../repositories/achievementRepository';
 import { learningRepository } from '../../repositories/learningRepository';
-import { sessionRepository } from '../../repositories/sessionRepository';
+import { useLocalRefresh } from '../../components/useLocalRefresh';
+import { getDb } from '../../database/localDb';
 import { socialExtensionRepository } from '../../repositories/socialExtensionRepository';
 import { socialProfileRepository } from '../../repositories/socialProfileRepository';
 import { statsRepository } from '../../repositories/statsRepository';
@@ -32,7 +33,7 @@ import { useAuthStore } from '../../stores/authStore';
 import { useNotificationStore } from '../../stores/notificationStore';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { useStudyStore } from '../../stores/studyStore';
-import { fetchWithCache } from '../../utils/queryCache';
+import { fetchWithCache, invalidateCachePrefix } from '../../utils/queryCache';
 import { formatMinutes, stripMarkdownPreview, toWholeFocusMinutes } from '../../utils/timeUtils';
 import { BorderRadius, Spacing, TouchTarget } from '../../theme/spacing';
 import { Typography } from '../../theme/typography';
@@ -54,7 +55,7 @@ export default function ProfileScreen() {
   const router = useRouter();
   const { user, isGuest } = useAuthStore();
   const { colors } = useSettingsStore();
-  const { currentStreak } = useStudyStore();
+  const currentStreak = useStudyStore(s => s.currentStreak);
   const { unreadCount, refresh: refreshNotifications } = useNotificationStore();
 
   const userId = user?.id || 'guest_user';
@@ -74,81 +75,78 @@ export default function ProfileScreen() {
   const [myStatus, setMyStatus] = useState<VisibleStudyStatus | null>(null);
   const [statusOpen, setStatusOpen] = useState(false);
 
-  const loadLocalSummary = useCallback(async () => {
-    try {
-      const [analytics, rewards, earned, loadedNotes, loadedPlans, sessions] = await Promise.all([
-        statsRepository.getAnalytics(userId),
-        statsRepository.getEngagementRewards(userId),
-        achievementRepository.getEarned(userId),
-        learningRepository.getNotes(userId),
-        learningRepository.getPlans(userId),
-        sessionRepository.getAll(userId),
-      ]);
-      setTotalFocusMinutes(toWholeFocusMinutes(analytics.totalFocusSeconds));
-      setCompletedSessionsCount(sessions.filter((s) => s.status === 'completed').length);
-      setLevelNum(rewards.level.level);
-      setTotalXp(rewards.totalXp);
-      setEarnedIds(earned.map((e) => e.achievement_id));
-      setNotes(loadedNotes);
-      setPlans(loadedPlans);
-    } catch {
-      // ignore local summary error
-    }
-  }, [userId]);
+  useLocalRefresh(userId, useCallback(async (isCurrent: () => boolean) => {
+    const db = await getDb();
+    const totals = await db.getFirstAsync<{ count: number; seconds: number }>(
+      `SELECT count(*) AS count, sum(CASE WHEN duration_seconds >= 60 THEN duration_seconds ELSE 0 END) AS seconds
+       FROM local_sessions WHERE user_id = ? AND status = 'completed'`, userId
+    );
+    if (!isCurrent()) return;
+    setTotalFocusMinutes(toWholeFocusMinutes(totals?.seconds ?? 0));
+    setCompletedSessionsCount(totals?.count ?? 0);
+    await Promise.all([
+      statsRepository.getEngagementRewards(userId, local => {
+        if (isCurrent()) {
+          setLevelNum(local.level.level);
+          setTotalXp(local.totalXp);
+        }
+      }).then(rewards => {
+        if (!isCurrent()) return;
+        setLevelNum(rewards.level.level);
+        setTotalXp(rewards.totalXp);
+      }),
+      achievementRepository.getEarned(userId).then(earned => {
+        if (isCurrent()) setEarnedIds(earned.map(e => e.achievement_id));
+      }),
+    ]);
+  }, [userId]));
 
-  const loadSocialSummary = useCallback(async () => {
-    if (isGuest || !user?.id || !isSupabaseConfigured) return;
-    try {
-      const [editable, connections, postsRes] = await Promise.all([
-        fetchWithCache({
-          userId: user.id,
-          namespace: 'own_profile',
-          staleTimeMs: 5 * 60 * 1000,
-          fetcher: () => socialProfileRepository.getOwnEditableProfile(user.id),
-        }),
-        fetchWithCache({
-          userId: user.id,
-          namespace: 'connections_overview',
-          staleTimeMs: 120_000,
-          fetcher: () => socialProfileRepository.getConnectionsOverview(user.id),
-        }),
-        fetchWithCache({
-          userId: user.id,
-          namespace: 'own_posts',
-          staleTimeMs: 90_000,
+  useFocusEffect(useCallback(() => {
+    let current = true;
+    const loadSection = async () => {
+      if (section === 'journals') {
+        const loaded = await learningRepository.getNotes(userId);
+        if (current) setNotes(loaded);
+      } else if (section === 'plans') {
+        const loaded = await learningRepository.getPlans(userId);
+        if (current) setPlans(loaded);
+      } else if (section === 'posts' && !isGuest && isSupabaseConfigured) {
+        const result = await fetchWithCache({
+          userId, namespace: 'own_posts', staleTimeMs: 90_000,
           fetcher: async () => {
-            const { data } = await supabase
-              .from('posts')
-              .select('*')
-              .eq('user_id', user.id)
-              .order('created_at', { ascending: false })
-              .limit(30);
+            const { data, error } = await supabase.from('posts').select('*').eq('user_id', userId)
+              .order('created_at', { ascending: false }).limit(30);
+            if (error) throw error;
             return (data ?? []) as SocialPost[];
           },
-        }),
-      ]);
-      setSocialProfile(editable.data);
-      setFollowersCount(connections.data.followers.length);
-      setFollowingCount(connections.data.following.length);
-      setFriendsCount(connections.data.friends.length);
-      setOwnPosts(postsRes.data);
-      void socialExtensionRepository.getVisibleStudyStatus(user.id).then(setMyStatus).catch(() => {});
-      void refreshNotifications(user.id);
-    } catch {
-      // offline safe
-    }
-  }, [isGuest, refreshNotifications, user]);
+        });
+        if (current) setOwnPosts(result.data);
+      }
+    };
+    void loadSection().catch(() => {});
+    return () => { current = false; };
+  }, [section, userId, isGuest]));
 
-  const lastProfileRefreshRef = React.useRef<number>(0);
-  useFocusEffect(
-    useCallback(() => {
-      void loadLocalSummary();
-      const now = Date.now();
-      if (now - lastProfileRefreshRef.current < 1500) return;
-      lastProfileRefreshRef.current = now;
-      void loadSocialSummary();
-    }, [loadLocalSummary, loadSocialSummary])
-  );
+  useFocusEffect(useCallback(() => {
+    if (isGuest || !isSupabaseConfigured) return;
+    let current = true;
+    void fetchWithCache({
+      userId, namespace: 'own_profile', staleTimeMs: 300_000,
+      fetcher: () => socialProfileRepository.getOwnEditableProfile(userId),
+    }).then(result => { if (current) setSocialProfile(result.data); }).catch(() => {});
+    void socialProfileRepository.getConnectionsOverview(userId).then(connections => {
+      if (!current) return;
+      setFollowersCount(connections.followers.length);
+      setFollowingCount(connections.following.length);
+      setFriendsCount(connections.friends.length);
+    }).catch(() => {});
+    void fetchWithCache({
+      userId, namespace: 'own_status', staleTimeMs: 30000,
+      fetcher: () => socialExtensionRepository.getVisibleStudyStatus(userId),
+    }).then(result => { if (current) setMyStatus(result.data); }).catch(() => {});
+    void refreshNotifications(userId);
+    return () => { current = false; };
+  }, [isGuest, refreshNotifications, userId]));
 
   const displayName = socialProfile?.display_name || user?.display_name || 'Guest Scholar';
   const username = socialProfile?.username || user?.username || null;
@@ -554,7 +552,10 @@ export default function ProfileScreen() {
         userId={userId}
         initialStatus={myStatus}
         onClose={() => setStatusOpen(false)}
-        onUpdated={setMyStatus}
+        onUpdated={value => {
+          invalidateCachePrefix(userId, 'own_status');
+          setMyStatus(value);
+        }}
       />
     </SafeAreaView>
   );

@@ -24,10 +24,10 @@ export function StoriesStrip({ refreshSignal = 0 }: { refreshSignal?: number }) 
   const [activeStory, setActiveStory] = useState<StudyStoryRecord | null>(null);
   const [viewNowMs, setViewNowMs] = useState(() => Date.now());
 
-  const loadStories = useCallback(async () => {
+  const loadStories = useCallback(async (force = false) => {
     if (isGuest || !userId) return;
     try {
-      const list = await socialExtensionRepository.listActiveStories(userId);
+      const list = await socialExtensionRepository.listActiveStories(userId, force);
       setStories(list);
     } catch {
       // silent fallback
@@ -42,7 +42,7 @@ export function StoriesStrip({ refreshSignal = 0 }: { refreshSignal?: number }) 
 
   useEffect(() => {
     if (refreshSignal > 0) {
-      const t = setTimeout(() => void loadStories(), 0);
+      const t = setTimeout(() => void loadStories(true), 0);
       return () => clearTimeout(t);
     }
     return undefined;

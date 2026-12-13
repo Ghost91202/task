@@ -14,6 +14,7 @@ import { getContrastTextColor, hexToRgba, lightenColor } from '../utils/colorUti
 import { preferenceRepository } from '../repositories/preferenceRepository';
 import { isSupabaseConfigured, supabase } from '../services/supabase/client';
 import { isUuid } from '../utils/idUtils';
+import { StudyStorageTabConflictError } from '../utils/persistentDatabase';
 import type { ThemePreference, SoundTrack, UserPreferences } from '../types';
 import type { ChatWallpaperStyle, ChatAccentId, ChatSpacingMode, MediaDownloadMode } from '../types/messaging';
 
@@ -403,7 +404,9 @@ export const useSettingsStore = create<SettingsState>( ( set, get ) => {
         } );
       } catch ( error ) {
         if ( version !== preferenceLoad ) return;
-        console.error( '[Preferences] Could not load preferences:', error );
+        if ( !( error instanceof StudyStorageTabConflictError ) ) {
+          console.error( '[Preferences] Could not load preferences:', error );
+        }
         const appearance: AppearanceMode = 'system';
         const { resolved, colors } = resolveEffectiveColors( 'midnightSage', appearance, null );
         set( {

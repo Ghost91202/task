@@ -42,7 +42,7 @@ export function getTimeZoneOffsetMinutes(
  */
 export function toLocalDateKey(
   dateOrTimestamp: Date | string | number = new Date(),
-  timeZone: string = getDeviceTimeZone()
+  timeZone?: string
 ): string {
   const d = typeof dateOrTimestamp === 'number'
     ? new Date( dateOrTimestamp )
@@ -53,6 +53,16 @@ export function toLocalDateKey(
   if ( isNaN( d.getTime() ) ) {
     return new Date().toISOString().slice( 0, 10 );
   }
+
+  // Local getters follow DST and device timezone changes without building an Intl
+  // formatter per session. Keep the explicit IANA timezone path for remote dates.
+  if ( timeZone === undefined ) {
+    const year = String( d.getFullYear() ).padStart( 4, '0' );
+    const month = String( d.getMonth() + 1 ).padStart( 2, '0' );
+    const day = String( d.getDate() ).padStart( 2, '0' );
+    return `${ year }-${ month }-${ day }`;
+  }
+  if ( timeZone === 'UTC' ) return d.toISOString().slice( 0, 10 );
 
   try {
     const formatter = new Intl.DateTimeFormat( 'en-CA', {
@@ -74,7 +84,7 @@ export function toLocalDateKey(
 /**
  * Returns today's local date key 'YYYY-MM-DD'.
  */
-export function getCurrentLocalDate( timeZone: string = getDeviceTimeZone() ): string {
+export function getCurrentLocalDate( timeZone?: string ): string {
   return toLocalDateKey( new Date(), timeZone );
 }
 

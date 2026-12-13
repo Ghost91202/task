@@ -20,14 +20,21 @@ class SyncManager {
 
     // 1. Listen for connectivity restoration
     if ( !this.unsubscribeConnectivity ) {
+      let initial = true;
       this.unsubscribeConnectivity = connectivityService.subscribe( ( isOnline ) => {
+        const forceInbox = !initial;
+        initial = false;
         if ( !isOnline ) {
           useStudyStore.getState().setSyncState( 'offline' );
         } else if ( this.activeUserId ) {
           void this.syncNow( this.activeUserId );
           const reconnectUser = this.activeUserId;
           void import( '../../stores/messagingStore' )
-            .then( ( { useMessagingStore } ) => useMessagingStore.getState().reconnectAndSync( reconnectUser ) )
+            .then( ( { useMessagingStore } ) => {
+              if (this.activeUserId === reconnectUser) {
+                return useMessagingStore.getState().reconnectAndSync( reconnectUser, forceInbox );
+              }
+            } )
             .catch( () => { } );
         }
       } );
@@ -72,7 +79,7 @@ class SyncManager {
     useStudyStore.getState().setSyncState( 'syncing' );
 
     try {
-      await syncPendingChanges( userId, forceRetryBlocked, true );
+      await syncPendingChanges( userId, forceRetryBlocked, forceRetryBlocked );
       const queueStatus = await getSyncQueueStatus( userId );
       const nextState = queueStatus.blocked > 0 ? 'error' : queueStatus.pending > 0 ? 'pending' : 'synced';
       useStudyStore.getState().setSyncState( nextState, queueStatus.pending, queueStatus.blocked );

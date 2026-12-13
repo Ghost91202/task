@@ -1,5 +1,5 @@
-import React, { useEffect } from 'react';
-import { ActivityIndicator, Platform, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { ActivityIndicator, AppState, Platform, View } from 'react-native';
 import { Stack, useGlobalSearchParams, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -11,14 +11,25 @@ import { useSubjectStore } from '../stores/subjectStore';
 import { syncManager } from '../services/sync/syncManager';
 import { realtimeSync } from '../services/supabase/realtimeSync';
 import { supabase } from '../services/supabase/client';
-import { ToastHost } from '../components/ui/Toast';
+import { ToastHost, useToastStore } from '../components/ui/Toast';
 import { AppAlertHost } from '../components/ui/AppAlertHost';
 import { AppErrorBoundary } from '../components/ui/AppErrorBoundary';
+import { BlockedFeedbackModal } from '../components/wellbeing/BlockedFeedbackModal';
+import {
+  consumePendingBlockedFeedback,
+  emergencyExitFocus,
+  setTemporaryException,
+  type BlockedFeedbackPayload,
+} from '../modules/digital-wellbeing';
 import {
   consumePendingNotificationTarget,
   resolveNotificationRoute,
   setPendingNotificationTarget,
 } from '../utils/deepLinkRouter';
+import {
+  STUDY_STORAGE_TAB_CONFLICT_MESSAGE,
+  subscribeToStudyStorageTabConflict,
+} from '../utils/persistentDatabase';
 
 export default function RootLayout() {
   const initializeAuth = useAuthStore( ( state ) => state.initializeAuth );
@@ -73,11 +84,27 @@ export default function RootLayout() {
     void initializeAuth();
   }, [ initializeAuth ] );
 
+  useEffect( () => {
+    if ( Platform.OS !== 'web' ) return;
+    return subscribeToStudyStorageTabConflict( () => {
+      useToastStore.getState().show(
+        STUDY_STORAGE_TAB_CONFLICT_MESSAGE,
+        'warning',
+        15000,
+        { label: 'Reload', onPress: () => window.location.reload() }
+      );
+    } );
+  }, [] );
+
   const onHomeTab = segments[ 0 ] === '(tabs)';
   const checkedUsername = React.useRef<string | null>( null );
   useEffect( () => {
     if ( !user || isGuest ) { checkedUsername.current = null; return; }
     if ( !onHomeTab || checkedUsername.current === user.id ) return;
+    if ( user.username ) {
+      checkedUsername.current = user.id;
+      return;
+    }
     let active = true;
     void supabase.from( 'profiles' ).select( 'username' ).eq( 'id', user.id ).maybeSingle().then( ( { data, error } ) => {
       if ( !active || error || !data ) return;
@@ -261,7 +288,7 @@ export default function RootLayout() {
         if ( kind === 'exam' ) router.push( '/learn/exams' );
         else if ( kind === 'task' && entityId ) router.push( `/planner/task-editor?id=${ entityId }` as never );
         else if ( kind === 'task' ) router.push( '/planner' );
-        else if ( kind === 'habit' ) router.push( '/learn/habits' as never );
+        else if ( kind === 'habit' ) router.push( '/(tabs)' as never );
         else if ( kind === 'alarm' ) router.push( '/notifications-settings' as never );
         else if ( kind === 'flashcard' || data.routine === 'review' ) router.push( '/learn/cards' );
         else if ( data.routine === 'report' || data.routine === 'challenge' ) router.push( '/insights' );
@@ -339,6 +366,21 @@ export default function RootLayout() {
     }
   }, [ activeUserId, isLoading, loadPreferences ] );
 
+  const [ blockedFeedback, setBlockedFeedback ] = useState<BlockedFeedbackPayload | null>( null );
+
+  useEffect( () => {
+    if ( Platform.OS !== 'android' ) return;
+    const checkBlocked = () => {
+      const pending = consumePendingBlockedFeedback();
+      if ( pending ) setBlockedFeedback( pending );
+    };
+    checkBlocked();
+    const sub = AppState.addEventListener( 'change', ( nextState ) => {
+      if ( nextState === 'active' ) checkBlocked();
+    } );
+    return () => sub.remove();
+  }, [] );
+
   if ( isLoading ) {
     return (
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.background }}>
@@ -353,6 +395,7 @@ export default function RootLayout() {
         <StatusBar style={resolvedTheme === 'dark' ? 'light' : 'dark'} />
         <AppErrorBoundary scope="7ask">
           <Stack
+            key={activeUserId ?? 'signed-out'}
             screenOptions={{
               headerShown: false,
               animation: effectiveReducedMotion ? 'none' : 'fade',
@@ -368,6 +411,22 @@ export default function RootLayout() {
         </AppErrorBoundary>
         <ToastHost />
         <AppAlertHost />
+        <BlockedFeedbackModal
+          feedback={blockedFeedback}
+          onReturnToFocus={() => {
+            setBlockedFeedback( null );
+            router.push( '/(tabs)/timer' );
+          }}
+          onAllowTemporaryException={( pkg ) => {
+            setTemporaryException( pkg, Date.now() + 5 * 60_000 );
+            setBlockedFeedback( null );
+          }}
+          onEmergencyExit={() => {
+            emergencyExitFocus();
+            void useTimerStore.getState().setStrictFocusEnabled( false );
+            setBlockedFeedback( null );
+          }}
+        />
       </GestureHandlerRootView>
     </SafeAreaProvider>
   );

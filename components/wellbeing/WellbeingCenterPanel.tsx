@@ -6,6 +6,8 @@ import {
   TextInput,
   Platform,
   StyleSheet,
+  AppState,
+  Image,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
@@ -21,26 +23,32 @@ import { wellbeingRepository } from '../../repositories/wellbeingRepository';
 import { habitRepository } from '../../repositories/habitRepository';
 import {
   DEFAULT_APP_SUGGESTIONS,
+  deriveDistractionShieldStatus,
   detectAppCategory,
   getInstalledApps,
   getTemporaryBlockExpiry,
   getUsageLimitStatus,
 } from '../../utils/digitalWellbeing';
+import { RestrictedSettingsSheet } from './RestrictedSettingsSheet';
 import { getCurrentLocalDate } from '../../utils/dateUtils';
 import { formatSeconds } from '../../utils/timeUtils';
 import { Alert } from '../../utils/appAlert';
 import {
   getBlockedAttemptsCount,
   getDailyUsage,
+  getMostUsedApps,
   getPermissionHealth,
   isDigitalWellbeingModuleAvailable,
   openAccessibilitySettings,
+  openAppInfoSettings,
   openBatteryOptimizationSettings,
+  openNotificationSettings,
   openUsageAccessSettings,
   setAccessibilityConsent,
   setBlockingRules,
   setDetoxUntil,
   type AndroidPermissionHealth,
+  type MostUsedAppSnapshot,
 } from '../../modules/digital-wellbeing';
 import type {
   AppBlockEntry,
@@ -87,7 +95,8 @@ export const WellbeingCenterPanel: React.FC<WellbeingCenterPanelProps> = ( { use
     trackedMinutes: 0,
     completedDetox: 0,
   } );
-  const [ installedApps, setInstalledApps ] = useState<{ label: string; packageName: string }[]>( [] );
+  const [ installedApps, setInstalledApps ] = useState<{ label: string; packageName: string; iconUri?: string | null }[]>( [] );
+  const [ mostUsedApps, setMostUsedApps ] = useState<MostUsedAppSnapshot[]>( [] );
   const [ blockedApps, setBlockedApps ] = useState<AppBlockEntry[]>( [] );
   const [ schedules, setSchedules ] = useState<AppRestrictionSchedule[]>( [] );
   const [ usageLogs, setUsageLogs ] = useState<AppUsageLog[]>( [] );
@@ -95,11 +104,16 @@ export const WellbeingCenterPanel: React.FC<WellbeingCenterPanelProps> = ( { use
   const [ limitDrafts, setLimitDrafts ] = useState<Record<string, string>>( {} );
   const [ permissionHealth, setPermissionHealth ] = useState<AndroidPermissionHealth>( {
     accessibilityEnabled: false,
+    accessibilityConnected: false,
     usageAccessEnabled: false,
+    notificationEnabled: false,
     ignoringBatteryOptimizations: false,
+    exactAlarmAccess: true,
   } );
   const [ notificationsAllowed, setNotificationsAllowed ] = useState( false );
   const [ blockedAttempts, setBlockedAttempts ] = useState( 0 );
+  const [ restrictedSheetVisible, setRestrictedSheetVisible ] = useState( false );
+  const [ attemptedAccessibilitySetup, setAttemptedAccessibilitySetup ] = useState( false );
 
   const [ searchQuery, setSearchQuery ] = useState( '' );
   const [ customPackage, setCustomPackage ] = useState( '' );
@@ -179,10 +193,14 @@ export const WellbeingCenterPanel: React.FC<WellbeingCenterPanelProps> = ( { use
         )
       );
 
-      if ( health.usageAccessEnabled && loadedBlocked.length > 0 ) {
+      if ( health.usageAccessEnabled ) {
         const activePackages = loadedBlocked.filter( ( a ) => a.is_active ).map( ( a ) => a.package_name );
-        if ( activePackages.length > 0 ) {
-          const snapshots = await getDailyUsage( activePackages );
+        const [ snapshots, mostUsed ] = await Promise.all( [
+          activePackages.length > 0 ? getDailyUsage( activePackages ) : Promise.resolve( [] ),
+          getMostUsedApps( 1 ),
+        ] );
+        setMostUsedApps( mostUsed );
+        if ( snapshots.length > 0 ) {
           await Promise.all(
             snapshots.map( ( snap ) => {
               const app = loadedBlocked.find( ( b ) => b.package_name === snap.packageName );
@@ -198,12 +216,17 @@ export const WellbeingCenterPanel: React.FC<WellbeingCenterPanelProps> = ( { use
             } )
           );
         }
+      } else {
+        setMostUsedApps( [] );
       }
 
-      const appMap = new Map<string, { label: string; packageName: string }>();
-      DEFAULT_APP_SUGGESTIONS.forEach( ( s ) => appMap.set( s.packageName, s ) );
+      const appMap = new Map<string, { label: string; packageName: string; iconUri?: string | null }>();
+      DEFAULT_APP_SUGGESTIONS.forEach( ( s ) => appMap.set( s.packageName, { ...s, iconUri: null } ) );
       deviceApps.forEach( ( a ) => appMap.set( a.packageName, a ) );
-      loadedBlocked.forEach( ( b ) => appMap.set( b.package_name, { label: b.label, packageName: b.package_name } ) );
+      loadedBlocked.forEach( ( b ) => {
+        const existing = appMap.get( b.package_name );
+        appMap.set( b.package_name, { label: b.label, packageName: b.package_name, iconUri: existing?.iconUri ?? null } );
+      } );
 
       setSummary( health.usageAccessEnabled ? await wellbeingRepository.getWellbeingSummary( userId ) : loadedSummary );
       setBlockedApps( loadedBlocked );
@@ -252,6 +275,13 @@ export const WellbeingCenterPanel: React.FC<WellbeingCenterPanelProps> = ( { use
       void loadAll();
     }, 0 );
     return () => clearTimeout( id );
+  }, [ loadAll ] );
+
+  useEffect( () => {
+    const subscription = AppState.addEventListener( 'change', ( state ) => {
+      if ( state === 'active' ) void loadAll();
+    } );
+    return () => subscription.remove();
   }, [ loadAll ] );
 
   useEffect( () => {
@@ -438,28 +468,38 @@ export const WellbeingCenterPanel: React.FC<WellbeingCenterPanelProps> = ( { use
             <View style={styles.healthList}>
               <View style={styles.healthRow}>
                 <Ionicons
-                  name={permissionHealth.accessibilityEnabled ? 'checkmark-circle' : 'alert-circle-outline'}
-                  size={20}
-                  color={permissionHealth.accessibilityEnabled ? colors.success : colors.warning}
-                />
-                <Text style={[ styles.healthText, { color: colors.text } ]}>Distraction Shield</Text>
-                <Badge
-                  label={permissionHealth.accessibilityEnabled ? 'Active' : isDigitalWellbeingModuleAvailable ? 'Off' : 'Android device'}
-                  color={permissionHealth.accessibilityEnabled ? colors.success : colors.textSecondary}
-                  backgroundColor={permissionHealth.accessibilityEnabled ? colors.successLight : colors.surfaceSecondary}
-                />
-              </View>
-              <View style={styles.healthRow}>
-                <Ionicons
                   name={permissionHealth.usageAccessEnabled ? 'checkmark-circle' : 'alert-circle-outline'}
                   size={20}
                   color={permissionHealth.usageAccessEnabled ? colors.success : colors.warning}
                 />
-                <Text style={[ styles.healthText, { color: colors.text } ]}>Screen-Time Tracking</Text>
+                <View style={styles.healthCopy}>
+                  <Text style={[ styles.healthText, { color: colors.text } ]}>Screen-Time Tracking</Text>
+                  <Text style={[ styles.healthPurpose, { color: colors.textSecondary } ]}>
+                    Measures application usage and provides screen-time insights.
+                  </Text>
+                </View>
                 <Badge
-                  label={permissionHealth.usageAccessEnabled ? 'On' : isDigitalWellbeingModuleAvailable ? 'Off' : 'Android device'}
+                  label={permissionHealth.usageAccessEnabled ? 'Enabled' : isDigitalWellbeingModuleAvailable ? 'Disabled' : 'Unavailable on this device'}
                   color={permissionHealth.usageAccessEnabled ? colors.success : colors.textSecondary}
                   backgroundColor={permissionHealth.usageAccessEnabled ? colors.successLight : colors.surfaceSecondary}
+                />
+              </View>
+              <View style={styles.healthRow}>
+                <Ionicons
+                  name={permissionHealth.accessibilityEnabled ? 'checkmark-circle' : 'alert-circle-outline'}
+                  size={20}
+                  color={permissionHealth.accessibilityEnabled ? colors.success : colors.warning}
+                />
+                <View style={styles.healthCopy}>
+                  <Text style={[ styles.healthText, { color: colors.text } ]}>Distraction Shield</Text>
+                  <Text style={[ styles.healthPurpose, { color: colors.textSecondary } ]}>
+                    Enforces user-configured restrictions on selected distracting applications.
+                  </Text>
+                </View>
+                <Badge
+                  label={deriveDistractionShieldStatus( permissionHealth, isDigitalWellbeingModuleAvailable ).label}
+                  color={permissionHealth.accessibilityEnabled ? colors.success : colors.textSecondary}
+                  backgroundColor={permissionHealth.accessibilityEnabled ? colors.successLight : colors.surfaceSecondary}
                 />
               </View>
               <View style={styles.healthRow}>
@@ -468,9 +508,14 @@ export const WellbeingCenterPanel: React.FC<WellbeingCenterPanelProps> = ( { use
                   size={20}
                   color={notificationsAllowed ? colors.success : colors.textTertiary}
                 />
-                <Text style={[ styles.healthText, { color: colors.text } ]}>Session Alerts</Text>
+                <View style={styles.healthCopy}>
+                  <Text style={[ styles.healthText, { color: colors.text } ]}>Session Alerts</Text>
+                  <Text style={[ styles.healthPurpose, { color: colors.textSecondary } ]}>
+                    Delivers focus-session and reminder notifications.
+                  </Text>
+                </View>
                 <Badge
-                  label={notificationsAllowed ? 'Allowed' : Platform.OS === 'web' ? 'Off on web' : 'Off'}
+                  label={notificationsAllowed ? 'Enabled' : Platform.OS === 'web' ? 'Unavailable on this device' : 'Setup required'}
                   color={notificationsAllowed ? colors.success : colors.textSecondary}
                   backgroundColor={notificationsAllowed ? colors.successLight : colors.surfaceSecondary}
                 />
@@ -481,32 +526,55 @@ export const WellbeingCenterPanel: React.FC<WellbeingCenterPanelProps> = ( { use
                   size={20}
                   color={permissionHealth.ignoringBatteryOptimizations ? colors.success : colors.textSecondary}
                 />
-                <Text style={[ styles.healthText, { color: colors.text } ]}>Background Reliability</Text>
+                <View style={styles.healthCopy}>
+                  <Text style={[ styles.healthText, { color: colors.text } ]}>Background Reliability</Text>
+                  <Text style={[ styles.healthPurpose, { color: colors.textSecondary } ]}>
+                    Supports reliable operation when the application is not visible, subject to Android restrictions.
+                  </Text>
+                </View>
                 <Badge
-                  label={permissionHealth.ignoringBatteryOptimizations ? 'Unrestricted' : isDigitalWellbeingModuleAvailable ? 'Optimized' : 'Android device'}
+                  label={permissionHealth.ignoringBatteryOptimizations ? 'Enabled' : isDigitalWellbeingModuleAvailable ? 'Setup required' : 'Unavailable on this device'}
                   color={permissionHealth.ignoringBatteryOptimizations ? colors.success : colors.textSecondary}
                   backgroundColor={permissionHealth.ignoringBatteryOptimizations ? colors.successLight : colors.surfaceSecondary}
                 />
               </View>
             </View>
 
+            {isDigitalWellbeingModuleAvailable && attemptedAccessibilitySetup && !permissionHealth.accessibilityEnabled && (
+              <Card variant="outlined" style={[ styles.restrictedBanner, { borderColor: colors.warning, backgroundColor: colors.warningLight } ]}>
+                <Text style={[ styles.appTitle, { color: colors.text } ]}>
+                  Saw &ldquo;Controlled by restricted setting&rdquo;?
+                </Text>
+                <Text style={[ styles.cardDesc, { color: colors.textSecondary } ]}>
+                  Android may require enabling &ldquo;Allow restricted settings&rdquo; in App Info before Distraction Shield can be turned on.
+                </Text>
+                <Button
+                  title="Open Recovery Guide"
+                  onPress={() => setRestrictedSheetVisible( true )}
+                  variant="outline"
+                  size="sm"
+                />
+              </Card>
+            )}
+
             {isDigitalWellbeingModuleAvailable && (
               <View style={styles.healthActions}>
                 <Button
-                  title={permissionHealth.accessibilityEnabled ? 'Disable App Restrictions' : 'Enable Accessibility Access'}
+                  title={permissionHealth.accessibilityConnected ? 'Disable App Restrictions' : 'Enable Accessibility Access'}
                   onPress={() => {
-                    if ( permissionHealth.accessibilityEnabled ) {
+                    if ( permissionHealth.accessibilityConnected ) {
                       setAccessibilityConsent( false );
                       openAccessibilitySettings();
                     } else {
                       Alert.alert(
-                        'Accessibility Disclosure',
-                        'Focus reads only the foreground app package name to redirect away from blocked apps during active windows. It never reads screen text, passwords, or private data.',
+                        'Accessibility disclosure',
+                        '7ask needs Accessibility access only to identify the foreground app and apply app rules you configure. It does not read screen text, passwords, messages, keyboard input, or private app content.',
                         [
                           { text: 'Cancel', style: 'cancel' },
                           {
                             text: 'Agree & Open Settings',
                             onPress: () => {
+                              setAttemptedAccessibilitySetup( true );
                               setAccessibilityConsent( true );
                               openAccessibilitySettings();
                             },
@@ -518,6 +586,16 @@ export const WellbeingCenterPanel: React.FC<WellbeingCenterPanelProps> = ( { use
                   variant="outline"
                   size="sm"
                 />
+                {!permissionHealth.accessibilityEnabled && (
+                  <Button
+                    title="Restricted Settings Help"
+                    onPress={() => setRestrictedSheetVisible( true )}
+                    variant="outline"
+                    size="sm"
+                  />
+                )}
+                <Button title="Open App Info" onPress={openAppInfoSettings} variant="outline" size="sm" />
+                <Button title="Configure Notifications" onPress={openNotificationSettings} variant="outline" size="sm" />
                 <Button title="Configure Usage Access" onPress={openUsageAccessSettings} variant="outline" size="sm" />
                 <Button title="Battery Optimization Settings" onPress={openBatteryOptimizationSettings} variant="outline" size="sm" />
                 <Button title="Refresh Status" onPress={() => void loadAll()} variant="ghost" size="sm" />
@@ -527,12 +605,25 @@ export const WellbeingCenterPanel: React.FC<WellbeingCenterPanelProps> = ( { use
 
           <Card variant="outlined" style={styles.card}>
             <Text style={[ styles.cardTitle, { color: colors.text } ]}>Today&apos;s App Usage</Text>
-            {usageLogs.length === 0 ? (
+            {!permissionHealth.usageAccessEnabled ? (
               <Text style={[ styles.cardDesc, { color: colors.textSecondary } ]}>
-                No usage snapshots recorded today yet. On Android, grant Usage Access and refresh to view real foreground usage and launches.
+                Usage data unavailable — enable Screen-Time Tracking (Usage Access) above to view real foreground usage and launches.
+              </Text>
+            ) : mostUsedApps.length === 0 && usageLogs.length === 0 ? (
+              <Text style={[ styles.cardDesc, { color: colors.textSecondary } ]}>
+                0m recorded across tracked apps today so far.
               </Text>
             ) : (
-              usageLogs.map( ( log ) => {
+              ( mostUsedApps.length > 0
+                ? mostUsedApps.map( ( m ) => ( {
+                  id: m.packageName,
+                  package_name: m.packageName,
+                  label: m.label,
+                  usage_minutes: Math.floor( m.foregroundMillis / 60_000 ),
+                  launches: m.launches,
+                } ) )
+                : usageLogs
+              ).map( ( log ) => {
                 const blocked = blockedApps.find( ( b ) => b.package_name === log.package_name );
                 const limitStatus = blocked?.daily_limit_minutes
                   ? getUsageLimitStatus( blocked.daily_limit_minutes, log.usage_minutes )
@@ -601,8 +692,15 @@ export const WellbeingCenterPanel: React.FC<WellbeingCenterPanelProps> = ( { use
                     style={{ flex: 1 }}
                     accessibilityRole="button"
                   >
-                    <Text style={[ styles.appTitle, { color: colors.text } ]}>{app.label}</Text>
-                    <Text style={[ styles.appMeta, { color: colors.textSecondary } ]}>{app.packageName}</Text>
+                    <View style={styles.appIconNameRow}>
+                      {app.iconUri
+                        ? <Image source={{ uri: app.iconUri }} style={styles.appIcon} />
+                        : <View style={[ styles.appIcon, styles.appIconFallback, { backgroundColor: colors.surfaceSecondary } ]}><Ionicons name="apps-outline" size={20} color={colors.textSecondary} /></View>}
+                      <View style={{ flex: 1 }}>
+                        <Text style={[ styles.appTitle, { color: colors.text } ]}>{app.label}</Text>
+                        <Text style={[ styles.appMeta, { color: colors.textSecondary } ]}>{app.packageName}</Text>
+                      </View>
+                    </View>
                   </TouchableOpacity>
                   <Switch
                     value={isRestricted}
@@ -819,6 +917,23 @@ export const WellbeingCenterPanel: React.FC<WellbeingCenterPanelProps> = ( { use
           </Card>
         </View>
       )}
+      <RestrictedSettingsSheet
+        visible={restrictedSheetVisible}
+        onClose={() => setRestrictedSheetVisible( false )}
+        onOpenAppInfo={openAppInfoSettings}
+        onOpenAccessibilitySettings={() => {
+          setAttemptedAccessibilitySetup( true );
+          setAccessibilityConsent( true );
+          openAccessibilitySettings();
+        }}
+        onCheckPermissionAgain={() => void loadAll()}
+        onContinueWithoutBlocking={() => {
+          setAccessibilityConsent( false );
+          setAttemptedAccessibilitySetup( false );
+          setRestrictedSheetVisible( false );
+          void loadAll();
+        }}
+      />
     </View>
   );
 };
@@ -879,12 +994,24 @@ const styles = StyleSheet.create( {
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.sm,
-    minHeight: 32,
+    minHeight: 40,
+  },
+  healthCopy: {
+    flex: 1,
+    gap: 2,
   },
   healthText: {
-    flex: 1,
     fontSize: Typography.fontSize.sm,
-    fontWeight: '500',
+    fontWeight: '600',
+  },
+  healthPurpose: {
+    fontSize: Typography.fontSize.xs,
+    lineHeight: 16,
+  },
+  restrictedBanner: {
+    padding: Spacing.md,
+    gap: Spacing.xs,
+    marginTop: Spacing.xs,
   },
   healthActions: {
     gap: Spacing.xs,
@@ -905,6 +1032,20 @@ const styles = StyleSheet.create( {
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.sm,
+  },
+  appIconNameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+  },
+  appIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 8,
+  },
+  appIconFallback: {
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   appTitle: {
     fontSize: Typography.fontSize.sm,

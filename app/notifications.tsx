@@ -104,7 +104,8 @@ export default function NotificationsInboxScreen() {
     quietHoursEnd,
     notificationCategories,
   } = useSettingsStore();
-  const { status: timerStatus, studyEnvironment } = useTimerStore();
+  const timerStatus = useTimerStore( s => s.status );
+  const studyEnvironment = useTimerStore( s => s.studyEnvironment );
   const {
     notifications,
     followRequests,

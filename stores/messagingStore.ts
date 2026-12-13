@@ -1,3 +1,5 @@
+import { fetchWithCache, invalidateCachePrefix } from '../utils/queryCache';
+import { isPending, mergeMessages, messageKey } from '../utils/chatMerge';
 import { create } from 'zustand';
 import * as Crypto from 'expo-crypto';
 import type { RealtimeChannel } from '@supabase/supabase-js';
@@ -48,8 +50,8 @@ interface MessagingState {
     metadata?: Record<string, unknown>;
   } ) => Promise<ChatMessage>;
   retryMessage: ( userId: string, msg: ChatMessage ) => Promise<void>;
-  reconnectAndSync: ( userId: string ) => Promise<void>;
-  sendTypingSignal: ( conversationId: string, userId: string, displayName: string, showTyping: boolean ) => void;
+  reconnectAndSync: ( userId: string, force?: boolean ) => Promise<void>;
+  sendTypingSignal: ( conversationId: string, userId: string, displayName: string, showTyping: boolean, active?: boolean ) => void;
   markRead: ( userId: string, conversationId: string, messageId?: string | null ) => Promise<void>;
   markUnread: ( userId: string, conversationId: string ) => Promise<void>;
   toggleReaction: ( userId: string, conversationId: string, messageId: string, emoji: string ) => Promise<void>;
@@ -60,7 +62,14 @@ let releaseInboxChannel: ( () => void ) | null = null;
 let releaseConvChannel: ( () => void ) | null = null;
 let typingChannel: RealtimeChannel | null = null;
 let lastTypingBroadcastAt = 0;
-let convChannelSeq = 1;
+let accountEpoch = 0;
+let conversationEpoch = 0;
+let inboxSequence = 0;
+let inboxScope = '';
+let inboxTimer: ReturnType<typeof setTimeout> | undefined;
+let typingTeardown: Promise<unknown> = Promise.resolve();
+let reconcileConversation: (() => Promise<void>) | null = null;
+let loadingOlder = false;
 
 export const useMessagingStore = create<MessagingState>( ( set, get ) => ( {
   conversations: [],
@@ -79,146 +88,158 @@ export const useMessagingStore = create<MessagingState>( ( set, get ) => ( {
       return;
     }
 
-    // Cache-first immediate hydration
-    if ( filter === 'all' && !search?.trim() && get().conversations.length === 0 ) {
-      const cached = await messagingRepository.getCachedInbox( userId );
-      if ( cached.length > 0 ) {
-        const totals = computeAuthoritativeUnreadTotal( cached );
-        set( {
-          conversations: cached,
-          totalUnreadMessages: totals.unreadMessages,
-          pendingRequestCount: totals.pendingRequests,
-        } );
-      } else {
-        set( { inboxLoading: true } );
-      }
-    } else if ( force ) {
-      set( { inboxLoading: true } );
+    const sequence = ++inboxSequence;
+    const scope = JSON.stringify([userId, filter, search?.trim() || '']);
+    const full = filter === 'all' && !search?.trim();
+    const apply = (rows: ConversationSummary[]) => {
+      const totals = computeAuthoritativeUnreadTotal(rows);
+      set(full ? {
+        conversations: rows,
+        totalUnreadMessages: totals.unreadMessages,
+        pendingRequestCount: totals.pendingRequests,
+      } : { conversations: rows });
+    };
+    if (get().subscribedUserId !== userId) {
+      releaseInboxChannel?.();
+      set({ subscribedUserId: userId });
+      const refresh = () => {
+        if (inboxTimer) return;
+        inboxTimer = setTimeout(() => {
+          inboxTimer = undefined;
+          invalidateCachePrefix(userId, 'inbox');
+          void get().loadInbox(userId);
+        }, 150);
+      };
+      let joined = false;
+      releaseInboxChannel = subscribeManagedPostgresChannel({
+        baseTopic: `inbox-${userId}`,
+        onStatus: status => {
+          if (status !== 'SUBSCRIBED') return;
+          if (joined) refresh();
+          joined = true;
+        },
+        bindings: [
+          { event: '*', table: 'conversation_members', filter: `user_id=eq.${userId}`, onChange: refresh },
+          { event: '*', table: 'message_requests', filter: `recipient_id=eq.${userId}`, onChange: refresh },
+        ],
+      });
     }
-
     try {
-      const fresh = await messagingRepository.fetchInbox( userId, filter, search );
-      if ( filter === 'all' && !search?.trim() ) {
-        const totals = computeAuthoritativeUnreadTotal( fresh );
-        set( {
-          conversations: fresh,
-          totalUnreadMessages: totals.unreadMessages,
-          pendingRequestCount: totals.pendingRequests,
-        } );
-      } else {
-        set( { conversations: fresh } );
+      if (full && inboxScope !== scope && !get().conversations.length) {
+        const cached = await messagingRepository.getCachedInbox(userId);
+        if (sequence !== inboxSequence) return;
+        if (cached.length) apply(cached);
+        else set({ inboxLoading: true });
       }
-
-      if ( get().subscribedUserId !== userId ) {
-        if ( releaseInboxChannel ) {
-          releaseInboxChannel();
-          releaseInboxChannel = null;
-        }
-        set( { subscribedUserId: userId } );
-        releaseInboxChannel = subscribeManagedPostgresChannel( {
-          baseTopic: `inbox-${ userId }`,
-          bindings: [
-            {
-              event: '*',
-              schema: 'public',
-              table: 'conversation_members',
-              filter: `user_id=eq.${ userId }`,
-              onChange: () => {
-                void get().loadInbox( userId, 'all', undefined, false );
-              },
-            },
-            {
-              event: '*',
-              schema: 'public',
-              table: 'message_requests',
-              filter: `recipient_id=eq.${ userId }`,
-              onChange: () => {
-                void get().loadInbox( userId, 'all', undefined, false );
-              },
-            },
-          ],
-        } );
-      }
+      const result = await fetchWithCache({
+        userId, namespace: 'inbox', paramsKey: scope, staleTimeMs: 30_000, force,
+        fetcher: () => messagingRepository.fetchInbox(userId, filter, search),
+      });
+      if (sequence !== inboxSequence || (result.fromCache && inboxScope === scope)) return;
+      inboxScope = scope;
+      apply(result.data);
     } catch {
-      // Preserve cached inbox while offline
+      // Keep the owner's local inbox available offline.
     } finally {
-      set( { inboxLoading: false } );
+      if (sequence === inboxSequence) set({ inboxLoading: false });
     }
   },
 
   openConversation: async ( userId, conversationId ) => {
-    set( { activeConversationId: conversationId } );
-
-    // 1. Render cached messages immediately
-    const cached = await messagingRepository.getCachedMessages( userId, conversationId, 40 );
-    if ( cached.length > 0 ) {
-      set( ( state ) => ( {
-        messagesByConv: { ...state.messagesByConv, [ conversationId ]: cached },
-      } ) );
+    if (get().activeConversationId === conversationId && reconcileConversation) {
+      return reconcileConversation();
     }
+    get().closeConversation();
+    const epoch = conversationEpoch;
+    const current = () => epoch === conversationEpoch;
+    set({ activeConversationId: conversationId });
+    const cached = await messagingRepository.getCachedMessages(userId, conversationId, 30);
+    if (!current()) return;
+    const pending = (get().messagesByConv[conversationId] ?? []).filter(isPending);
+    set({ messagesByConv: { [conversationId]: mergeMessages(pending, cached) }, hasMoreByConv: {} });
 
-    // 2. Subscribe to scoped conversation Realtime + ephemeral typing broadcast BEFORE subscribe()
-    if ( releaseConvChannel ) {
-      releaseConvChannel();
-      releaseConvChannel = null;
-    }
-    if ( typingChannel ) {
-      void supabase.removeChannel( typingChannel ).catch( () => { } );
-      typingChannel = null;
-    }
-
-    if ( isSupabaseConfigured && isUuid( userId ) ) {
-      releaseConvChannel = subscribeManagedPostgresChannel( {
-        baseTopic: `conv-live-${ conversationId }`,
-        bindings: [
-          {
-            event: '*',
-            schema: 'public',
-            table: 'messages',
-            filter: `conversation_id=eq.${ conversationId }`,
-            onChange: () => {
-              void messagingRepository.fetchMessagesPage( { userId, conversationId, limit: 30 } ).then( ( res ) => {
-                set( ( state ) => {
-                  const existing = state.messagesByConv[ conversationId ] ?? [];
-                  const pending = existing.filter( ( m ) => m.delivery_state === 'sending' || m.delivery_state === 'failed' );
-                  const byClientId = new Map<string, ChatMessage>();
-                  for ( const m of res.messages ) byClientId.set( m.client_message_id || m.id, m );
-                  for ( const p of pending ) {
-                    if ( !byClientId.has( p.client_message_id ) ) byClientId.set( p.client_message_id, p );
-                  }
-                  return {
-                    messagesByConv: {
-                      ...state.messagesByConv,
-                      [ conversationId ]: Array.from( byClientId.values() ).sort(
-                        ( a, b ) => Date.parse( a.created_at ) - Date.parse( b.created_at )
-                      ),
-                    },
-                  };
-                } );
-                void get().markRead( userId, conversationId, res.messages[ res.messages.length - 1 ]?.id ?? null );
-              } );
-            },
+    // Serialize snapshots with deltas: a slower page must never overwrite a
+    // later edit. RLS is rechecked on every open, reconnect and changed ID.
+    let tail = Promise.resolve();
+    const sync = (ids?: string[]) => {
+      tail = tail.then(async () => {
+        if (!current()) return;
+        const previous = get().messagesByConv[conversationId] ?? [];
+        const res = await messagingRepository.fetchMessagesPage({
+          userId, conversationId, messageIds: ids, limit: ids ? ids.length : 30,
+        });
+        if (!current()) return;
+        const existing = get().messagesByConv[conversationId] ?? [];
+        const replacing = new Set(ids ?? previous.map(m => m.id));
+        const retained = existing.filter(m => isPending(m) || !replacing.has(m.id));
+        const messages = mergeMessages(retained, res.messages);
+        set({
+          messagesByConv: { [conversationId]: messages },
+          ...(ids ? {} : { hasMoreByConv: { [conversationId]: res.hasMore } }),
+        });
+        const known = new Set(previous.map(messageKey));
+        const incoming = res.messages.some(m => m.sender_id !== userId && !known.has(messageKey(m)));
+        const unread = get().conversations.find(c => c.conversation_id === conversationId)?.unread_count;
+        const latest = messages.filter(m => !isPending(m)).at(-1);
+        if (latest && (incoming || (!ids && unread !== 0))) {
+          await get().markRead(userId, conversationId, latest.id);
+        }
+      }).catch(() => { /* Offline: keep the last visible page and pending sends. */ });
+      return tail;
+    };
+    reconcileConversation = () => sync();
+    const initial = sync();
+    if (isSupabaseConfigured && isUuid(userId) && isUuid(conversationId)) {
+      const changed = new Set<string>();
+      let overflow = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const schedule = (ids: unknown[], reload = false) => {
+        if (!current()) return;
+        for (const id of ids) {
+          if (typeof id === 'string' && isUuid(id)) changed.add(id);
+          if (changed.size > 50) break;
+        }
+        overflow = overflow || reload || changed.size > 50;
+        if (timer || (!overflow && !changed.size)) return;
+        timer = setTimeout(() => {
+          timer = undefined;
+          void sync(overflow ? undefined : [...changed]);
+          changed.clear();
+          overflow = false;
+        }, 100);
+      };
+      let joined = false;
+      const detach = subscribeManagedPostgresChannel({
+        baseTopic: `conv-live-${conversationId}`,
+        onStatus: status => {
+          if (status !== 'SUBSCRIBED') return;
+          if (joined) schedule([], true);
+          joined = true;
+        },
+        bindings: [{
+          event: '*', table: 'messages', filter: `conversation_id=eq.${conversationId}`,
+          onChange: payload => {
+            const row = payload.eventType === 'DELETE' ? payload.old : payload.new;
+            if (payload.eventType !== 'DELETE' ||
+                get().messagesByConv[conversationId]?.some(m => m.id === row.id)) schedule([row.id]);
           },
-          {
-            event: '*',
-            schema: 'public',
-            table: 'message_reactions',
-            onChange: () => {
-              if ( get().activeConversationId !== conversationId ) return;
-              void messagingRepository.fetchMessagesPage( { userId, conversationId, limit: 30 } ).then( ( res ) => {
-                set( ( state ) => ( {
-                  messagesByConv: { ...state.messagesByConv, [ conversationId ]: res.messages },
-                } ) );
-              } );
-            },
-          },
-        ],
-      } );
-
-      const tChan = supabase.channel( `conv-typing:${ conversationId }:g${ convChannelSeq++ }` );
+        }],
+      });
+      releaseConvChannel = () => {
+        clearTimeout(timer);
+        detach();
+      };
+      await typingTeardown;
+      if (!current()) return;
+      const tChan = supabase.channel(`conv-typing:${conversationId}`, { config: { private: true } });
+      tChan.on('broadcast', { event: 'message_change' }, ({payload}) => {
+        if (!Array.isArray(payload?.ids)) return;
+        const visible = new Set(get().messagesByConv[conversationId]?.map(m => m.id));
+        schedule(payload.ids.slice(0, 50).filter((id: string) => visible.has(id)), payload.overflow === true);
+      });
       tChan.on( 'broadcast', { event: 'typing' }, ( payload ) => {
         const body = payload.payload as { userId?: string; name?: string; active?: boolean } | undefined;
-        if ( !body?.userId || body.userId === userId ) return;
+        if ( !current() || !body?.userId || !isUuid(body.userId) || body.userId === userId ) return;
         set( ( state ) => {
           const cur = { ...( state.typingByConv[ conversationId ] ?? {} ) };
           if ( body.active === false ) {
@@ -226,7 +247,7 @@ export const useMessagingStore = create<MessagingState>( ( set, get ) => ( {
           } else {
             cur[ body.userId! ] = {
               userId: body.userId!,
-              name: body.name || 'Someone',
+              name: typeof body.name === 'string' ? body.name.slice(0, 80) : 'Someone',
               expiresAt: Date.now() + 4500,
             };
           }
@@ -237,60 +258,55 @@ export const useMessagingStore = create<MessagingState>( ( set, get ) => ( {
       typingChannel = tChan;
     }
 
-    // 3. Reconcile latest messages from server
-    try {
-      const res = await messagingRepository.fetchMessagesPage( { userId, conversationId, limit: 30 } );
-      set( ( state ) => {
-        const existing = state.messagesByConv[ conversationId ] ?? [];
-        const pending = existing.filter( ( m ) => m.delivery_state === 'sending' || m.delivery_state === 'failed' );
-        const map = new Map<string, ChatMessage>();
-        for ( const m of res.messages ) map.set( m.client_message_id || m.id, m );
-        for ( const p of pending ) {
-          if ( !map.has( p.client_message_id ) ) map.set( p.client_message_id, p );
-        }
-        return {
-          messagesByConv: {
-            ...state.messagesByConv,
-            [ conversationId ]: Array.from( map.values() ).sort(
-              ( a, b ) => Date.parse( a.created_at ) - Date.parse( b.created_at )
-            ),
-          },
-          hasMoreByConv: { ...state.hasMoreByConv, [ conversationId ]: res.hasMore },
-        };
-      } );
-
-      const latest = res.messages[ res.messages.length - 1 ];
-      await get().markRead( userId, conversationId, latest?.id ?? null );
-    } catch { }
+    await initial;
   },
 
   closeConversation: () => {
-    set( { activeConversationId: null } );
+    conversationEpoch++;
+    reconcileConversation = null;
+    loadingOlder = false;
+    const activeConv = get().activeConversationId;
+    const activeUser = get().subscribedUserId;
+    if ( typingChannel && activeUser && activeConv ) {
+      try {
+        void typingChannel.send( {
+          type: 'broadcast',
+          event: 'typing',
+          payload: { userId: activeUser, active: false },
+        } );
+      } catch { }
+    }
+    set({ activeConversationId: null, typingByConv: {} });
+    lastTypingBroadcastAt = 0;
     if ( releaseConvChannel ) {
       releaseConvChannel();
       releaseConvChannel = null;
     }
     if ( typingChannel ) {
-      void supabase.removeChannel( typingChannel ).catch( () => { } );
+      typingTeardown = supabase.removeChannel( typingChannel ).catch( () => { } );
       typingChannel = null;
     }
   },
 
   loadOlderMessages: async ( userId, conversationId ) => {
     const existing = get().messagesByConv[ conversationId ] ?? [];
-    const oldest = existing[ 0 ];
-    if ( !oldest ) return;
+    const oldest = existing.find(m => !isPending(m));
+    if (!oldest || loadingOlder) return;
+    const epoch = conversationEpoch;
+    loadingOlder = true;
     try {
       const res = await messagingRepository.fetchMessagesPage( {
         userId,
         conversationId,
         beforeCreatedAt: oldest.created_at,
+        beforeId: oldest.id,
         limit: 30,
       } );
+      if (conversationEpoch !== epoch) return;
       set( ( state ) => {
         const current = state.messagesByConv[ conversationId ] ?? [];
-        const seen = new Set( current.map( ( m ) => m.client_message_id || m.id ) );
-        const older = res.messages.filter( ( m ) => !seen.has( m.client_message_id || m.id ) );
+        const seen = new Set( current.map(messageKey) );
+        const older = res.messages.filter( ( m ) => !seen.has(messageKey(m)) );
         return {
           messagesByConv: {
             ...state.messagesByConv,
@@ -299,10 +315,13 @@ export const useMessagingStore = create<MessagingState>( ( set, get ) => ( {
           hasMoreByConv: { ...state.hasMoreByConv, [ conversationId ]: res.hasMore },
         };
       } );
-    } catch { }
+    } catch { } finally {
+      if (epoch === conversationEpoch) loadingOlder = false;
+    }
   },
 
   sendMessage: async ( params ) => {
+    const ownerEpoch = accountEpoch;
     const clientMessageId = Crypto.randomUUID();
     const nowIso = new Date().toISOString();
     const optimistic: ChatMessage = {
@@ -335,37 +354,29 @@ export const useMessagingStore = create<MessagingState>( ( set, get ) => ( {
         [ params.conversationId ]: [ ...( state.messagesByConv[ params.conversationId ] ?? [] ), optimistic ],
       },
     } ) );
-    await messagingRepository.queueLocalPendingMessage( params.userId, optimistic );
-
     try {
-      const saved = await messagingRepository.submitMessage( params.userId, optimistic );
-      set( ( state ) => {
-        const list = state.messagesByConv[ params.conversationId ] ?? [];
-        const deduped = new Map<string, ChatMessage>();
-        for ( const item of list ) {
-          const key = item.client_message_id || item.id;
-          deduped.set( key, key === saved.client_message_id ? saved : item );
-        }
-        deduped.set( saved.client_message_id, saved );
-        return {
-          messagesByConv: {
-            ...state.messagesByConv,
-            [ params.conversationId ]: Array.from( deduped.values() ).sort(
-              ( a, b ) => Date.parse( a.created_at ) - Date.parse( b.created_at )
-            ),
-          },
-        };
-      } );
-      void get().loadInbox( params.userId, 'all', undefined, false );
+      await messagingRepository.queueLocalPendingMessage(params.userId, optimistic);
+      if (ownerEpoch !== accountEpoch) throw new Error('Account changed.');
+      const saved = await messagingRepository.submitMessage(params.userId, optimistic);
+      if (ownerEpoch !== accountEpoch) return saved;
+      set(state => ({
+        messagesByConv: {
+          ...state.messagesByConv,
+          [params.conversationId]: mergeMessages(state.messagesByConv[params.conversationId] ?? [], [saved]),
+        },
+      }));
+      invalidateCachePrefix(params.userId, 'inbox');
+      void get().loadInbox(params.userId);
       return saved;
     } catch ( err ) {
       const errMsg = err instanceof Error ? err.message : 'Unable to send message';
-      await messagingRepository.markLocalPendingFailed( params.userId, clientMessageId, errMsg );
+      await messagingRepository.markLocalPendingFailed( params.userId, clientMessageId, errMsg ).catch(() => {});
+      if (ownerEpoch !== accountEpoch) throw err;
       set( ( state ) => ( {
         messagesByConv: {
           ...state.messagesByConv,
           [ params.conversationId ]: ( state.messagesByConv[ params.conversationId ] ?? [] ).map( ( m ) =>
-            m.client_message_id === clientMessageId ? { ...m, delivery_state: 'failed' } : m
+            messageKey(m) === messageKey(optimistic) ? { ...m, delivery_state: 'failed' } : m
           ),
         },
       } ) );
@@ -374,21 +385,23 @@ export const useMessagingStore = create<MessagingState>( ( set, get ) => ( {
   },
 
   retryMessage: async ( userId, msg ) => {
+    const ownerEpoch = accountEpoch;
     set( ( state ) => ( {
       messagesByConv: {
         ...state.messagesByConv,
         [ msg.conversation_id ]: ( state.messagesByConv[ msg.conversation_id ] ?? [] ).map( ( m ) =>
-          m.client_message_id === msg.client_message_id ? { ...m, delivery_state: 'retrying' } : m
+          messageKey(m) === messageKey(msg) ? { ...m, delivery_state: 'retrying' } : m
         ),
       },
     } ) );
     try {
       const saved = await messagingRepository.submitMessage( userId, msg );
+      if (ownerEpoch !== accountEpoch) return;
       set( ( state ) => ( {
         messagesByConv: {
           ...state.messagesByConv,
           [ msg.conversation_id ]: ( state.messagesByConv[ msg.conversation_id ] ?? [] ).map( ( m ) =>
-            m.client_message_id === msg.client_message_id ? saved : m
+            messageKey(m) === messageKey(msg) ? saved : m
           ),
         },
       } ) );
@@ -398,39 +411,37 @@ export const useMessagingStore = create<MessagingState>( ( set, get ) => ( {
         msg.client_message_id,
         err instanceof Error ? err.message : 'Retry failed'
       );
+      if (ownerEpoch !== accountEpoch) return;
       set( ( state ) => ( {
         messagesByConv: {
           ...state.messagesByConv,
           [ msg.conversation_id ]: ( state.messagesByConv[ msg.conversation_id ] ?? [] ).map( ( m ) =>
-            m.client_message_id === msg.client_message_id ? { ...m, delivery_state: 'failed' } : m
+            messageKey(m) === messageKey(msg) ? { ...m, delivery_state: 'failed' } : m
           ),
         },
       } ) );
     }
   },
 
-  reconnectAndSync: async ( userId ) => {
-    if ( !isSupabaseConfigured || !isUuid( userId ) ) return;
-    await messagingRepository.retryPendingMessages( userId );
-    await get().loadInbox( userId, 'all', undefined, true );
-    const activeId = get().activeConversationId;
-    if ( activeId ) {
-      const res = await messagingRepository.fetchMessagesPage( { userId, conversationId: activeId, limit: 30 } );
-      set( ( state ) => ( {
-        messagesByConv: { ...state.messagesByConv, [ activeId ]: res.messages },
-      } ) );
-    }
+  reconnectAndSync: async (userId, force = true) => {
+    if (!isSupabaseConfigured || !isUuid(userId)) return;
+    const epoch = accountEpoch;
+    const sent = await messagingRepository.retryPendingMessages(userId);
+    if (epoch !== accountEpoch) return;
+    if (force || sent) invalidateCachePrefix(userId, 'inbox');
+    await get().loadInbox(userId);
+    if (epoch === accountEpoch && (force || sent)) await reconcileConversation?.();
   },
 
-  sendTypingSignal: ( conversationId, userId, displayName, showTyping ) => {
-    if ( !showTyping || !typingChannel ) return;
+  sendTypingSignal: ( _conversationId, userId, displayName, showTyping, active = true ) => {
+    if ( !showTyping || !typingChannel || get().activeConversationId !== _conversationId ) return;
     const now = Date.now();
-    if ( now - lastTypingBroadcastAt < 2000 ) return;
-    lastTypingBroadcastAt = now;
+    if ( active && now - lastTypingBroadcastAt < 1800 ) return;
+    lastTypingBroadcastAt = active ? now : 0;
     void typingChannel.send( {
       type: 'broadcast',
       event: 'typing',
-      payload: { userId, name: displayName, active: true },
+      payload: { userId, name: displayName, active },
     } );
   },
 
@@ -501,26 +512,27 @@ export const useMessagingStore = create<MessagingState>( ( set, get ) => ( {
     try {
       await messagingRepository.toggleReaction( messageId, userId, emoji, alreadyReacted );
     } catch {
-      const res = await messagingRepository.fetchMessagesPage( { userId, conversationId, limit: 30 } );
-      set( ( state ) => ( {
-        messagesByConv: { ...state.messagesByConv, [ conversationId ]: res.messages },
-      } ) );
+      if (get().activeConversationId === conversationId && get().subscribedUserId === userId) {
+        set(state => ({
+          messagesByConv: {
+            ...state.messagesByConv,
+            [conversationId]: (state.messagesByConv[conversationId] ?? []).map(m =>
+              m.id === messageId && target ? { ...m, reactions: target.reactions } : m),
+          },
+        }));
+      }
     }
   },
 
   reset: () => {
-    if ( releaseInboxChannel ) {
-      releaseInboxChannel();
-      releaseInboxChannel = null;
-    }
-    if ( releaseConvChannel ) {
-      releaseConvChannel();
-      releaseConvChannel = null;
-    }
-    if ( typingChannel ) {
-      void supabase.removeChannel( typingChannel ).catch( () => { } );
-      typingChannel = null;
-    }
+    accountEpoch++;
+    inboxSequence++;
+    inboxScope = '';
+    get().closeConversation();
+    clearTimeout(inboxTimer);
+    inboxTimer = undefined;
+    releaseInboxChannel?.();
+    releaseInboxChannel = null;
     set( {
       conversations: [],
       messagesByConv: {},

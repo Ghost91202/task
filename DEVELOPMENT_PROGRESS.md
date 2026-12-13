@@ -173,6 +173,14 @@
 - Decorative elements do not intercept touches and respond to reduced-motion settings.
 - Verified the mobile hero at 390×844 and exported Android/Web bundles successfully.
 
+## Performance duplicate-request pass (2026-12-13)
+
+- Stabilized `FeedView` loader callback dependencies so first-page updates do not recreate the loader/effect path.
+- Added inbox reconciliation in-flight reuse and a 30-second stale window in `messagingStore`, scoped by account, inbox filter and search.
+- Cleared inbox reconciliation state on account reset.
+- Verified 75/75 tests, 0 TypeScript errors, 0 Expo lint errors, and a successful Android Hermes export.
+- Live request tracing, Android startup/frame measurements and live Supabase load tests remain blocked by unavailable hardware/backend deployment access.
+
 ## Smart Notifications, Alarms, Focus World, Sage Flow & APK Compilation (2026-12-13)
 
 - **Realtime Crash Resolution (`services/supabase/roomRealtimeManager.ts`, `managedChannel.ts`, `realtimeSync.ts`, `stores/notificationStore.ts`, `FocusRoomPanel.tsx`, `LiveStudySession.tsx`, `app/planner/shared.tsx`)**: Added monotonic channel generations (`:g<seq>`), stale-callback suppression, bounded exponential backoff (`[1500, 4000, 8000]ms`), ref-stabilized `loadRooms`, and account-switch-only cleanup so `cannot add postgres_changes callbacks ... after subscribe()` cannot occur during reconnects, rapid navigation, or Strict Mode double mounts.
@@ -211,3 +219,20 @@
   - `EXPO_NO_TELEMETRY=1 npx expo export --platform android` (`2,312` modules) & `--platform web` (`1,906` modules, `9.6M` `dist/`): **passed**.
   - Mobile web inspection (`http://localhost:8084` across `320×640`, `360×780`, `390×844`, `412×915`, `430×932`): verified bottom tabs, Community header, Study Together (`+ Create room` / `Join with code` single-line, no error banner), Active Study Room (`/rooms/[id]`), Room Creation, Messages Inbox, Share Studio templates (`Study Streak` & `Room Invite`), Privacy & Safety, Notifications, and Engagement with **0 console errors** and **0 horizontal overflow**.
   - Not verified / Blocked: Native Kotlin compilation / Android device runtime (no JDK or `adb` device in environment) and live remote deployment of `20261213000500_messaging_social_upgrade.sql` + updated `send-push-notifications`.
+
+## Android Digital Wellbeing, Accessibility & Native App Blocker Fixes (2026-12-13)
+
+- **Native Android Configuration & Least-Privilege Service (`plugins/withDigitalWellbeing.js`, `android/app/src/main/AndroidManifest.xml`, `android/app/src/main/res/values/digital_wellbeing_strings.xml`, `android/app/src/main/res/xml/digital_wellbeing_accessibility_service.xml`)**:
+  - Fixed `plugins/withDigitalWellbeing.js` setting `android:exported="false"` on `FocusRestrictionAccessibilityService` (which broke EAS prebuild service binding) to `android:exported="true"` and `android:enabled="true"`, and synced `android/` manifest, `digital_wellbeing_strings.xml` (`7ask App Restrictions` branding), and `digital_wellbeing_accessibility_service.xml` (`typeWindowStateChanged`, `canRetrieveWindowContent="false"`, `flagDefault`).
+- **Native Restriction Engine, Performance & Lifecycle (`FocusRestrictionAccessibilityService.kt`, `DigitalWellbeingModule.kt`, `FocusBootReceiver.kt`, `modules/digital-wellbeing/index.ts`)**:
+  - Replaced per-event JSON parsing with an in-memory `CachedRules` snapshot invalidated via `OnSharedPreferenceChangeListener`, added 15s `UsageEvents` caching with midnight-rollover handling, and added 1,500ms per-package block debouncing to prevent redirect loops.
+  - Replaced stale `SharedPreferences` `accessibility_connected` boolean with live in-process `FocusRestrictionAccessibilityService.isServiceConnected` + exact `ComponentName` verification.
+  - Added Samsung One UI / essential system/emergency package exclusions (`ESSENTIAL_PACKAGES`), `getInstalledApps` icon disk caching (`cacheDir/app_icons/`), `getMostUsedApps(days)`, `setTemporaryException`, `emergencyExitFocus`, `consumePendingBlockedFeedback`, and `openSettingsWithFallbacks` for all Android settings intents.
+  - Updated `FocusBootReceiver.kt` to reconcile expired `strict_focus_until`, `detox_until`, `temporary_blocks_json`, and `temporary_exceptions_json` on boot, package replace, and time/timezone changes.
+- **Restricted-Settings Recovery, Permission Health UI, Onboarding & Blocking Feedback (`components/wellbeing/RestrictedSettingsSheet.tsx`, `components/wellbeing/BlockedFeedbackModal.tsx`, `components/wellbeing/WellbeingCenterPanel.tsx`, `app/_layout.tsx`, `app/(onboarding)/index.tsx`, `utils/digitalWellbeing.ts`)**:
+  - Added dedicated `RestrictedSettingsSheet` with the 9-step Samsung/Android manual recovery guide and 5 required actions (`Open App Info`, `Open Accessibility Settings`, `Check Permission Again`, `View/Hide Setup Instructions`, `Continue Without App Blocking`).
+  - Updated Permission Health UI with purpose descriptions and honest status derivation (`deriveDistractionShieldStatus`), app icon rendering, real usage-unavailable vs 0m states, 5-step Digital Wellbeing onboarding, and Midnight Sage `BlockedFeedbackModal` with `Return to Focus`, `Allow 5 min exception`, and `End active Focus / Detox`.
+- **Verification (2026-12-13)**:
+  - `npm run test`: **81 / 81 passing** (added `tests/digitalWellbeing.test.mjs` covering permission status, essential package exclusions, temporary exceptions, consent revocation, overnight schedule rollover, and overlapping rules).
+  - `npx tsc --noEmit`: **0 errors**; `EXPO_NO_TELEMETRY=1 npx expo lint` on all modified Wellbeing/Plugin/Layout/Onboarding files: **0 errors, 0 warnings**; `EXPO_NO_TELEMETRY=1 npx expo export --platform android`: **passed** (`2,340` modules).
+  - **Not verified**: Physical Samsung Android device runtime, Kotlin compilation (no local JDK/`adb`), and EAS cloud APK rebuild.

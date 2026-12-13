@@ -75,8 +75,20 @@ export async function getDb(): Promise<SQLite.SQLiteDatabase> {
   if ( !dbPromise ) {
     dbPromise = ( async () => {
       const open = () => SQLite.openDatabaseAsync( 'focus_minimalist.db' );
-      const db = Platform.OS === 'web' ? await openPersistentWebDatabase( open ) : await open();
-      await initTables( db );
+      const db = Platform.OS === 'web'
+        ? await openPersistentWebDatabase(
+          open,
+          initTables,
+          async database => {
+            if ( dbInstance === database ) {
+              dbInstance = null;
+              dbPromise = null;
+            }
+            await database.closeAsync();
+          }
+        )
+        : await open();
+      if ( Platform.OS !== 'web' ) await initTables( db );
       dbInstance = db;
       return db;
     } )().catch( ( error: unknown ) => {

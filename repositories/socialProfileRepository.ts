@@ -210,6 +210,7 @@ export const socialProfileRepository = {
       .from( 'user_privacy_settings' )
       .upsert( { ...data.privacy, user_id: userId, updated_at: new Date().toISOString() }, { onConflict: 'user_id' } );
     if ( privError ) throw new Error( privError.message );
+    invalidateCachePrefix( userId, 'own_profile' );
     invalidateCachePrefix( userId, 'public_profile' );
   },
 
@@ -269,22 +270,37 @@ export const socialProfileRepository = {
       invalidateCachePrefix( actorId, 'connections' );
       invalidateCachePrefix( actorId, 'public_profile' );
       invalidateCachePrefix( actorId, 'feed' );
+      invalidateCachePrefix( actorId, 'stories' );
+      invalidateCachePrefix( actorId, 'inbox' );
+      invalidateCachePrefix(actorId, 'comments:');
     }
   },
 
   async unblockUser( userId: string, targetId: string ): Promise<void> {
     const { error } = await supabase.from( 'user_blocks' ).delete().eq( 'blocker_id', userId ).eq( 'blocked_id', targetId );
     if ( error ) throw new Error( error.message );
+    invalidateCachePrefix(userId, 'stories');
+    invalidateCachePrefix(userId, 'feed');
+    invalidateCachePrefix(userId, 'connections');
+    invalidateCachePrefix(userId, 'public_profile');
   },
 
   async muteUser( userId: string, targetId: string ): Promise<void> {
     const { error } = await supabase.from( 'user_mutes' ).upsert( { muter_id: userId, muted_id: targetId } );
     if ( error ) throw new Error( error.message );
+    invalidateCachePrefix(userId, 'stories');
+    invalidateCachePrefix(userId, 'feed');
+    invalidateCachePrefix(userId, 'connections');
+    invalidateCachePrefix(userId, 'public_profile');
   },
 
   async unmuteUser( userId: string, targetId: string ): Promise<void> {
     const { error } = await supabase.from( 'user_mutes' ).delete().eq( 'muter_id', userId ).eq( 'muted_id', targetId );
     if ( error ) throw new Error( error.message );
+    invalidateCachePrefix(userId, 'stories');
+    invalidateCachePrefix(userId, 'feed');
+    invalidateCachePrefix(userId, 'connections');
+    invalidateCachePrefix(userId, 'public_profile');
   },
 
   async getConnectionsOverview( userId: string, force = false ): Promise<{

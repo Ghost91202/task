@@ -134,7 +134,7 @@ export default function PublicProfileScreen() {
     if ( !profile ) return;
     setBlockDialogVisible( false );
     try {
-      await socialProfileRepository.blockUser( profile.id );
+      await socialProfileRepository.blockUser( profile.id, user?.id );
       useToastStore.getState().show( 'User blocked. All connections removed.', 'info' );
       router.back();
     } catch ( error ) {

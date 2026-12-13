@@ -9,8 +9,7 @@ const {
 
 const SERVICE_NAME =
   "expo.modules.digitalwellbeing.FocusRestrictionAccessibilityService";
-const BOOT_RECEIVER_NAME =
-  "expo.modules.digitalwellbeing.FocusBootReceiver";
+const BOOT_RECEIVER_NAME = "expo.modules.digitalwellbeing.FocusBootReceiver";
 const WIDGET_PROVIDERS = [
   {
     name: "expo.modules.digitalwellbeing.QuickFocusWidgetProvider",
@@ -40,7 +39,6 @@ function withDigitalWellbeing(config) {
     const application =
       AndroidConfig.Manifest.getMainApplicationOrThrow(manifest);
     const queries = manifest.manifest.queries ?? [];
-    const permissions = manifest.manifest["uses-permission"] ?? [];
 
     const hasLauncherQuery = queries.some((query) =>
       (query.intent ?? []).some(
@@ -97,9 +95,19 @@ function withDigitalWellbeing(config) {
           "intent-filter": [
             {
               action: [
-                { $: { "android:name": "android.intent.action.BOOT_COMPLETED" } },
-                { $: { "android:name": "android.intent.action.MY_PACKAGE_REPLACED" } },
-                { $: { "android:name": "android.intent.action.TIMEZONE_CHANGED" } },
+                {
+                  $: { "android:name": "android.intent.action.BOOT_COMPLETED" },
+                },
+                {
+                  $: {
+                    "android:name": "android.intent.action.MY_PACKAGE_REPLACED",
+                  },
+                },
+                {
+                  $: {
+                    "android:name": "android.intent.action.TIMEZONE_CHANGED",
+                  },
+                },
                 { $: { "android:name": "android.intent.action.TIME_SET" } },
               ],
             },
@@ -122,7 +130,12 @@ function withDigitalWellbeing(config) {
             "intent-filter": [
               {
                 action: [
-                  { $: { "android:name": "android.appwidget.action.APPWIDGET_UPDATE" } },
+                  {
+                    $: {
+                      "android:name":
+                        "android.appwidget.action.APPWIDGET_UPDATE",
+                    },
+                  },
                 ],
               },
             ],
@@ -151,6 +164,7 @@ function withDigitalWellbeing(config) {
             "android:label": "@string/digital_wellbeing_accessibility_label",
             "android:permission":
               "android.permission.BIND_ACCESSIBILITY_SERVICE",
+            "android:enabled": "true",
             "android:exported": "true",
           },
           "intent-filter": [
@@ -181,7 +195,9 @@ function withDigitalWellbeing(config) {
     const activities = application.activity ?? [];
     const mainActivity = activities.find((act) =>
       (act["intent-filter"] ?? []).some((filter) =>
-        (filter.action ?? []).some((a) => a.$["android:name"] === "android.intent.action.MAIN"),
+        (filter.action ?? []).some(
+          (a) => a.$["android:name"] === "android.intent.action.MAIN",
+        ),
       ),
     );
     if (mainActivity) {
@@ -253,6 +269,7 @@ function withDigitalWellbeing(config) {
           '    android:accessibilityFeedbackType="feedbackGeneric"\n' +
           '    android:notificationTimeout="100"\n' +
           '    android:canRetrieveWindowContent="false"\n' +
+          '    android:accessibilityFlags="flagDefault"\n' +
           '    android:description="@string/digital_wellbeing_accessibility_description" />\n',
       );
 
@@ -264,8 +281,8 @@ function withDigitalWellbeing(config) {
         stringsPath,
         '<?xml version="1.0" encoding="utf-8"?>\n' +
           "<resources>\n" +
-          '    <string name="digital_wellbeing_accessibility_label">Focus app restrictions</string>\n' +
-          '    <string name="digital_wellbeing_accessibility_description">Redirects away from apps you selected while your focus restrictions are active. It reads only the foreground app package name and does not retrieve screen content.</string>\n' +
+          '    <string name="digital_wellbeing_accessibility_label">7ask App Restrictions</string>\n' +
+          '    <string name="digital_wellbeing_accessibility_description">Lets 7ask identify the foreground app and redirect away from apps you selected while your focus restrictions are active. It only receives window-state changes and foreground package names; it does not retrieve screen text or private app content.</string>\n' +
           '    <string name="shortcut_start_focus">Start Focus</string>\n' +
           '    <string name="shortcut_quick_capture">Quick Capture</string>\n' +
           '    <string name="shortcut_add_task">Add Task</string>\n' +
@@ -288,7 +305,7 @@ function withDigitalWellbeing(config) {
           '    android:gravity="center_vertical"\n' +
           '    android:padding="14dp"\n' +
           '    android:background="#14252D">\n' +
-          '    <TextView\n' +
+          "    <TextView\n" +
           '        android:id="@+id/widget_title"\n' +
           '        android:layout_width="wrap_content"\n' +
           '        android:layout_height="wrap_content"\n' +
@@ -296,7 +313,7 @@ function withDigitalWellbeing(config) {
           '        android:textSize="11sp"\n' +
           '        android:textStyle="bold"\n' +
           '        android:letterSpacing="0.08" />\n' +
-          '    <TextView\n' +
+          "    <TextView\n" +
           '        android:id="@+id/widget_primary"\n' +
           '        android:layout_width="wrap_content"\n' +
           '        android:layout_height="wrap_content"\n' +
@@ -306,7 +323,7 @@ function withDigitalWellbeing(config) {
           '        android:textStyle="bold"\n' +
           '        android:maxLines="1"\n' +
           '        android:ellipsize="end" />\n' +
-          '    <TextView\n' +
+          "    <TextView\n" +
           '        android:id="@+id/widget_secondary"\n' +
           '        android:layout_width="wrap_content"\n' +
           '        android:layout_height="wrap_content"\n' +

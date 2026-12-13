@@ -197,7 +197,7 @@ async function syncTableFromCloud<T extends { id: string; updated_at?: string | 
     if (
       localRow?.updated_at &&
       row.updated_at &&
-      Date.parse( localRow.updated_at ) > Date.parse( row.updated_at )
+      ( localRow.updated_at === row.updated_at || Date.parse( localRow.updated_at ) > Date.parse( row.updated_at ) )
     ) {
       merged.set( row.id, localRow );
       continue;
@@ -231,13 +231,13 @@ async function loadCloudRows<T extends { id: string }>(
     return localRows;
   }
 
-  const { data } = await fetchWithCache( {
+  const { data, fromCache } = await fetchWithCache( {
     userId,
     namespace: `learn_sync:${ table }`,
     staleTimeMs: LEARNING_CLOUD_COOLDOWN_MS,
     fetcher: () => syncTableFromCloud( table, userId, localRows ),
   } );
-  return data;
+  return fromCache ? localRows : data;
 }
 
 export const learningRepository = {
@@ -281,7 +281,10 @@ export const learningRepository = {
   },
 
   async getTodayRecommendation( userId: string, now = new Date() ): Promise<StudyTask | null> {
-    const tasks = await this.getTasks( userId );
+    return this.recommendTask( await this.getTasks( userId ), now );
+  },
+
+  recommendTask( tasks: StudyTask[], now = new Date() ): StudyTask | null {
     const nowTime = now.getTime();
     return tasks
       .filter( ( task ) => !task.completed_at )

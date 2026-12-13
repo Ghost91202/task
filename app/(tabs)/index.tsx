@@ -1,3 +1,5 @@
+import { useLocalRefresh } from '../../components/useLocalRefresh';
+import { useShallow } from 'zustand/react/shallow';
 import { AppText as Text } from '../../components/ui/AppText';
 import { Alert } from '../../utils/appAlert';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
@@ -10,7 +12,7 @@ import {
 } from 'react-native';
 import { connectivityService } from '../../services/sync/connectivityService';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { useAuthStore } from '../../stores/authStore';
@@ -55,7 +57,11 @@ export default function HomeDashboard() {
     pinnedSubjectIds,
   } = useSettingsStore();
   const { subjects, loadSubjects } = useSubjectStore();
-  const { status, mode, durationSeconds, remainingSeconds, selectedSubjectId, selectSubject, startTimer } = useTimerStore();
+  const { status, mode, durationSeconds, remainingSeconds, selectedSubjectId, selectSubject, startTimer } = useTimerStore( useShallow( s => ( {
+    status: s.status, mode: s.mode, durationSeconds: s.durationSeconds,
+    remainingSeconds: Math.ceil( s.remainingSeconds / 60 ) * 60,
+    selectedSubjectId: s.selectedSubjectId, selectSubject: s.selectSubject, startTimer: s.startTimer,
+  } ) ) );
 
   const [ refreshing, setRefreshing ] = useState( false );
   const [ completingTaskId, setCompletingTaskId ] = useState<string | null>( null );
@@ -90,7 +96,7 @@ export default function HomeDashboard() {
     onTaskToggled,
   } = useStudyStore();
 
-  const lastRefreshRef = React.useRef<number>( 0 );
+  const firstFocus = React.useRef( true );
   useEffect( () => {
     connectivityService.init();
     return connectivityService.subscribe( ( isOnline ) => {
@@ -141,7 +147,7 @@ export default function HomeDashboard() {
   }, [ userId, dailyGoalMinutes ] );
 
   useEffect( () => {
-    lastRefreshRef.current = Date.now();
+    firstFocus.current = true;
     void init( userId, dailyGoalMinutes );
     void loadSubjects( userId );
     const id = setTimeout( () => {
@@ -151,15 +157,14 @@ export default function HomeDashboard() {
     return () => clearTimeout( id );
   }, [ init, loadSubjects, loadHabitsAndTasks, userId, dailyGoalMinutes, isGuest, user?.id, refreshNotifications ] );
 
-  useFocusEffect(
-    useCallback( () => {
-      const now = Date.now();
-      if ( now - lastRefreshRef.current < 1500 ) return;
-      lastRefreshRef.current = now;
-      void refreshDashboard( userId, dailyGoalMinutes );
-      void loadHabitsAndTasks();
-    }, [ refreshDashboard, loadHabitsAndTasks, userId, dailyGoalMinutes ] )
-  );
+  useLocalRefresh( userId, useCallback( async () => {
+    // Mount already starts both reads.
+    if ( firstFocus.current ) {
+      firstFocus.current = false;
+      return;
+    }
+    await Promise.all( [ refreshDashboard( userId, dailyGoalMinutes ), loadHabitsAndTasks() ] );
+  }, [ refreshDashboard, loadHabitsAndTasks, userId, dailyGoalMinutes ] ) );
 
   const onRefresh = async () => {
     setRefreshing( true );

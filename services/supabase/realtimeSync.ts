@@ -50,8 +50,7 @@ async function applyLearningRealtimeChange(
       await cacheRemoteLearningRow( table, rowNew );
     }
   }
-  invalidateCachePrefix( `learn_sync:${ table }`, userId );
-  void useStudyStore.getState().refreshDashboard( userId );
+  invalidateCachePrefix( userId, `learn_sync:${ table }` );
 }
 
 class RealtimeSyncManager {
@@ -68,6 +67,16 @@ class RealtimeSyncManager {
 
     const channelName = `study_user_changes_${ userId }_g${ this.seq++ }`;
     const channel = supabase.channel( channelName );
+
+    let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+    let disposed = false;
+    const scheduleRefresh = () => {
+      if (disposed || refreshTimer) return;
+      refreshTimer = setTimeout(() => {
+        refreshTimer = undefined;
+        void useStudyStore.getState().refreshDashboard(userId);
+      }, 120);
+    };
 
     const learningTables: RealtimeLearningTable[] = [
       'study_plans',
@@ -95,7 +104,7 @@ class RealtimeSyncManager {
             } else if ( payload.eventType === 'DELETE' && sessionOld?.id ) {
               await deleteLocalSession( userId, sessionOld.id );
             }
-            void useStudyStore.getState().refreshDashboard( userId );
+            scheduleRefresh();
           } catch ( err ) {
             console.warn( '[RealtimeSync] Could not apply session update:', err );
           }
@@ -109,7 +118,7 @@ class RealtimeSyncManager {
             if ( payload.eventType === 'INSERT' || payload.eventType === 'UPDATE' ) {
               await insertLocalSubject( payload.new as Subject );
             }
-            void useStudyStore.getState().refreshDashboard( userId );
+            scheduleRefresh();
           } catch ( err ) {
             console.warn( '[RealtimeSync] Could not apply subject update:', err );
           }
@@ -123,6 +132,7 @@ class RealtimeSyncManager {
         async ( payload ) => {
           try {
             await applyLearningRealtimeChange( table, userId, payload as RealtimePostgresChangesPayload<Record<string, unknown>> );
+            scheduleRefresh();
           } catch ( err ) {
             console.warn( `[RealtimeSync] Could not apply ${ table } update:`, err );
           }
@@ -131,14 +141,14 @@ class RealtimeSyncManager {
     }
 
     channel.subscribe( ( status ) => {
-      if ( status === 'SUBSCRIBED' ) {
-        console.log( `[RealtimeSync] Subscribed to cloud changes for user ${ userId }` );
-      } else if ( status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' ) {
+      if ( status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' ) {
         console.warn( `[RealtimeSync] Channel status: ${ status }` );
       }
     } );
 
     this.releaseSubscription = () => {
+      disposed = true;
+      clearTimeout(refreshTimer);
       void supabase.removeChannel( channel ).catch( () => { } );
     };
   }

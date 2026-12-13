@@ -1,3 +1,5 @@
+import { readPage } from '../services/supabase/pageRpc';
+import { cursorFor, pageBoundary } from '../utils/pageCursor';
 import * as Crypto from 'expo-crypto';
 import { isSupabaseConfigured, supabase } from '../services/supabase/client';
 import { fetchWithCache, invalidateCachePrefix } from '../utils/queryCache';
@@ -40,18 +42,15 @@ export const communityRepository = {
     force?: boolean;
   } ): Promise<{ posts: SocialPost[]; nextCursor: string | null }> {
     if ( !isSupabaseConfigured ) return { posts: [], nextCursor: null };
-    if ( !params.cursor ) {
-      const { data } = await fetchWithCache( {
+    const { data } = await fetchWithCache( {
         userId: params.userId,
         namespace: 'feed',
-        paramsKey: `${ params.filter }:${ params.groupId || 'all' }:${ params.limit ?? 15 }`,
+        paramsKey: `${ params.filter }:${ params.groupId || 'all' }:${ params.limit ?? 15 }:${ params.cursor ?? '' }`,
         staleTimeMs: 60_000,
         force: params.force,
         fetcher: () => this._fetchFeedPage( params ),
       } );
-      return data;
-    }
-    return this._fetchFeedPage( params );
+    return data;
   },
 
   async _fetchFeedPage( params: {
@@ -61,18 +60,26 @@ export const communityRepository = {
     cursor?: string | null;
     limit?: number;
   } ): Promise<{ posts: SocialPost[]; nextCursor: string | null }> {
-    const limit = params.limit ?? 15;
+    const limit = Math.min(50, Math.max(1, params.limit ?? 15));
+    const { time, id } = pageBoundary(params.cursor);
+    const page = await readPage<SocialPost[]>('get_feed_page', {
+      p_filter: params.filter, p_group_id: params.groupId ?? null,
+      p_before: time, p_id: id, p_limit: limit,
+    });
+    if (page) {
+      return { posts: page, nextCursor: page.length === limit ? cursorFor(page[page.length - 1]) : null };
+    }
 
     let query = supabase
       .from( 'posts' )
       .select( '*' )
       .eq( 'is_hidden', false )
       .order( 'created_at', { ascending: false } )
+      .order( 'id', { ascending: true } )
       .limit( limit );
 
-    if ( params.cursor ) {
-      query = query.lt( 'created_at', params.cursor );
-    }
+    if (time && id) query = query.or(`created_at.lt.${time},and(created_at.eq.${time},id.gt.${id})`);
+    else if (time) query = query.lt('created_at', time);
 
     if ( params.filter === 'group' && params.groupId ) {
       query = query.eq( 'group_id', params.groupId );
@@ -128,6 +135,7 @@ export const communityRepository = {
         .order( 'created_at', { ascending: false } )
         .limit( Math.min( 30, postIds.length * 2 ) ),
     ] );
+    if (mutesRes.error || hiddenRes.error) throw new Error('Feed preferences unavailable.');
     const mutedIds = new Set( ( mutesRes.data ?? [] ).map( ( m: { muted_id: string } ) => m.muted_id ) );
     const hiddenIds = new Set( ( hiddenRes.data ?? [] ).map( ( h: { post_id: string } ) => h.post_id ) );
     const likedIds = new Set( ( likesRes.data ?? [] ).map( ( l: { post_id: string } ) => l.post_id ) );
@@ -215,7 +223,7 @@ export const communityRepository = {
 
     return {
       posts: visible,
-      nextCursor: rows.length === limit ? rows[ rows.length - 1 ].created_at : null,
+      nextCursor: rows.length === limit ? cursorFor(rows[ rows.length - 1 ]) : null,
     };
   },
 
@@ -336,12 +344,23 @@ export const communityRepository = {
   },
 
   async getComments( postId: string, viewerId?: string, sort: 'latest' | 'oldest' | 'top' = 'oldest', limit = 40, offset = 0 ): Promise<PostComment[]> {
-    if ( !isSupabaseConfigured ) return [];
+    if (!isSupabaseConfigured) return [];
+    const fetcher = () => this.fetchCommentPage(postId, viewerId, sort, limit, offset);
+    if (!viewerId) return fetcher();
+    const { data } = await fetchWithCache({
+      userId: viewerId, namespace: `comments:${postId}`, paramsKey: `${sort}:${limit}:${offset}`,
+      staleTimeMs: 20_000, fetcher,
+    });
+    return data;
+  },
+
+  async fetchCommentPage(postId: string, viewerId: string | undefined, sort: string, limit: number, offset: number): Promise<PostComment[]> {
     const { data, error } = await supabase
       .from( 'post_comments' )
       .select( '*' )
       .eq( 'post_id', postId )
       .order( 'created_at', { ascending: sort !== 'latest' } )
+      .order('id', { ascending: sort !== 'latest' })
       .range( offset, offset + limit - 1 );
     if ( error ) throw new Error( error.message );
     const list = ( data ?? [] ) as PostComment[];
@@ -408,6 +427,7 @@ export const communityRepository = {
         .upsert( { comment_id: commentId, user_id: userId, emoji } );
       if ( error ) throw new Error( error.message );
     }
+    invalidateCachePrefix(userId, 'comments:');
   },
 
   async editComment( commentId: string, userId: string, content: string ): Promise<void> {
@@ -417,6 +437,8 @@ export const communityRepository = {
       .eq( 'id', commentId )
       .eq( 'user_id', userId );
     if ( error ) throw new Error( error.message );
+    invalidateCachePrefix(userId, 'comments:');
+    invalidateCachePrefix(userId, 'feed');
   },
 
   async deleteComment( commentId: string, userId: string ): Promise<void> {
@@ -426,6 +448,8 @@ export const communityRepository = {
       .eq( 'id', commentId )
       .eq( 'user_id', userId );
     if ( error ) throw new Error( error.message );
+    invalidateCachePrefix(userId, 'comments:');
+    invalidateCachePrefix(userId, 'feed');
   },
 
   async addComment( postId: string, userId: string, content: string, parentCommentId?: string | null ): Promise<PostComment> {
@@ -440,6 +464,8 @@ export const communityRepository = {
       .select( '*' )
       .single();
     if ( error ) throw new Error( error.message );
+    invalidateCachePrefix(userId, `comments:${postId}`);
+    invalidateCachePrefix(userId, 'feed');
     return data as PostComment;
   },
 

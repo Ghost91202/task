@@ -1,3 +1,4 @@
+import { fetchWithCache } from '../utils/queryCache';
 import { isSupabaseConfigured, supabase } from '../services/supabase/client';
 import { isPublicSchemaMissing, reportPublicSchemaError } from '../services/supabase/schemaStatus';
 import * as Crypto from 'expo-crypto';
@@ -22,17 +23,24 @@ import type { FocusInterruption, FocusSession } from '../types';
 export const sessionRepository = {
   async getAll( userId: string, forceCloudSync: boolean = false ): Promise<FocusSession[]> {
     const local = await getLocalSessions( userId );
-    // Local-first: If local sessions exist and no forced cloud sync is requested, return immediately
-    if ( local.length > 0 && !forceCloudSync ) {
-      // Trigger background reconciliation without blocking UI
-      if ( isSupabaseConfigured && isUuid( userId ) && !isPublicSchemaMissing() ) {
-        void this.fetchAndCacheRemote( userId ).catch( () => {} );
-      }
-      return local;
-    }
-
     if ( isSupabaseConfigured && isUuid( userId ) && !isPublicSchemaMissing() ) {
-      const remote = await this.fetchAndCacheRemote( userId );
+      const reconcile = fetchWithCache( {
+        userId, namespace: 'sync_sessions', staleTimeMs: 60000, force: forceCloudSync,
+        fetcher: async () => {
+          const rows = await this.fetchAndCacheRemote( userId );
+          if ( !rows ) throw new Error( 'Session reconciliation unavailable.' );
+          // Keep only a freshness marker for background reads. SQLite owns the rows.
+          return forceCloudSync ? rows : null;
+        },
+      } );
+      if ( local.length && !forceCloudSync ) {
+        void reconcile.catch( () => {} );
+        return local;
+      }
+      const result = await reconcile.catch( () => null );
+      if ( !result || result.fromCache ) return local;
+      if ( !result.data ) return getLocalSessions( userId );
+      const remote = result.data;
       if ( remote ) {
         const merged = new Map( remote.map( ( session ) => [ session.id, session ] ) );
         const unsynced = await getUnsyncedLocalSessions( userId );
@@ -71,7 +79,9 @@ export const sessionRepository = {
         if ( data.length < pageSize ) break;
       }
 
+      const pending = new Set( ( await getQueuedRecordActions( 'focus_sessions', userId ) ).map( q => q.recordId ) );
       for ( const row of sessions ) {
+        if ( pending.has( row.id ) ) continue;
         await insertLocalSession( row as FocusSession, true );
       }
       return sessions;

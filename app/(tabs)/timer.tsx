@@ -1,3 +1,4 @@
+import { useLocalRefresh } from '../../components/useLocalRefresh';
 import { AppText as Text } from '../../components/ui/AppText';
 import { SegmentedControl } from '../../components/ui/SegmentedControl';
 import { Alert } from '../../utils/appAlert';
@@ -14,7 +15,7 @@ import {
   Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '../../stores/authStore';
 import { useSettingsStore } from '../../stores/settingsStore';
@@ -38,7 +39,12 @@ import { FOCUS_MODES, BREAK_DURATION_OPTIONS, SOUND_TRACKS } from '../../constan
 import type { FocusMode, StudyTask } from '../../types';
 import { Typography } from '../../theme/typography';
 import { BorderRadius, Spacing, TouchTarget } from '../../theme/spacing';
-import { isDigitalWellbeingModuleAvailable } from '../../modules/digital-wellbeing';
+import {
+  getPermissionHealth,
+  isDigitalWellbeingModuleAvailable,
+  openAccessibilitySettings,
+  setAccessibilityConsent,
+} from '../../modules/digital-wellbeing';
 import { isSupabaseConfigured, supabase } from '../../services/supabase/client';
 import { isUuid } from '../../utils/idUtils';
 
@@ -123,6 +129,41 @@ export default function FocusTimerScreen() {
   const availableTasks = studyTasks.filter( ( task ) => !task.completed_at );
   const selectedTask = studyTasks.find( ( task ) => task.id === selectedTaskId );
   const isFullscreenImmersive = timerAppearance === 'fullscreen' && ( status === 'running' || status === 'break' );
+
+  const handleStrictFocusToggle = async ( enabled: boolean ) => {
+    if ( !enabled ) {
+      await setStrictFocusEnabled( false );
+      return;
+    }
+
+    if ( Platform.OS === 'android' ) {
+      try {
+        const health = await getPermissionHealth();
+        if ( !health.accessibilityEnabled ) {
+          Alert.alert(
+            'Accessibility access required',
+            'To block selected apps during focus, enable 7ask under Accessibility settings. If Android restricts this sideloaded app, open 7ask App info, allow restricted settings, then enable the service.',
+            [
+              { text: 'Not now', style: 'cancel' },
+              {
+                text: 'Open settings',
+                onPress: () => {
+                  setAccessibilityConsent( true );
+                  openAccessibilitySettings();
+                },
+              },
+            ]
+          );
+          return;
+        }
+      } catch {
+        Alert.alert( 'Could not check permissions', 'Open Digital Wellbeing in Settings and refresh the permission status.' );
+        return;
+      }
+    }
+
+    await setStrictFocusEnabled( true );
+  };
   const isStopwatch = mode === 'stopwatch' && !isBreak;
 
   useEffect( () => {
@@ -157,21 +198,20 @@ export default function FocusTimerScreen() {
     };
   }, [ activeView, isConnected, selectedSubject?.name, status, studyEnvironment, userId ] );
 
-  const bgOverride = (() => {
+  const bgOverride = ( () => {
     if ( focusBackground === 'sage_mist' ) return resolvedTheme === 'dark' ? '#11221D' : '#ECF4F0';
     if ( focusBackground === 'deep_calm' ) return resolvedTheme === 'dark' ? '#0C1724' : '#EBF1F8';
     if ( focusBackground === 'warm_paper' ) return resolvedTheme === 'dark' ? '#1E1813' : '#F6F1EA';
     return colors.background;
-  })();
+  } )();
 
-  useFocusEffect( useCallback( () => {
-    let active = true;
-    Promise.all( [
+  useLocalRefresh( userId, useCallback( async ( isCurrent: () => boolean ) => {
+    await Promise.all( [
       learningRepository.getTasks( userId ),
       sessionRepository.getAll( userId ),
       learningRepository.getExams( userId ),
     ] ).then( ( [ loadedTasks, loadedSessions, loadedExams ] ) => {
-      if ( !active ) return;
+      if ( !isCurrent() ) return;
       setStudyTasks( loadedTasks );
       setTaskLoadError( null );
       const rec = buildFocusRecommendation( {
@@ -186,11 +226,8 @@ export default function FocusTimerScreen() {
       } );
     } ).catch( ( error: unknown ) => {
       console.error( '[Timer] Could not load planner tasks:', error );
-      if ( active ) setTaskLoadError( 'Could not load study tasks.' );
+      if ( isCurrent() ) setTaskLoadError( 'Could not load study tasks.' );
     } );
-    return () => {
-      active = false;
-    };
   }, [ subjects, userId ] ) );
 
   const handleModeChange = ( newMode: FocusMode ) => {
@@ -637,7 +674,7 @@ export default function FocusTimerScreen() {
               </View>
               <Switch
                 value={strictFocusEnabled}
-                onValueChange={( enabled ) => { void setStrictFocusEnabled( enabled ); }}
+                onValueChange={( enabled ) => { void handleStrictFocusToggle( enabled ); }}
                 disabled={status !== 'idle' || !isDigitalWellbeingModuleAvailable}
                 trackColor={{ false: colors.surfaceSecondary, true: colors.accent }}
                 accessibilityLabel="Strict protection"

@@ -190,3 +190,39 @@ test("restriction schedules activate only during configured windows and usage li
     reached: true,
   });
 });
+
+test("overnight restriction schedules roll across midnight and disabled rules stay inactive", () => {
+  const overnight = {
+    id: "overnight-block",
+    user_id: "user-1",
+    name: "Overnight Focus",
+    start_time: "22:00",
+    end_time: "02:00",
+    days: [0, 1],
+    package_names: ["com.instagram.android"],
+    enabled: true,
+    timezone: "UTC",
+    created_at: "2025-01-01T00:00:00.000Z",
+    updated_at: "2025-01-01T00:00:00.000Z",
+  };
+
+  assert.equal(
+    isRestrictionActiveAt(overnight, new Date("2025-01-05T23:30:00.000Z")),
+    true,
+  );
+  assert.equal(
+    isRestrictionActiveAt(overnight, new Date("2025-01-06T01:30:00.000Z")),
+    true,
+  );
+  assert.equal(
+    isRestrictionActiveAt(overnight, new Date("2025-01-06T10:30:00.000Z")),
+    false,
+  );
+  assert.equal(
+    isRestrictionActiveAt(
+      { ...overnight, enabled: false },
+      new Date("2025-01-05T23:30:00.000Z"),
+    ),
+    false,
+  );
+});

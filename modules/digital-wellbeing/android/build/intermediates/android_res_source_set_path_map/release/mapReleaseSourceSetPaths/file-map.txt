@@ -1,0 +1,9 @@
+expo.modules.digitalwellbeing.digital-wellbeing-pngs-0 /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/build/generated/res/pngs/release
+expo.modules.digitalwellbeing.digital-wellbeing-updated_navigation_xml-1 /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/build/generated/updated_navigation_xml/release
+expo.modules.digitalwellbeing.digital-wellbeing-mergeReleaseResources-2 /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/build/intermediates/incremental/release/mergeReleaseResources/merged.dir
+expo.modules.digitalwellbeing.digital-wellbeing-mergeReleaseResources-3 /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/build/intermediates/incremental/release/mergeReleaseResources/stripped.dir
+expo.modules.digitalwellbeing.digital-wellbeing-release-4 /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/build/intermediates/merged_res/release/mergeReleaseResources
+expo.modules.digitalwellbeing.digital-wellbeing-release-5 /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/build/intermediates/packaged_res/release/packageReleaseResources
+expo.modules.digitalwellbeing.digital-wellbeing-main-6 /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/res
+expo.modules.digitalwellbeing.digital-wellbeing-release-7 /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/release/res
+gradleHome-0 /Users/zarvis/.gradle

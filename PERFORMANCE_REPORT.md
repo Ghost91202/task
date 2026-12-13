@@ -3,6 +3,7 @@
 **Updated:** 2026-12-13
 
 ## Query, Realtime & State Performance
+
 - **SWR & Per-Account Memory Cache (`utils/queryCache.ts`)**:
   - `fetchWithCache`, `invalidateCachePrefix`, and `clearAccountCache` (called automatically on `signOut` in `stores/authStore.ts`) isolate account state, deduplicate concurrent requests, and eliminate unnecessary full reloads on tab navigation.
   - Applied SWR TTLs across repositories and screens: Feed (`60s`), Notifications (`30s`), Focus World (`25s`), Leaderboard (`120s`), Editable Profile (`5m`), Connections Overview (`120s` in `app/(tabs)/profile.tsx`), Study Buddy discovery, plus `1500ms` focus-refresh guards on Home and Profile.
@@ -17,6 +18,7 @@
   - Bounded local trigger horizon (`maxOccurrences = 24`, `horizonDays = 60`) replaces background JS polling loops with OS-scheduled triggers synced to SQLite.
 
 ## Rendering, Asset & Bundle Measurements (Verified 2026-12-13)
+
 - **Asset Optimization (`assets/`)**:
   - Resized `assets/icon.png` (`1.2 MB`, `1024×1024`), `assets/favicon.png` (`4.3 KB`), and 6 bundled `24 KB` `.wav` ambient audio loops (`assets/audio/*.wav`).
   - Lightweight SVG vector geometry for `FlowCard` (`Wave`, `Orbit`, `Contour`, `Horizon`, `Aurora`), `FocusWorldGlobe`, `FocusWorldMap`, and Share Studio (`utils/shareCardSvg.ts` — pure SVG string generation without heavyweight canvas/emoji asset bundles).
@@ -29,5 +31,30 @@
   - Web production export (`EXPO_NO_TELEMETRY=1 npx expo export --platform web`): **`1,906` modules**, **`9.6 MB` total `dist/`** (entry JS `4.8 MB`).
   - Earlier Android `arm64-v8a` release APK (`./gradlew assembleRelease`, prior to Share Studio Kotlin helpers): `22 MB` in `5m 35s` (requires JDK locally to recompile after Kotlin Share Studio additions).
 
+## 2026-12-13 Cache & Duplicate-Request Corrections
+
+- **Feed callback stabilization (`components/community/FeedView.tsx`)**: Removed `posts.length` from the feed loader callback dependency. This prevents a new loader identity and effect resubmission whenever the first page changes state while still preserving the existing cursor pagination and 60-second repository cache.
+- **Messaging inbox reconciliation guard (`stores/messagingStore.ts`)**: Added an account/filter/search-scoped in-flight promise and a 30-second stale window. Concurrent tab/community callers now await or reuse the same reconciliation; forced reconnect and refresh calls bypass the stale window.
+- **Account reset isolation**: Inbox reconciliation state is cleared with the messaging store reset, preventing account-switch reuse.
+
+## Actual Verification (2026-12-13)
+
+- Unit tests: **75/75 passing**.
+- TypeScript: **0 errors**.
+- Expo ESLint: **passed**.
+- Android Hermes export: **passed**, `8.2 MB` entry bundle, `2,329` modules.
+- Static request deduplication and callback stability checks passed.
+
+## Before/After & Remaining Measurements
+
+| Metric                                             | Before this pass                                   | After this pass                                                   | Evidence                                  |
+| -------------------------------------------------- | -------------------------------------------------- | ----------------------------------------------------------------- | ----------------------------------------- |
+| Feed loader identity after first-page state change | Changed because `posts.length` was in dependencies | Stable because loader depends only on filter/account/router state | Static diff + TypeScript                  |
+| Concurrent inbox reconciliation                    | No store-level in-flight or stale guard            | In-flight reuse plus 30-second stale guard                        | Static implementation + unit suite        |
+| Android export modules                             | Prior report: `2,312` modules                      | `2,329` modules                                                   | Live export command                       |
+| Live endpoint latency/request counts               | Not available                                      | Not available                                                     | No live backend/browser trace available   |
+| Android startup/frame/heap                         | Not available                                      | Not available                                                     | No `adb` or Android device in environment |
+
 ## Not Verified (Requires Physical Android Hardware & Live Deployed Backend)
-- Cold/warm APK startup latency, JavaScript/native heap memory footprint, 60 FPS scroll frame timing, live Supabase Postgres `EXPLAIN ANALYZE` query plans on `20261213000500_messaging_social_upgrade.sql`, and multi-device message delivery p95 latency (no physical Android device via `adb` and no `supabase` CLI in environment).
+
+- Cold/warm APK startup latency, JavaScript/native heap memory footprint, 60 FPS scroll frame timing, live Supabase Postgres `EXPLAIN ANALYZE` query plans on `20261213000500_messaging_social_upgrade.sql`, live median/p95/p99 API latency, and multi-device message delivery p95 latency. No physical Android device via `adb`, live deployed Supabase credentials for load testing, or `supabase` CLI were available in this environment.

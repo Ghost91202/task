@@ -35,6 +35,16 @@ const {
   setPendingNotificationTarget,
   consumePendingNotificationTarget,
 } = await import('../utils/deepLinkRouter.ts');
+const { EMOJI_CATALOG, DEFAULT_QUICK_REACTIONS } = await import('../utils/emojiData.ts');
+
+test('EMOJI_CATALOG includes comprehensive searchable categories beyond quick reactions', () => {
+  assert.ok(EMOJI_CATALOG.length >= 180, `Expected >= 180 emojis, got ${EMOJI_CATALOG.length}`);
+  const categories = new Set(EMOJI_CATALOG.map((e) => e.category));
+  for (const required of ['reactions', 'smileys', 'gestures', 'study', 'celebrate', 'nature', 'food', 'objects']) {
+    assert.ok(categories.has(required), `Missing category ${required}`);
+  }
+  assert.equal(DEFAULT_QUICK_REACTIONS.length, 8);
+});
 
 test('computeWeeklyRecap aggregates sessions, tasks, subjects, flashcards, and WoW delta', () => {
   const now = new Date('2026-12-13T12:00:00.000Z');
