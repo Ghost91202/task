@@ -15,6 +15,7 @@ import { preferenceRepository } from '../repositories/preferenceRepository';
 import { isSupabaseConfigured, supabase } from '../services/supabase/client';
 import { isUuid } from '../utils/idUtils';
 import type { ThemePreference, SoundTrack, UserPreferences } from '../types';
+import type { ChatWallpaperStyle, ChatAccentId, ChatSpacingMode, MediaDownloadMode } from '../types/messaging';
 
 export type TimerAppearance = 'circular' | 'minimal' | 'progress_bar' | 'fullscreen';
 export type FocusBackgroundStyle = 'none' | 'sage_mist' | 'deep_calm' | 'warm_paper';
@@ -81,6 +82,11 @@ interface DisplayPreferencesPayload {
   alarmVibrationEnabled: boolean;
   notificationPreviewPrivacy: 'full' | 'hide_sensitive' | 'generic';
   suppressSocialDuringFocus: boolean;
+  chatWallpaper: ChatWallpaperStyle;
+  chatAccentId: ChatAccentId;
+  chatSpacing: ChatSpacingMode;
+  mediaDownloadMode: MediaDownloadMode;
+  chatSoundEnabled: boolean;
   notificationCategories: {
     focus: boolean;
     breaks: boolean;
@@ -138,6 +144,11 @@ const defaultDisplay: DisplayPreferencesPayload = {
   alarmVibrationEnabled: true,
   notificationPreviewPrivacy: 'hide_sensitive',
   suppressSocialDuringFocus: true,
+  chatWallpaper: 'default',
+  chatAccentId: 'sage',
+  chatSpacing: 'comfortable',
+  mediaDownloadMode: 'wifi_only',
+  chatSoundEnabled: true,
   notificationCategories: {
     focus: true,
     breaks: true,
@@ -218,6 +229,15 @@ interface SettingsState extends DisplayPreferencesPayload {
     >,
     userId: string
   ) => Promise<void>;
+  updateChatPersonalization: (
+    updates: Partial<
+      Pick<
+        DisplayPreferencesPayload,
+        'chatWallpaper' | 'chatAccentId' | 'chatSpacing' | 'mediaDownloadMode' | 'chatSoundEnabled'
+      >
+    >,
+    userId: string
+  ) => Promise<void>;
   resetToDefault: ( userId: string ) => Promise<void>;
   toggleHaptics: ( userId: string ) => Promise<void>;
   toggleNotifications: ( userId: string ) => Promise<void>;
@@ -275,6 +295,11 @@ function extractDisplayPayload( state: SettingsState ): DisplayPreferencesPayloa
     alarmVibrationEnabled: state.alarmVibrationEnabled,
     notificationPreviewPrivacy: state.notificationPreviewPrivacy,
     suppressSocialDuringFocus: state.suppressSocialDuringFocus,
+    chatWallpaper: state.chatWallpaper,
+    chatAccentId: state.chatAccentId,
+    chatSpacing: state.chatSpacing,
+    mediaDownloadMode: state.mediaDownloadMode,
+    chatSoundEnabled: state.chatSoundEnabled,
     notificationCategories: state.notificationCategories,
   };
 }
@@ -609,6 +634,11 @@ export const useSettingsStore = create<SettingsState>( ( set, get ) => {
           } )
           .then( () => { }, () => { } );
       }
+    },
+
+    updateChatPersonalization: async ( updates, userId ) => {
+      set( updates );
+      await saveDisplay( userId, get() );
     },
 
     resetToDefault: async ( userId: string ) => {

@@ -1,5 +1,4 @@
 import {AppText as Text} from '../components/ui/AppText';
-import {shareText} from '../utils/shareText';
 import React, { useState, useCallback, useMemo } from 'react';
 import {
   View,
@@ -439,6 +438,17 @@ export default function StatisticsScreen() {
                 </Text>
               </View>
               <View style={styles.exportRow}>
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  accessibilityLabel="Open Weekly Study Recap"
+                  onPress={() => router.push('/insights/weekly-recap' as never)}
+                  style={[
+                    styles.exportPill,
+                    { backgroundColor: colors.accentLight, borderColor: colors.accent },
+                  ]}
+                >
+                  <Text style={[styles.exportPillText, { color: colors.accent }]}>RECAP</Text>
+                </TouchableOpacity>
                 {(['csv', 'json', 'pdf'] as const).map((fmt) => (
                   <TouchableOpacity
                     key={fmt}
@@ -1019,7 +1029,7 @@ export default function StatisticsScreen() {
                       {isEarned ? 100 : Math.round( progress * 100 )}%
                     </Text>
                     {isEarned && <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Share ${ach.title}`}
-                      hitSlop={8} onPress={() => void shareText(ach.title, `I earned ${ach.icon} ${ach.title} in Focus! ${ach.description}`)}>
+                      hitSlop={8} onPress={() => router.push(`/share?template=focus_achievement&entityType=achievement&entityId=${ach.id}&title=${encodeURIComponent(ach.title)}&subtitle=${encodeURIComponent(ach.description)}&metricValue=${encodeURIComponent(ach.icon)}` as never)}>
                       <Ionicons name="share-outline" size={22} color={colors.accent} />
                     </TouchableOpacity>}
                   </Card>

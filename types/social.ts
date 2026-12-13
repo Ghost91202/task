@@ -1,6 +1,15 @@
 export type VisibilityLevel = 'everyone' | 'followers' | 'friends' | 'only_me';
 export type PostVisibility = 'public' | 'followers' | 'friends' | 'group' | 'only_me';
-export type PostType = 'thought' | 'achievement' | 'study_update' | 'shared_resource' | 'image';
+export type PostType =
+  | 'thought'
+  | 'achievement'
+  | 'study_update'
+  | 'shared_resource'
+  | 'image'
+  | 'question'
+  | 'study_tip'
+  | 'poll';
+export type MessagePermission = 'everyone' | 'followers' | 'friends' | 'nobody';
 export type FollowPermission = 'everyone' | 'approval' | 'nobody';
 export type FriendPermission = 'everyone' | 'followers' | 'nobody';
 export type InvitePermission = 'everyone' | 'followers' | 'friends' | 'nobody';
@@ -34,6 +43,12 @@ export interface UserPrivacySettings {
   who_can_invite_groups: InvitePermission;
   who_can_share_plans: InvitePermission;
   show_in_search: boolean;
+  who_can_message?: MessagePermission;
+  allow_message_requests?: boolean;
+  show_read_receipts?: boolean;
+  show_typing_indicators?: boolean;
+  who_can_see_online?: MessagePermission;
+  who_can_see_last_seen?: MessagePermission;
 }
 
 export interface EditableSocialProfile {
@@ -49,6 +64,15 @@ export interface EditableSocialProfile {
   is_private: boolean;
   is_discoverable: boolean;
   study_buddy_opt_in?: boolean;
+  study_preferences?: {
+    session_minutes?: number;
+    availability?: string;
+    languages?: string[];
+    goal?: string;
+  };
+  is_minor?: boolean;
+  passport_milestone_ids?: string[];
+  passport_visibility?: VisibilityLevel;
   leaderboard_opt_in: boolean;
   location_opt_in: boolean;
   visibility: ProfileVisibilitySettings;
@@ -100,6 +124,13 @@ export interface ConnectionSummary {
 
 export interface StudyBuddyMatch extends ConnectionSummary {
   sharedInterests: string[];
+  study_preferences?: {
+    session_minutes?: number;
+    availability?: string;
+    languages?: string[];
+    goal?: string;
+  };
+  match_reasons?: string[];
 }
 
 export interface PendingSocialRequest {
@@ -109,6 +140,13 @@ export interface PendingSocialRequest {
   status: string;
   created_at: string;
   requester?: ConnectionSummary;
+}
+
+export interface ReactionSummary {
+  emoji: string;
+  count: number;
+  reacted_by_me: boolean;
+  user_ids?: string[];
 }
 
 export interface SocialPost {
@@ -129,6 +167,10 @@ export interface SocialPost {
   author_avatar_url?: string | null;
   liked_by_me?: boolean;
   saved_by_me?: boolean;
+  reactions?: ReactionSummary[];
+  poll_votes?: number[];
+  my_poll_vote?: number | null;
+  preview_comments?: PostComment[];
 }
 
 export interface PostComment {
@@ -138,8 +180,13 @@ export interface PostComment {
   parent_comment_id: string | null;
   content: string;
   created_at: string;
+  edited_at?: string | null;
   author_username?: string | null;
   author_display_name?: string | null;
+  author_avatar_url?: string | null;
+  reactions?: ReactionSummary[];
+  pending?: boolean;
+  failed?: boolean;
 }
 
 export interface StudyGroup {

@@ -1,38 +1,38 @@
-import { AppText as Text } from '../ui/AppText';
-import { Alert } from '../../utils/appAlert';
-import { shareText } from '../../utils/shareText';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import * as Crypto from 'expo-crypto';
-import { useRouter } from 'expo-router';
 import {
   StyleSheet,
-  Switch,
   TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { LiveStudySession } from './LiveStudySession';
-import { Card } from '../ui/Card';
-import { Button } from '../ui/Button';
-import { Chip } from '../ui/Chip';
+import { AppText as Text } from '../ui/AppText';
 import { Badge } from '../ui/Badge';
+import { BottomSheet } from '../ui/BottomSheet';
+import { Button } from '../ui/Button';
+import { Card } from '../ui/Card';
+import { Chip } from '../ui/Chip';
+import { EmptyState } from '../ui/EmptyState';
+import { FlowCard } from '../ui/FlowCard';
+import { SearchInput } from '../ui/SearchInput';
+import { UnderlineTabs } from '../ui/UnderlineTabs';
+import { useToastStore } from '../ui/Toast';
 import { isSupabaseConfigured, supabase } from '../../services/supabase/client';
 import { useSettingsStore } from '../../stores/settingsStore';
-import { communityRepository } from '../../repositories/communityRepository';
 import { isUuid } from '../../utils/idUtils';
 import { invalidateCachePrefix } from '../../utils/queryCache';
 import { normalizeCountryName } from '../../utils/worldGlobeMath';
 import type { RoomRealtimeStatus } from '../../services/supabase/roomRealtimeManager';
 import { roomRealtimeManager } from '../../services/supabase/roomRealtimeManagerInstance';
-import type { StudyGroup } from '../../types/social';
-import { BorderRadius, Spacing } from '../../theme/spacing';
+import { Alert } from '../../utils/appAlert';
+import { BorderRadius, Spacing, TouchTarget } from '../../theme/spacing';
 import { Typography } from '../../theme/typography';
 
-type RoomMemberStatus = 'idle' | 'focusing' | 'on_break' | 'paused';
 type RoomVisibility = 'private' | 'public' | 'friends' | 'followers' | 'group';
+type LandingTab = 'discover' | 'friends' | 'my_rooms';
 
-interface FocusRoom {
+interface MyRoomItem {
   id: string;
   created_by: string;
   name: string;
@@ -44,7 +44,10 @@ interface FocusRoom {
   country?: string | null;
   city?: string | null;
   is_active: boolean;
-  ends_at: string | null;
+  timer_phase?: string;
+  scheduled_start_at?: string | null;
+  member_count: number;
+  unread_chat_count: number;
 }
 
 interface DiscoverableRoom {
@@ -60,322 +63,310 @@ interface DiscoverableRoom {
   max_participants: number;
   member_count: number;
   chat_enabled: boolean;
-  announcement: string | null;
   country?: string | null;
   city?: string | null;
   timer_phase: string;
+  scheduled_start_at?: string | null;
   created_at: string;
 }
 
-interface FocusRoomMember {
-  room_id: string;
+interface FriendStudyingItem {
   user_id: string;
-  status: RoomMemberStatus;
-  last_seen_at?: string | null;
-  display_name?: string | null;
-}
-
-interface RoomSummary {
-  room: FocusRoom;
-  members: FocusRoomMember[];
+  display_name: string | null;
+  username: string | null;
+  subject_name: string | null;
+  room_id: string | null;
+  mode: string;
 }
 
 interface FocusRoomPanelProps {
   userId: string;
-  timerStatus: 'idle' | 'running' | 'paused' | 'break' | 'completed';
-  isBreak: boolean;
+  timerStatus?: 'idle' | 'running' | 'paused' | 'break' | 'completed';
+  isBreak?: boolean;
 }
-
-const STALE_MEMBER_MS = 5 * 60 * 1000;
 
 function getRoomErrorMessage( error: unknown ): string {
-  if ( typeof error === 'object' && error !== null && 'message' in error &&
-    typeof error.message === 'string' ) {
+  if ( typeof error === 'object' && error !== null && 'message' in error && typeof error.message === 'string' ) {
     return error.message;
   }
-  return error instanceof Error ? error.message : 'Focus rooms could not be updated.';
+  return error instanceof Error ? error.message : 'Study rooms could not be updated.';
 }
 
-export function FocusRoomPanel( { userId, timerStatus, isBreak }: FocusRoomPanelProps ) {
+function getSubjectIcon( subject?: string | null ): keyof typeof Ionicons.glyphMap {
+  const s = ( subject || '' ).toLowerCase();
+  if ( s.includes( 'code' ) || s.includes( 'program' ) || s.includes( 'cs' ) ) return 'code-slash-outline';
+  if ( s.includes( 'silent' ) || s.includes( 'music' ) ) return 'headset-outline';
+  if ( s.includes( 'math' ) || s.includes( 'calc' ) || s.includes( 'exam' ) ) return 'school-outline';
+  return 'book-outline';
+}
+
+export function FocusRoomPanel( { userId }: FocusRoomPanelProps ) {
   const router = useRouter();
   const { colors } = useSettingsStore();
-  const [ rooms, setRooms ] = useState<RoomSummary[]>( [] );
+
+  const [ tab, setTab ] = useState<LandingTab>( 'discover' );
+  const [ searchOpen, setSearchOpen ] = useState( false );
+  const [ searchQuery, setSearchQuery ] = useState( '' );
+  const [ visibilityFilter, setVisibilityFilter ] = useState<'all' | 'public' | 'friends' | 'group'>( 'all' );
+
+  const [ myRooms, setMyRooms ] = useState<MyRoomItem[]>( [] );
   const [ discoverRooms, setDiscoverRooms ] = useState<DiscoverableRoom[]>( [] );
-  const [ discoverFilter, setDiscoverFilter ] = useState<'all' | 'public' | 'friends' | 'group'>( 'all' );
-  const [ discoverSubject, setDiscoverSubject ] = useState( '' );
-  const [ roomName, setRoomName ] = useState( '' );
-  const [ roomSubject, setRoomSubject ] = useState( '' );
-  const [ roomCountry, setRoomCountry ] = useState( '' );
-  const [ roomCity, setRoomCity ] = useState( '' );
-  const [ roomVisibility, setRoomVisibility ] = useState<RoomVisibility>( 'private' );
-  const [ roomChatEnabled, setRoomChatEnabled ] = useState( true );
-  const [ selectedGroupId, setSelectedGroupId ] = useState<string | null>( null );
-  const [ myGroups, setMyGroups ] = useState<StudyGroup[]>( [] );
-  const [ goalMinutes, setGoalMinutes ] = useState( '25' );
-  const [ inviteCode, setInviteCode ] = useState( '' );
-  const [ busy, setBusy ] = useState( false );
+  const [ friendsStudying, setFriendsStudying ] = useState<FriendStudyingItem[]>( [] );
   const [ loading, setLoading ] = useState( false );
-  const [ discoverLoading, setDiscoverLoading ] = useState( false );
-  const [ error, setError ] = useState<string | null>( null );
-  const [ reconnectTick, setReconnectTick ] = useState( 0 );
+  const [ busyRoomId, setBusyRoomId ] = useState<string | null>( null );
+  const [ joinSheetOpen, setJoinSheetOpen ] = useState( false );
+  const [ inviteCode, setInviteCode ] = useState( '' );
+  const [ joinBusy, setJoinBusy ] = useState( false );
   const [ realtimeStatus, setRealtimeStatus ] = useState<RoomRealtimeStatus | null>( null );
-  const [ profileRegion, setProfileRegion ] = useState<{ country: string; city: string } | null>( null );
+  const [ reconnectTick, setReconnectTick ] = useState( 0 );
+  const [ error, setError ] = useState<string | null>( null );
+  const [ nowMs, setNowMs ] = useState( () => Date.now() );
 
   const loadDiscoverableRooms = useCallback( async () => {
     if ( !isSupabaseConfigured || !isUuid( userId ) ) {
       setDiscoverRooms( [] );
       return;
     }
-    setDiscoverLoading( true );
     try {
+      const effectiveVis = tab === 'friends' ? 'friends' : visibilityFilter;
       const { data, error: rpcError } = await supabase.rpc( 'list_discoverable_focus_rooms', {
-        p_visibility: discoverFilter,
-        p_subject: discoverSubject.trim() || null,
+        p_visibility: effectiveVis,
+        p_subject: searchQuery.trim() || null,
       } );
       if ( rpcError ) throw rpcError;
       setDiscoverRooms( ( data ?? [] ) as DiscoverableRoom[] );
     } catch {
       setDiscoverRooms( [] );
-    } finally {
-      setDiscoverLoading( false );
     }
-  }, [ discoverFilter, discoverSubject, userId ] );
+  }, [ searchQuery, tab, userId, visibilityFilter ] );
 
-  const loadRooms = useCallback( async () => {
+  const loadFriendsStudying = useCallback( async () => {
     if ( !isSupabaseConfigured || !isUuid( userId ) ) {
-      setRooms( [] );
+      setFriendsStudying( [] );
+      return;
+    }
+    try {
+      const { data: friendships } = await supabase
+        .from( 'friendships' )
+        .select( 'user_a,user_b' )
+        .or( `user_a.eq.${ userId },user_b.eq.${ userId }` );
+      const friendIds = ( friendships ?? [] ).map( ( f: { user_a: string; user_b: string } ) =>
+        f.user_a === userId ? f.user_b : f.user_a
+      );
+      if ( friendIds.length === 0 ) {
+        setFriendsStudying( [] );
+        return;
+      }
+      const [ { data: presRows }, { data: profRows } ] = await Promise.all( [
+        supabase
+          .from( 'active_study_presence' )
+          .select( 'user_id,subject_name,room_id,mode,expires_at' )
+          .in( 'user_id', friendIds )
+          .gt( 'expires_at', new Date().toISOString() ),
+        supabase
+          .from( 'profiles' )
+          .select( 'id,display_name,username' )
+          .in( 'id', friendIds ),
+      ] );
+      const profMap = new Map(
+        ( ( profRows ?? [] ) as { id: string; display_name: string | null; username: string | null }[] )
+          .map( ( p ) => [ p.id, p ] )
+      );
+      setFriendsStudying(
+        ( ( presRows ?? [] ) as { user_id: string; subject_name: string | null; room_id: string | null; mode: string }[] )
+          .map( ( p ) => ( {
+            user_id: p.user_id,
+            display_name: profMap.get( p.user_id )?.display_name ?? null,
+            username: profMap.get( p.user_id )?.username ?? null,
+            subject_name: p.subject_name,
+            room_id: p.room_id,
+            mode: p.mode,
+          } ) )
+      );
+    } catch {
+      setFriendsStudying( [] );
+    }
+  }, [ userId ] );
+
+  const loadMyRooms = useCallback( async () => {
+    if ( !isSupabaseConfigured || !isUuid( userId ) ) {
+      setMyRooms( [] );
       return;
     }
     setLoading( true );
     try {
-      const { data: memberships, error: membershipError } = await supabase
+      const { data: memberships, error: memErr } = await supabase
         .from( 'focus_room_members' )
-        .select( 'room_id,user_id,status' )
+        .select( 'room_id' )
         .eq( 'user_id', userId );
-      if ( membershipError ) throw membershipError;
-      const ownMemberships = ( memberships ?? [] ) as FocusRoomMember[];
-      if ( ownMemberships.length === 0 ) {
-        setRooms( [] );
+      if ( memErr ) throw memErr;
+      const ownMem = ( memberships ?? [] ) as { room_id: string }[];
+      if ( ownMem.length === 0 ) {
+        setMyRooms( [] );
         setError( null );
         return;
       }
 
-      const roomIds = ownMemberships.map( ( member ) => member.room_id );
-      const [ { data: roomRows, error: roomError }, { data: memberRows, error: memberError } ] =
-        await Promise.all( [
-          supabase
-            .from( 'focus_rooms' )
-            .select( 'id,created_by,name,invite_code,goal_minutes,visibility,subject_name,chat_enabled,country,city,is_active,ends_at' )
-            .in( 'id', roomIds )
-            .eq( 'is_active', true )
-            .or( `ends_at.is.null,ends_at.gt.${ new Date().toISOString() }` ),
-          supabase
-            .from( 'focus_room_members' )
-            .select( 'room_id,user_id,status,last_seen_at' )
-            .in( 'room_id', roomIds ),
-        ] );
-      if ( roomError ) throw roomError;
-      if ( memberError ) throw memberError;
-      const members = ( memberRows ?? [] ) as FocusRoomMember[];
+      const roomIds = ownMem.map( ( m ) => m.room_id );
+      const lastReadMap = new Map<string, string | null>();
+      try {
+        const { data: readRows } = await supabase
+          .from( 'focus_room_members' )
+          .select( 'room_id,last_read_chat_at' )
+          .eq( 'user_id', userId );
+        for ( const rr of ( readRows ?? [] ) as { room_id: string; last_read_chat_at?: string | null }[] ) {
+          lastReadMap.set( rr.room_id, rr.last_read_chat_at ?? null );
+        }
+      } catch { }
+      const [ { data: roomRows, error: roomErr }, { data: allMembers } ] = await Promise.all( [
+        supabase
+          .from( 'focus_rooms' )
+          .select( 'id,created_by,name,invite_code,goal_minutes,visibility,subject_name,chat_enabled,country,city,is_active,timer_phase,scheduled_start_at,ends_at' )
+          .in( 'id', roomIds )
+          .eq( 'is_active', true )
+          .or( `ends_at.is.null,ends_at.gt.${ new Date().toISOString() }` ),
+        supabase
+          .from( 'focus_room_members' )
+          .select( 'room_id,user_id' )
+          .in( 'room_id', roomIds ),
+      ] );
+      if ( roomErr ) throw roomErr;
 
-      // Optional display names lookup (gracefully omitted if RLS prevents cross-profile read)
-      const memberIds = Array.from( new Set( members.map( ( m ) => m.user_id ) ) );
-      const nameMap = new Map<string, string>();
-      if ( memberIds.length > 0 ) {
-        try {
-          const { data: profiles } = await supabase
-            .from( 'profiles' )
-            .select( 'id,display_name' )
-            .in( 'id', memberIds );
-          ( profiles ?? [] ).forEach( ( p: { id: string; display_name: string | null } ) => {
-            if ( p.display_name ) nameMap.set( p.id, p.display_name );
-          } );
-        } catch { }
+      const countMap = new Map<string, number>();
+      for ( const m of ( allMembers ?? [] ) as { room_id: string; user_id: string }[] ) {
+        countMap.set( m.room_id, ( countMap.get( m.room_id ) ?? 0 ) + 1 );
       }
 
-      setRooms( ( ( roomRows ?? [] ) as FocusRoom[] ).map( ( room ) => ( {
-        room,
-        members: members
-          .filter( ( member ) => member.room_id === room.id )
-          .map( ( member ) => ( { ...member, display_name: nameMap.get( member.user_id ) ?? null } ) ),
-      } ) ) );
+      // Fetch recent chat timestamps cleanly in one batch to show compact unread counts on joined room cards
+      const unreadMap = new Map<string, number>();
+      try {
+        const { data: msgRows } = await supabase
+          .from( 'room_messages' )
+          .select( 'room_id,user_id,created_at' )
+          .in( 'room_id', roomIds )
+          .neq( 'user_id', userId )
+          .order( 'created_at', { ascending: false } )
+          .limit( 100 );
+        for ( const msg of ( msgRows ?? [] ) as { room_id: string; created_at: string }[] ) {
+          const lastRead = lastReadMap.get( msg.room_id );
+          if ( !lastRead || Date.parse( msg.created_at ) > Date.parse( lastRead ) ) {
+            unreadMap.set( msg.room_id, ( unreadMap.get( msg.room_id ) ?? 0 ) + 1 );
+          }
+        }
+      } catch { }
+
+      setMyRooms(
+        ( ( roomRows ?? [] ) as Omit<MyRoomItem, 'member_count' | 'unread_chat_count'>[] ).map( ( r ) => ( {
+          ...r,
+          member_count: countMap.get( r.id ) ?? 1,
+          unread_chat_count: unreadMap.get( r.id ) ?? 0,
+        } ) )
+      );
       setError( null );
-    } catch ( loadError ) {
-      console.error( '[Focus rooms] Could not load rooms:', loadError );
-      setError( getRoomErrorMessage( loadError ) );
+    } catch ( err ) {
+      setError( getRoomErrorMessage( err ) );
     } finally {
       setLoading( false );
     }
   }, [ userId ] );
 
   useEffect( () => {
-    void Promise.resolve().then( loadRooms );
-    void Promise.resolve().then( loadDiscoverableRooms );
-    if ( isSupabaseConfigured && isUuid( userId ) ) {
-      void Promise.resolve(
-        supabase.from( 'profiles' ).select( 'country,city,location_opt_in' ).eq( 'id', userId ).maybeSingle()
-      ).then( ( { data } ) => {
-        const normalized = normalizeCountryName( ( data?.country as string | null ) ?? null );
-        if ( data && normalized ) {
-          setProfileRegion( { country: normalized, city: ( ( data.city as string | null ) ?? '' ).trim() } );
-        }
-      } ).catch( () => { } );
-    }
-    if ( isSupabaseConfigured && isUuid( userId ) ) {
-      void communityRepository.getMyGroups( userId ).then( setMyGroups ).catch( () => { } );
-    }
-  }, [ loadRooms, loadDiscoverableRooms, userId ] );
+    const id = setTimeout( () => {
+      setNowMs( Date.now() );
+      void loadMyRooms();
+      void loadDiscoverableRooms();
+      void loadFriendsStudying();
+    }, 0 );
+    return () => clearTimeout( id );
+  }, [ loadDiscoverableRooms, loadFriendsStudying, loadMyRooms ] );
 
+  // Preserve RoomRealtimeManager lifecycle safety (callbacks registered once per channel generation)
   const roomSignature = useMemo(
-    () => rooms.map( ( { room } ) => room.id ).sort().join( ',' ),
-    [ rooms ]
+    () => myRooms.map( ( r ) => r.id ).sort().join( ',' ),
+    [ myRooms ]
   );
-
-  const loadRoomsRef = useRef( loadRooms );
-  const loadDiscoverableRef = useRef( loadDiscoverableRooms );
+  const loadMyRoomsRef = useRef( loadMyRooms );
   useEffect( () => {
-    loadRoomsRef.current = loadRooms;
-    loadDiscoverableRef.current = loadDiscoverableRooms;
-  }, [ loadDiscoverableRooms, loadRooms ] );
+    loadMyRoomsRef.current = loadMyRooms;
+  }, [ loadMyRooms ] );
 
   const prevUserIdRef = useRef( userId );
   useEffect( () => {
-    const prevUserId = prevUserIdRef.current;
-    if ( prevUserId !== userId ) {
-      roomRealtimeManager.unsubscribeAccount( prevUserId );
+    if ( prevUserIdRef.current !== userId ) {
+      roomRealtimeManager.unsubscribeAccount( prevUserIdRef.current );
       prevUserIdRef.current = userId;
     }
   }, [ userId ] );
 
   useEffect( () => {
-    if ( !roomSignature || !isSupabaseConfigured ) {
-      return;
-    }
-
+    if ( !roomSignature || !isSupabaseConfigured ) return;
     const roomIds = roomSignature.split( ',' ).filter( Boolean );
     if ( reconnectTick > 0 ) {
       for ( const roomId of roomIds ) {
         roomRealtimeManager.reconnectRoom( userId, roomId );
       }
     }
-
     const releases = roomIds.map( ( roomId ) =>
       roomRealtimeManager.subscribeRoom(
         userId,
         roomId,
-        () => void loadRoomsRef.current(),
-        ( status ) => {
-          setRealtimeStatus( status );
-          if ( status === 'SUBSCRIBED' ) {
-            setError( null );
-          } else if ( status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' ) {
-            setError( 'Live room updates are unavailable right now. Tap Retry to reconnect.' );
-          }
-        }
+        () => void loadMyRoomsRef.current(),
+        ( status ) => setRealtimeStatus( status )
       )
     );
-
     return () => {
       for ( const release of releases ) release();
     };
-  }, [ roomSignature, reconnectTick, userId ] );
+  }, [ reconnectTick, roomSignature, userId ] );
 
-  const [ activeRoomId, setActiveRoomId ] = useState<string | null>( null );
-
-  const createRoom = async () => {
-    const trimmedName = roomName.trim();
-    const goal = Number( goalMinutes );
-    if ( !trimmedName || trimmedName.length > 100 ) {
-      Alert.alert( 'Room name required', 'Enter a name of up to 100 characters.' );
-      return;
-    }
-    if ( !Number.isInteger( goal ) || goal < 1 || goal > 360 ) {
-      Alert.alert( 'Invalid session length', 'Choose a room goal between 1 and 360 minutes.' );
-      return;
-    }
-    if ( roomVisibility === 'group' && !selectedGroupId ) {
-      Alert.alert( 'Group required', 'Select a study group or pick another room visibility.' );
-      return;
-    }
-    setBusy( true );
-    try {
-      let lastError: unknown = null;
-      for ( let attempt = 0; attempt < 3; attempt++ ) {
-        const randomPart = Crypto.randomUUID().replace( /-/g, '' ).slice( 0, 8 ).toUpperCase();
-        const normalizedCountry = normalizeCountryName( roomCountry );
-        const normalizedCity = normalizedCountry && roomCity.trim() ? roomCity.trim() : null;
-        const { data: createdRoom, error: createError } = await supabase.from( 'focus_rooms' ).insert( {
-          created_by: userId,
-          name: trimmedName,
-          invite_code: randomPart,
-          goal_minutes: goal,
-          visibility: roomVisibility,
-          subject_name: roomSubject.trim() || null,
-          chat_enabled: roomChatEnabled,
-          country: normalizedCountry,
-          city: normalizedCity,
-          group_id: roomVisibility === 'group' ? selectedGroupId : null,
-          ends_at: new Date( Date.now() + 24 * 60 * 60 * 1000 ).toISOString(),
-        } ).select( 'id,created_by,name,invite_code,goal_minutes,visibility,subject_name,chat_enabled,country,city,is_active,ends_at' ).single();
-        if ( !createError && createdRoom ) {
-          setRooms( ( previous ) => {
-            const nextRoom = createdRoom as unknown as FocusRoom;
-            const summary: RoomSummary = {
-              room: nextRoom,
-              members: [ { room_id: nextRoom.id, user_id: userId, status: 'idle', last_seen_at: new Date().toISOString(), display_name: null } ],
-            };
-            return [ summary, ...previous.filter( ( item ) => item.room.id !== nextRoom.id ) ];
-          } );
-          setRoomName( '' );
-          setRoomSubject( '' );
-          invalidateCachePrefix( 'world_activity', userId );
-          invalidateCachePrefix( 'world_activity', 'guest_user' );
-          invalidateCachePrefix( 'country_details', userId );
-          invalidateCachePrefix( 'country_details', 'guest_user' );
-          await Promise.all( [ loadRooms(), loadDiscoverableRooms() ] );
-          return;
-        }
-        lastError = createError;
-        if ( createError.code !== '23505' ) break;
-      }
-      if ( lastError ) throw lastError;
-    } catch ( createError ) {
-      console.error( '[Focus rooms] Could not create room:', createError );
-      Alert.alert( 'Could not create room', getRoomErrorMessage( createError ) );
-    } finally {
-      setBusy( false );
-    }
-  };
-
-  const joinRoom = async () => {
+  const handleJoinCode = async () => {
     const code = inviteCode.trim().toUpperCase();
     if ( !/^[A-Z0-9]{8}$/.test( code ) ) {
-      Alert.alert( 'Invalid invite code', 'Enter the 8-character room code.' );
+      useToastStore.getState().show( 'Enter the 8-character room invite code.', 'warning' );
       return;
     }
-    setBusy( true );
+    setJoinBusy( true );
     try {
-      const { error: joinError } = await supabase.rpc( 'join_focus_room', {
+      const { data: joinedRoomId, error: joinErr } = await supabase.rpc( 'join_focus_room', {
         room_invite_code: code,
       } );
-      if ( joinError ) throw joinError;
+      if ( joinErr ) throw joinErr;
       setInviteCode( '' );
-      await loadRooms();
-    } catch ( joinError ) {
-      console.error( '[Focus rooms] Could not join room:', joinError );
-      Alert.alert( 'Could not join room', getRoomErrorMessage( joinError ) );
+      setJoinSheetOpen( false );
+      await loadMyRooms();
+      if ( typeof joinedRoomId === 'string' && joinedRoomId ) {
+        router.push( `/rooms/${ joinedRoomId }` as never );
+      } else {
+        setTab( 'my_rooms' );
+      }
+    } catch ( err ) {
+      useToastStore.getState().show( getRoomErrorMessage( err ), 'error' );
     } finally {
-      setBusy( false );
+      setJoinBusy( false );
     }
   };
 
-  const exitRoom = ( room: FocusRoom ) => {
+  const handleJoinDiscoverable = async ( roomId: string ) => {
+    setBusyRoomId( roomId );
+    try {
+      const { error: joinErr } = await supabase.rpc( 'join_discoverable_focus_room', { p_room_id: roomId } );
+      if ( joinErr ) throw joinErr;
+      invalidateCachePrefix( 'world_activity', userId );
+      invalidateCachePrefix( 'country_details', userId );
+      await Promise.all( [ loadMyRooms(), loadDiscoverableRooms() ] );
+      router.push( `/rooms/${ roomId }` as never );
+    } catch ( err ) {
+      useToastStore.getState().show( getRoomErrorMessage( err ), 'error' );
+    } finally {
+      setBusyRoomId( null );
+    }
+  };
+
+  const handleLeaveOrEnd = ( room: MyRoomItem ) => {
     const isOwner = room.created_by === userId;
     Alert.alert(
-      isOwner ? 'End this room?' : 'Leave this room?',
-      isOwner
-        ? 'The room will be closed for all members.'
-        : `You will leave ${ room.name }.`,
+      isOwner ? 'End study room?' : 'Leave study room?',
+      isOwner ? 'This closes the room for all participants.' : `Leave ${ room.name }?`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -383,31 +374,23 @@ export function FocusRoomPanel( { userId, timerStatus, isBreak }: FocusRoomPanel
           style: 'destructive',
           onPress: () => {
             void ( async () => {
-              setBusy( true );
               try {
                 if ( isOwner ) {
-                  const { error: closeError } = await supabase
+                  await supabase
                     .from( 'focus_rooms' )
                     .update( { is_active: false } )
                     .eq( 'id', room.id )
                     .eq( 'created_by', userId );
-                  if ( closeError ) throw closeError;
                 }
-                const { error: leaveError } = await supabase
+                await supabase
                   .from( 'focus_room_members' )
                   .delete()
                   .eq( 'room_id', room.id )
                   .eq( 'user_id', userId );
-                if ( leaveError ) throw leaveError;
-                if ( activeRoomId === room.id ) setActiveRoomId( null );
                 invalidateCachePrefix( 'world_activity', userId );
-                invalidateCachePrefix( 'country_details', userId );
-                await Promise.all( [ loadRooms(), loadDiscoverableRooms() ] );
-              } catch ( exitError ) {
-                console.error( '[Focus rooms] Could not leave room:', exitError );
-                Alert.alert( 'Could not leave room', getRoomErrorMessage( exitError ) );
-              } finally {
-                setBusy( false );
+                await Promise.all( [ loadMyRooms(), loadDiscoverableRooms() ] );
+              } catch ( err ) {
+                useToastStore.getState().show( getRoomErrorMessage( err ), 'error' );
               }
             } )();
           },
@@ -416,407 +399,490 @@ export function FocusRoomPanel( { userId, timerStatus, isBreak }: FocusRoomPanel
     );
   };
 
-  const joinDiscoverableRoom = async ( roomId: string ) => {
-    setBusy( true );
-    try {
-      const { error: joinError } = await supabase.rpc( 'join_discoverable_focus_room', { p_room_id: roomId } );
-      if ( joinError ) throw joinError;
-      invalidateCachePrefix( 'world_activity', userId );
-      invalidateCachePrefix( 'country_details', userId );
-      await Promise.all( [ loadRooms(), loadDiscoverableRooms() ] );
-      setActiveRoomId( roomId );
-    } catch ( joinError ) {
-      Alert.alert( 'Could not join room', getRoomErrorMessage( joinError ) );
-    } finally {
-      setBusy( false );
-    }
-  };
+  const filteredDiscover = useMemo( () => {
+    const q = searchQuery.trim().toLowerCase();
+    return discoverRooms.filter( ( r ) => {
+      if ( !q ) return true;
+      return (
+        r.name.toLowerCase().includes( q ) ||
+        ( r.subject_name || '' ).toLowerCase().includes( q ) ||
+        ( r.host_username || '' ).toLowerCase().includes( q ) ||
+        ( r.host_display_name || '' ).toLowerCase().includes( q )
+      );
+    } );
+  }, [ discoverRooms, searchQuery ] );
 
-  useEffect( () => {
-    if ( !activeRoomId || !isSupabaseConfigured || !isUuid( userId ) ) return;
-    const memberStatus: RoomMemberStatus = isBreak
-      ? 'on_break'
-      : timerStatus === 'running'
-        ? 'focusing'
-        : timerStatus === 'paused'
-          ? 'paused'
-          : 'idle';
-    void supabase
-      .from( 'focus_room_members' )
-      .update( { status: memberStatus === 'paused' ? 'idle' : memberStatus, last_seen_at: new Date().toISOString() } )
-      .eq( 'room_id', activeRoomId )
-      .eq( 'user_id', userId );
-  }, [ activeRoomId, isBreak, timerStatus, userId ] );
+  const scheduledRooms = useMemo(
+    () => filteredDiscover.filter( ( r ) => r.scheduled_start_at && Date.parse( r.scheduled_start_at ) > nowMs ),
+    [ filteredDiscover, nowMs ]
+  );
+
+  const liveOrOpenRooms = useMemo(
+    () => filteredDiscover.filter( ( r ) => !r.scheduled_start_at || Date.parse( r.scheduled_start_at ) <= nowMs ),
+    [ filteredDiscover, nowMs ]
+  );
+
+  const filteredMyRooms = useMemo( () => {
+    const q = searchQuery.trim().toLowerCase();
+    if ( !q ) return myRooms;
+    return myRooms.filter(
+      ( r ) => r.name.toLowerCase().includes( q ) || ( r.subject_name || '' ).toLowerCase().includes( q )
+    );
+  }, [ myRooms, searchQuery ] );
 
   if ( !isSupabaseConfigured || !isUuid( userId ) ) {
     return (
-      <Card variant="outlined" style={styles.card}>
-        <Text style={[ styles.title, { color: colors.text } ]}>Focus rooms</Text>
-        <Text style={[ styles.body, { color: colors.textSecondary } ]}>
-          Study alongside friends in real time. Sign in with a connected account to create a private room or join with an invite code.
+      <Card variant="outlined" style={styles.authCard}>
+        <Text style={[ styles.heroTitle, { color: colors.text } ]}>Study together</Text>
+        <Text style={[ styles.heroSub, { color: colors.textSecondary } ]}>
+          Sign in with a connected account to join live study rooms, study with friends, and sync shared timers.
         </Text>
-        <Button
-          title="Sign In / Create Account"
-          onPress={() => router.push( '/(auth)/login' )}
-          variant="primary"
-          size="md"
-        />
+        <Button title="Sign In / Create Account" onPress={() => router.push( '/(auth)/login' )} />
       </Card>
     );
   }
 
+  const renderDiscoverCard = ( item: DiscoverableRoom ) => {
+    const alreadyJoined = myRooms.some( ( r ) => r.id === item.id );
+    const isFocusing = item.timer_phase === 'focus' || item.timer_phase === 'break';
+    const isScheduled = Boolean( item.scheduled_start_at && Date.parse( item.scheduled_start_at ) > nowMs );
+    const statusLabel = isScheduled ? 'Scheduled' : isFocusing ? 'Studying' : 'Available';
+    const hostLabel = item.host_display_name || ( item.host_username ? `@${ item.host_username }` : null );
+    const regionLabel = item.country
+      ? `${ item.city ? `${ item.city }, ` : '' }${ normalizeCountryName( item.country ) ?? item.country }`
+      : null;
+
+    return (
+      <TouchableOpacity
+        key={item.id}
+        activeOpacity={0.85}
+        onPress={() => {
+          if ( alreadyJoined ) router.push( `/rooms/${ item.id }` as never );
+          else void handleJoinDiscoverable( item.id );
+        }}
+        style={[ styles.roomCard, { backgroundColor: colors.surface, borderColor: colors.borderSubtle } ]}
+      >
+        <View style={[ styles.roomIconBox, { backgroundColor: colors.surfaceSecondary } ]}>
+          <Ionicons name={getSubjectIcon( item.subject_name )} size={18} color={colors.accent} />
+        </View>
+        <View style={{ flex: 1, gap: 2 }}>
+          <View style={styles.titleRow}>
+            <Text style={[ styles.roomTitle, { color: colors.text } ]} numberOfLines={1}>
+              {item.name}
+            </Text>
+            <View
+              style={[
+                styles.statusDot,
+                { backgroundColor: isFocusing ? colors.accent : isScheduled ? colors.highlight : colors.textTertiary },
+              ]}
+            />
+          </View>
+          <Text style={[ styles.roomMeta, { color: colors.textSecondary } ]} numberOfLines={1}>
+            {item.subject_name || 'All subjects'} · {item.goal_minutes} min
+            {hostLabel ? ` · ${ hostLabel }` : ''}
+          </Text>
+          <Text style={[ styles.roomMeta, { color: colors.textTertiary } ]} numberOfLines={1}>
+            {item.member_count} / {item.max_participants} members · {statusLabel}
+            {regionLabel ? ` · ${ regionLabel }` : ''}
+          </Text>
+        </View>
+        <Button
+          title={alreadyJoined ? 'Open' : 'Join'}
+          size="sm"
+          variant={alreadyJoined ? 'primary' : 'outline'}
+          loading={busyRoomId === item.id}
+          onPress={() => {
+            if ( alreadyJoined ) router.push( `/rooms/${ item.id }` as never );
+            else void handleJoinDiscoverable( item.id );
+          }}
+        />
+      </TouchableOpacity>
+    );
+  };
+
   return (
     <View style={styles.container}>
-      <Text style={[ styles.heading, { color: colors.text } ]}>Focus rooms</Text>
-      <Card variant="outlined" style={styles.card}>
-        <Text style={[ styles.title, { color: colors.text } ]}>Create a study room</Text>
-        <TextInput
-          value={roomName}
-          onChangeText={setRoomName}
-          maxLength={100}
-          placeholder="Room name (e.g. Calculus Quiet Sprint)"
-          placeholderTextColor={colors.textTertiary}
-          style={[ styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.surfaceSecondary } ]}
-        />
-        <TextInput
-          value={roomSubject}
-          onChangeText={setRoomSubject}
-          maxLength={60}
-          placeholder="Subject / topic (optional)"
-          placeholderTextColor={colors.textTertiary}
-          style={[ styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.surfaceSecondary } ]}
-        />
-        <View style={styles.chipWrap}>
-          <TextInput
-            value={roomCountry}
-            onChangeText={setRoomCountry}
-            maxLength={60}
-            placeholder="Country (optional · blank = Global)"
-            placeholderTextColor={colors.textTertiary}
-            style={[ styles.input, styles.regionInput, { color: colors.text, borderColor: colors.border, backgroundColor: colors.surfaceSecondary } ]}
-          />
-          <TextInput
-            value={roomCity}
-            onChangeText={setRoomCity}
-            maxLength={80}
-            placeholder="City (optional)"
-            placeholderTextColor={colors.textTertiary}
-            style={[ styles.input, styles.regionInput, { color: colors.text, borderColor: colors.border, backgroundColor: colors.surfaceSecondary } ]}
-          />
-        </View>
-        {profileRegion ? (
-          <View style={styles.chipWrap}>
-            <Chip
-              label={`Use ${ profileRegion.country }${ profileRegion.city ? `, ${ profileRegion.city }` : '' }`}
-              selected={normalizeCountryName( roomCountry ) === profileRegion.country}
-              onPress={() => {
-                setRoomCountry( profileRegion.country );
-                setRoomCity( profileRegion.city );
-              }}
-            />
-            {( roomCountry.trim() || roomCity.trim() ) ? (
-              <Chip
-                label="Global (no region)"
-                selected={false}
-                onPress={() => {
-                  setRoomCountry( '' );
-                  setRoomCity( '' );
-                }}
-              />
-            ) : null}
-          </View>
-        ) : null}
-        <TextInput
-          value={goalMinutes}
-          onChangeText={setGoalMinutes}
-          keyboardType="number-pad"
-          maxLength={3}
-          placeholder="Focus goal in minutes"
-          placeholderTextColor={colors.textTertiary}
-          style={[ styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.surfaceSecondary } ]}
-        />
-        <View style={styles.chipWrap}>
-          {( [
-            { id: 'private', label: 'Private' },
-            { id: 'public', label: 'Public' },
-            { id: 'friends', label: 'Friends' },
-            { id: 'followers', label: 'Followers' },
-            { id: 'group', label: 'Group' },
-          ] as { id: RoomVisibility; label: string }[] ).map( ( v ) => (
-            <Chip
-              key={v.id}
-              label={v.label}
-              selected={roomVisibility === v.id}
-              onPress={() => setRoomVisibility( v.id )}
-            />
-          ) )}
-        </View>
-        {roomVisibility === 'group' && myGroups.length > 0 && (
-          <View style={styles.chipWrap}>
-            {myGroups.map( ( g ) => (
-              <Chip
-                key={g.id}
-                label={g.name}
-                selected={selectedGroupId === g.id}
-                onPress={() => setSelectedGroupId( g.id )}
-              />
-            ) )}
-          </View>
-        )}
-        <View style={styles.roomHeader}>
-          <Text style={[ styles.body, { color: colors.textSecondary } ]}>Enable room chat</Text>
-          <Switch
-            value={roomChatEnabled}
-            onValueChange={setRoomChatEnabled}
-            trackColor={{ false: colors.surfaceSecondary, true: colors.accent }}
-          />
-        </View>
-        <Button title="Create room" onPress={() => void createRoom()} loading={busy} />
-      </Card>
+      {/* Study Together Header */}
+      <View style={styles.topHeader}>
+        <Text style={[ styles.screenTitle, { color: colors.text } ]}>Study together</Text>
+        <TouchableOpacity
+          onPress={() => setSearchOpen( ( prev ) => !prev )}
+          accessibilityRole="button"
+          accessibilityLabel="Search study rooms"
+          style={styles.iconBtn}
+        >
+          <Ionicons name={searchOpen ? 'close' : 'search-outline'} size={21} color={colors.text} />
+        </TouchableOpacity>
+      </View>
 
-      <Card variant="outlined" style={styles.card}>
-        <View style={styles.roomHeader}>
-          <Text style={[ styles.title, { color: colors.text } ]}>Discover active rooms</Text>
-          <TouchableOpacity onPress={() => void loadDiscoverableRooms()} accessibilityLabel="Refresh discoverable rooms" style={{ padding: 4 }}>
-            <Ionicons name="refresh-outline" size={18} color={colors.accent} />
-          </TouchableOpacity>
-        </View>
-        <View style={styles.chipWrap}>
-          {( [
-            { id: 'all', label: 'All' },
-            { id: 'public', label: 'Public' },
-            { id: 'friends', label: 'Friends' },
-            { id: 'group', label: 'Groups' },
-          ] as const ).map( ( f ) => (
-            <Chip
-              key={f.id}
-              label={f.label}
-              selected={discoverFilter === f.id}
-              onPress={() => setDiscoverFilter( f.id )}
-            />
-          ) )}
-        </View>
-        <TextInput
-          value={discoverSubject}
-          onChangeText={setDiscoverSubject}
-          placeholder="Filter by subject…"
-          placeholderTextColor={colors.textTertiary}
-          style={[ styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.surfaceSecondary } ]}
+      {searchOpen && (
+        <SearchInput
+          value={searchQuery}
+          onChangeText={setSearchQuery}
+          placeholder="Search room name, subject, or host…"
         />
-        {discoverRooms.length === 0 ? (
-          <Text style={[ styles.body, { color: colors.textSecondary } ]}>
-            {discoverLoading ? 'Checking active rooms…' : 'No matching public or friend rooms active right now.'}
-          </Text>
-        ) : (
-          discoverRooms.map( ( d ) => {
-            const alreadyJoined = rooms.some( ( r ) => r.room.id === d.id );
-            const isLiveSession = d.timer_phase === 'focus' || d.timer_phase === 'break';
-            const regionText = d.city && d.country ? `${ d.city }, ${ normalizeCountryName( d.country ) ?? d.country }` : normalizeCountryName( d.country ) ?? 'Global';
-            return (
-              <View key={d.id} style={[ styles.discoverRow, { borderTopColor: colors.borderSubtle } ]}>
-                <View style={styles.grow}>
-                  <View style={styles.chipWrap}>
-                    <Text style={[ styles.title, { color: colors.text } ]}>{d.name}</Text>
-                    <Badge
-                      label={isLiveSession ? 'Active' : 'Open'}
-                      color={isLiveSession ? '#D97706' : colors.accent}
-                      backgroundColor={colors.accentLight}
-                    />
-                  </View>
-                  <Text style={[ styles.caption, { color: colors.textSecondary } ]}>
-                    {d.visibility.toUpperCase()} · {regionText} · {d.member_count}/{d.max_participants} · {d.goal_minutes}m
-                    {d.subject_name ? ` · ${ d.subject_name }` : ''}
-                    {d.host_username ? ` · @${ d.host_username }` : ''}
-                  </Text>
-                </View>
-                <Button
-                  title={alreadyJoined ? 'Open' : 'Join'}
-                  size="sm"
-                  variant={alreadyJoined ? 'primary' : 'outline'}
-                  loading={busy}
-                  onPress={() => {
-                    if ( alreadyJoined ) {
-                      setActiveRoomId( d.id );
-                    } else {
-                      void joinDiscoverableRoom( d.id );
-                    }
-                  }}
-                />
-              </View>
-            );
-          } )
-        )}
-      </Card>
+      )}
 
-      <Card variant="outlined" style={styles.card}>
-        <Text style={[ styles.title, { color: colors.text } ]}>Join with an invite</Text>
-        <View style={styles.joinRow}>
-          <TextInput
-            value={inviteCode}
-            onChangeText={( value ) => setInviteCode( value.replace( /[^a-z0-9]/gi, '' ).slice( 0, 8 ) )}
-            autoCapitalize="characters"
-            autoCorrect={false}
-            maxLength={8}
-            placeholder="8-character code"
-            placeholderTextColor={colors.textTertiary}
-            style={[ styles.input, styles.codeInput, { color: colors.text, borderColor: colors.border, backgroundColor: colors.surfaceSecondary } ]}
-          />
-          <Button title="Join" onPress={() => void joinRoom()} loading={busy} size="sm" />
+      {/* Compact Hero Card */}
+      <FlowCard variant="orbit" radius="hero" style={styles.heroCard}>
+        <View style={styles.eyebrowRow}>
+          <View style={[ styles.eyebrowDot, { backgroundColor: colors.accent } ]} />
+          <Text style={[ styles.eyebrow, { color: colors.accent } ]}>STUDY COMMUNITY</Text>
         </View>
-      </Card>
+        <Text style={[ styles.heroTitle, { color: colors.text } ]}>Better, together.</Text>
+        <Text style={[ styles.heroSub, { color: colors.textSecondary } ]}>
+          Find your study space or invite a friend.
+        </Text>
+        <View style={styles.heroActions}>
+          <Button
+            title="+ Create room"
+            size="sm"
+            onPress={() => router.push( '/rooms/create' as never )}
+            style={{ flex: 1 }}
+          />
+          <Button
+            title="Join with code"
+            size="sm"
+            variant="outline"
+            onPress={() => setJoinSheetOpen( true )}
+            style={{ flex: 1 }}
+          />
+        </View>
+      </FlowCard>
+
+      {/* Compact Navigation */}
+      <UnderlineTabs
+        options={[
+          { id: 'discover', label: 'Discover' },
+          { id: 'friends', label: 'Friends' },
+          { id: 'my_rooms', label: `My rooms${ myRooms.length > 0 ? ` (${ myRooms.length })` : '' }` },
+        ]}
+        selectedId={tab}
+        onSelect={( id ) => setTab( id )}
+      />
 
       {error ? (
-        <Card variant="flat" style={styles.errorCard}>
-          <Text style={[ styles.body, { color: colors.danger } ]}>{error}</Text>
+        <Card variant="outlined" style={styles.errorCard}>
+          <Text style={[ styles.roomMeta, { color: colors.danger } ]}>{error}</Text>
           <Button
             title="Retry"
+            size="sm"
+            variant="outline"
             onPress={() => {
               setReconnectTick( ( t ) => t + 1 );
-              void loadRooms();
+              void loadMyRooms();
             }}
-            variant="outline"
-            size="sm"
           />
         </Card>
       ) : null}
 
-      <View style={styles.roomHeader}>
-        <View style={styles.chipWrap}>
-          <Text style={[ styles.title, { color: colors.text } ]}>Your rooms</Text>
-          {Boolean( roomSignature && isSupabaseConfigured && realtimeStatus ) && (
-            <Badge
-              label={
-                realtimeStatus === 'SUBSCRIBED'
-                  ? 'Live'
-                  : realtimeStatus === 'RECONNECTING' || realtimeStatus === 'CONNECTING'
-                    ? 'Connecting'
-                    : 'Offline'
-              }
-              color={realtimeStatus === 'SUBSCRIBED' ? colors.accent : colors.textSecondary}
-              backgroundColor={realtimeStatus === 'SUBSCRIBED' ? colors.accentLight : colors.surfaceSecondary}
-            />
-          )}
-        </View>
-        <TouchableOpacity onPress={() => void loadRooms()} accessibilityLabel="Refresh focus rooms" style={{ padding: 6 }}>
-          <Ionicons name="refresh-outline" size={20} color={colors.accent} />
-        </TouchableOpacity>
-      </View>
-      {rooms.length === 0 ? (
-        <Text style={[ styles.body, { color: colors.textSecondary } ]}>
-          {loading ? 'Loading your rooms…' : 'No active rooms yet. Create one or join with a code.'}
-        </Text>
-      ) : rooms.map( ( { room, members } ) => (
-        <Card key={room.id} variant="outlined" style={styles.card}>
-          <View style={styles.roomHeader}>
-            <View style={styles.grow}>
-              <Text style={[ styles.title, { color: colors.text } ]}>{room.name}</Text>
-              <View style={[ styles.chipWrap, { marginTop: 4 } ]}>
-                <Badge
-                  label={( room.visibility || 'private' ).toUpperCase()}
-                  color={colors.textSecondary}
-                  backgroundColor={colors.surfaceSecondary}
+      {tab === 'discover' && (
+        <View style={styles.sectionStack}>
+          {searchOpen && (
+            <View style={styles.chipWrap}>
+              {( [
+                { id: 'all', label: 'All' },
+                { id: 'public', label: 'Public' },
+                { id: 'friends', label: 'Friends' },
+                { id: 'group', label: 'Groups' },
+              ] as const ).map( ( f ) => (
+                <Chip
+                  key={f.id}
+                  label={f.label}
+                  selected={visibilityFilter === f.id}
+                  onPress={() => setVisibilityFilter( f.id )}
                 />
-                <Badge
-                  label={
-                    room.country
-                      ? `${ room.city ? `${ room.city }, ` : '' }${ normalizeCountryName( room.country ) ?? room.country }`
-                      : 'Global'
-                  }
-                  color={colors.accent}
-                  backgroundColor={colors.accentLight}
-                />
-                {room.subject_name ? (
-                  <Badge
-                    label={room.subject_name}
-                    color={colors.accent}
-                    backgroundColor={colors.accentLight}
-                  />
-                ) : null}
-              </View>
-              <Text style={[ styles.body, { color: colors.textSecondary, marginTop: 4 } ]}>
-                {members.length} member{members.length === 1 ? '' : 's'} · {room.goal_minutes} min goal
-              </Text>
+              ) )}
             </View>
+          )}
+
+          {friendsStudying.length > 0 && (
+            <View style={styles.sectionStack}>
+              <Text style={[ styles.sectionLabel, { color: colors.text } ]}>Friends currently studying</Text>
+              {friendsStudying.map( ( f ) => (
+                <View key={f.user_id} style={[ styles.friendRow, { backgroundColor: colors.surface, borderColor: colors.borderSubtle } ]}>
+                  <View style={[ styles.friendDot, { backgroundColor: colors.accent } ]} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={[ styles.roomTitle, { color: colors.text } ]}>
+                      {f.display_name || ( f.username ? `@${ f.username }` : 'Study friend' )}
+                    </Text>
+                    <Text style={[ styles.roomMeta, { color: colors.textSecondary } ]}>
+                      {f.subject_name ? `Studying ${ f.subject_name }` : 'In study session'}
+                    </Text>
+                  </View>
+                  {f.room_id ? (
+                    <Button
+                      title="Join"
+                      size="sm"
+                      variant="outline"
+                      onPress={() => void handleJoinDiscoverable( f.room_id! )}
+                    />
+                  ) : null}
+                </View>
+              ) )}
+            </View>
+          )}
+
+          {scheduledRooms.length > 0 && (
+            <View style={styles.sectionStack}>
+              <Text style={[ styles.sectionLabel, { color: colors.text } ]}>Scheduled study sessions</Text>
+              {scheduledRooms.map( renderDiscoverCard )}
+            </View>
+          )}
+
+          <View style={styles.sectionHeaderRow}>
+            <Text style={[ styles.sectionLabel, { color: colors.text } ]}>Available rooms</Text>
             <TouchableOpacity
+              onPress={() => void loadDiscoverableRooms()}
               accessibilityRole="button"
-              accessibilityLabel={room.created_by === userId ? 'End room' : 'Leave room'}
-              hitSlop={12}
-              onPress={() => exitRoom( room )}
-              disabled={busy}
+              accessibilityLabel="Refresh available rooms"
+              style={styles.refreshBtn}
             >
-              <Ionicons name={room.created_by === userId ? 'close-circle-outline' : 'exit-outline'} size={22} color={colors.danger} />
+              <Ionicons name="refresh-outline" size={18} color={colors.accent} />
             </TouchableOpacity>
           </View>
-          <Text style={[ styles.code, { color: colors.accent } ]}>Invite code: {room.invite_code}</Text>
-          <Button
-            title="Share invitation"
-            variant="outline"
-            size="sm"
-            onPress={() => void shareText( room.name, `Join my focus room “${ room.name }”. Open Focus rooms and enter ${ room.invite_code }.` )}
-          />
-          <Button title={activeRoomId === room.id ? 'Close study session' : 'Open study session'} variant="outline"
-            onPress={() => setActiveRoomId( activeRoomId === room.id ? null : room.id )} />
-          {activeRoomId === room.id && <LiveStudySession key={userId + room.id} userId={userId} roomId={room.id} host={room.created_by === userId} />}
-          {members.map( ( member, index ) => {
-            const isStale = member.user_id !== userId &&
-              member.last_seen_at &&
-              Date.now() - new Date( member.last_seen_at ).getTime() > STALE_MEMBER_MS;
-            const statusText = isStale
-              ? 'Offline'
-              : member.status === 'on_break'
-                ? 'On break'
-                : member.status === 'focusing'
-                  ? 'Focusing'
-                  : 'Ready';
-            const dotColor = isStale
-              ? colors.textTertiary
-              : member.status === 'focusing'
-                ? colors.accent
-                : member.status === 'on_break'
-                  ? colors.breakRing
-                  : colors.textSecondary;
-            const displayName = member.user_id === userId
-              ? 'You'
-              : member.display_name || `Participant ${ index + 1 }`;
 
-            return (
-              <View key={member.user_id} style={styles.memberRow}>
-                <View style={[ styles.statusDot, { backgroundColor: dotColor } ]} />
-                <Text style={[ styles.body, { color: colors.text, flex: 1 } ]}>{displayName}</Text>
-                <Text style={[ styles.caption, { color: colors.textSecondary } ]}>{statusText}</Text>
-              </View>
-            );
-          } )}
-        </Card>
-      ) )}
+          {liveOrOpenRooms.length === 0 ? (
+            <EmptyState
+              icon="🌿"
+              title="No active rooms yet"
+              description="Create a room or join with an invite code to study alongside peers."
+              actionLabel="Create room"
+              onAction={() => router.push( '/rooms/create' as never )}
+            />
+          ) : (
+            liveOrOpenRooms.map( renderDiscoverCard )
+          )}
+        </View>
+      )}
+
+      {tab === 'friends' && (
+        <View style={styles.sectionStack}>
+          {friendsStudying.length > 0 && (
+            <View style={styles.sectionStack}>
+              <Text style={[ styles.sectionLabel, { color: colors.text } ]}>Friends currently studying</Text>
+              {friendsStudying.map( ( f ) => (
+                <View key={f.user_id} style={[ styles.friendRow, { backgroundColor: colors.surface, borderColor: colors.borderSubtle } ]}>
+                  <View style={[ styles.friendDot, { backgroundColor: colors.accent } ]} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={[ styles.roomTitle, { color: colors.text } ]}>
+                      {f.display_name || ( f.username ? `@${ f.username }` : 'Study friend' )}
+                    </Text>
+                    <Text style={[ styles.roomMeta, { color: colors.textSecondary } ]}>
+                      {f.subject_name ? `Studying ${ f.subject_name }` : 'Studying online'}
+                    </Text>
+                  </View>
+                  {f.room_id && (
+                    <Button title="Join" size="sm" variant="outline" onPress={() => void handleJoinDiscoverable( f.room_id! )} />
+                  )}
+                </View>
+              ) )}
+            </View>
+          )}
+
+          <Text style={[ styles.sectionLabel, { color: colors.text } ]}>Friends&apos; rooms</Text>
+          {filteredDiscover.length === 0 ? (
+            <EmptyState
+              icon="👥"
+              title="No friend rooms active right now"
+              description="Start a friends-only study room and invite your study partners."
+              actionLabel="Create friends room"
+              onAction={() => router.push( '/rooms/create' as never )}
+            />
+          ) : (
+            filteredDiscover.map( renderDiscoverCard )
+          )}
+        </View>
+      )}
+
+      {tab === 'my_rooms' && (
+        <View style={styles.sectionStack}>
+          <View style={styles.sectionHeaderRow}>
+            <View style={styles.eyebrowRow}>
+              <Text style={[ styles.sectionLabel, { color: colors.text } ]}>My rooms</Text>
+              {Boolean( roomSignature && realtimeStatus ) && (
+                <Badge
+                  label={realtimeStatus === 'SUBSCRIBED' ? 'Live' : 'Syncing'}
+                  color={realtimeStatus === 'SUBSCRIBED' ? colors.accent : colors.textSecondary}
+                  backgroundColor={realtimeStatus === 'SUBSCRIBED' ? colors.accentLight : colors.surfaceSecondary}
+                />
+              )}
+            </View>
+            <TouchableOpacity
+              onPress={() => void loadMyRooms()}
+              accessibilityRole="button"
+              accessibilityLabel="Refresh my rooms"
+              style={styles.refreshBtn}
+            >
+              <Ionicons name="refresh-outline" size={18} color={colors.accent} />
+            </TouchableOpacity>
+          </View>
+
+          {filteredMyRooms.length === 0 ? (
+            <EmptyState
+              icon="🎯"
+              title={loading ? 'Loading your rooms…' : 'You have not joined any rooms'}
+              description="Create a room or join an open space in Discover."
+              actionLabel="Create room"
+              onAction={() => router.push( '/rooms/create' as never )}
+            />
+          ) : (
+            filteredMyRooms.map( ( room ) => {
+              const statusLabel =
+                room.timer_phase === 'focus'
+                  ? 'Focusing'
+                  : room.timer_phase === 'break'
+                    ? 'On break'
+                    : room.timer_phase === 'paused'
+                      ? 'Paused'
+                      : 'Ready';
+              return (
+                <TouchableOpacity
+                  key={room.id}
+                  activeOpacity={0.85}
+                  onPress={() => router.push( `/rooms/${ room.id }` as never )}
+                  style={[ styles.roomCard, { backgroundColor: colors.surface, borderColor: colors.borderSubtle } ]}
+                >
+                  <View style={[ styles.roomIconBox, { backgroundColor: colors.accentLight } ]}>
+                    <Ionicons name={getSubjectIcon( room.subject_name )} size={18} color={colors.accent} />
+                  </View>
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <Text style={[ styles.roomTitle, { color: colors.text } ]} numberOfLines={1}>
+                      {room.name}
+                    </Text>
+                    <Text style={[ styles.roomMeta, { color: colors.textSecondary } ]} numberOfLines={1}>
+                      {room.member_count} member{room.member_count === 1 ? '' : 's'} · {room.goal_minutes} min · {statusLabel}
+                    </Text>
+                    {room.chat_enabled !== false && (
+                      <View style={styles.chatHintRow}>
+                        <Ionicons name="chatbubble-outline" size={12} color={colors.textTertiary} />
+                        <Text style={[ styles.chatHintText, { color: colors.textTertiary } ]}>
+                          {room.unread_chat_count > 0 ? `${ room.unread_chat_count } unread in room chat` : 'Room chat'}
+                        </Text>
+                      </View>
+                    )}
+                  </View>
+                  <Button
+                    title="Open"
+                    size="sm"
+                    onPress={() => router.push( `/rooms/${ room.id }` as never )}
+                  />
+                  <TouchableOpacity
+                    onPress={() => handleLeaveOrEnd( room )}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Options for ${ room.name }`}
+                    style={styles.moreBtn}
+                  >
+                    <Ionicons name="ellipsis-vertical" size={17} color={colors.textTertiary} />
+                  </TouchableOpacity>
+                </TouchableOpacity>
+              );
+            } )
+          )}
+        </View>
+      )}
+
+      {/* Join with Invite Code Sheet */}
+      <BottomSheet
+        visible={joinSheetOpen}
+        onClose={() => setJoinSheetOpen( false )}
+        title="Join with invite code"
+      >
+        <View style={{ gap: Spacing.md, paddingBottom: Spacing.md }}>
+          <Text style={[ styles.roomMeta, { color: colors.textSecondary } ]}>
+            Enter the 8-character code shared by the room host.
+          </Text>
+          <TextInput
+            value={inviteCode}
+            onChangeText={( val ) => setInviteCode( val.replace( /[^a-z0-9]/gi, '' ).slice( 0, 8 ).toUpperCase() )}
+            autoCapitalize="characters"
+            autoCorrect={false}
+            maxLength={8}
+            placeholder="e.g. A7K9P2QX"
+            placeholderTextColor={colors.textTertiary}
+            style={[
+              styles.codeInput,
+              { color: colors.text, borderColor: colors.border, backgroundColor: colors.surfaceSecondary },
+            ]}
+          />
+          <Button title="Join room" loading={joinBusy} onPress={() => void handleJoinCode()} />
+        </View>
+      </BottomSheet>
     </View>
   );
 }
 
 const styles = StyleSheet.create( {
-  container: { width: '100%', gap: Spacing.md, marginTop: Spacing.md },
-  heading: { fontSize: Typography.fontSize.lg, fontWeight: '700' },
-  card: { width: '100%', padding: Spacing.md, gap: Spacing.sm },
-  title: { fontSize: Typography.fontSize.base, fontWeight: '700' },
-  body: { fontSize: Typography.fontSize.sm, lineHeight: 20 },
-  caption: { fontSize: Typography.fontSize.xs },
-  input: { borderWidth: 1, borderRadius: BorderRadius.md, minHeight: 46, paddingHorizontal: Spacing.md, marginTop: Spacing.xs },
-  regionInput: { flexBasis: '48%', flexGrow: 1, minWidth: 120 },
-  joinRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm },
-  codeInput: { flex: 1 },
-  roomHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.sm },
-  grow: { flex: 1 },
-  code: { fontSize: Typography.fontSize.sm, fontWeight: '700', letterSpacing: 1 },
-  memberRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, minHeight: 32 },
-  statusDot: { width: 8, height: 8, borderRadius: 4 },
-  errorCard: { padding: Spacing.md, gap: Spacing.sm },
-  chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.xs },
-  discoverRow: {
+  container: { width: '100%', gap: Spacing.md },
+  authCard: { padding: Spacing.md, gap: Spacing.sm },
+  topHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+  },
+  screenTitle: { fontSize: Typography.fontSize.xl, fontWeight: '700', letterSpacing: -0.3 },
+  iconBtn: {
+    minWidth: TouchTarget.minimum,
+    minHeight: TouchTarget.minimum,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  heroCard: { padding: Spacing.md, gap: Spacing.xs },
+  eyebrowRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  eyebrowDot: { width: 7, height: 7, borderRadius: 4 },
+  eyebrow: { fontSize: 10, fontWeight: '800', letterSpacing: 0.8 },
+  heroTitle: { fontSize: Typography.fontSize.xl, fontWeight: '700', letterSpacing: -0.3 },
+  heroSub: { fontSize: Typography.fontSize.sm, lineHeight: 19, marginBottom: Spacing.xs },
+  heroActions: { flexDirection: 'row', gap: Spacing.sm, marginTop: Spacing.xs },
+  sectionStack: { gap: Spacing.sm },
+  sectionHeaderRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  sectionLabel: { fontSize: Typography.fontSize.base, fontWeight: '700' },
+  refreshBtn: { padding: 6 },
+  chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.xs },
+  roomCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: Spacing.sm,
-    borderTopWidth: 1,
-    paddingTop: Spacing.sm,
+    padding: Spacing.md,
+    borderRadius: BorderRadius.lg,
+    borderWidth: 1,
+  },
+  roomIconBox: {
+    width: 40,
+    height: 40,
+    borderRadius: BorderRadius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  titleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  roomTitle: { fontSize: Typography.fontSize.base, fontWeight: '700', flexShrink: 1 },
+  statusDot: { width: 7, height: 7, borderRadius: 4 },
+  roomMeta: { fontSize: Typography.fontSize.xs, lineHeight: 17 },
+  chatHintRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 },
+  chatHintText: { fontSize: 11, fontWeight: '600' },
+  friendRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    padding: Spacing.sm,
+    borderRadius: BorderRadius.md,
+    borderWidth: 1,
+  },
+  friendDot: { width: 8, height: 8, borderRadius: 4 },
+  moreBtn: {
+    minWidth: 32,
+    minHeight: TouchTarget.minimum,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  errorCard: { padding: Spacing.md, gap: Spacing.sm },
+  codeInput: {
+    borderWidth: 1,
+    borderRadius: BorderRadius.md,
+    minHeight: 48,
+    paddingHorizontal: Spacing.md,
+    fontSize: Typography.fontSize.md,
+    fontWeight: '700',
+    letterSpacing: 2,
   },
 } );

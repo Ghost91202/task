@@ -42,6 +42,12 @@ export function defaultPrivacySettings( userId: string ): UserPrivacySettings {
     who_can_invite_groups: 'friends',
     who_can_share_plans: 'friends',
     show_in_search: true,
+    who_can_message: 'friends',
+    allow_message_requests: true,
+    show_read_receipts: true,
+    show_typing_indicators: true,
+    who_can_see_online: 'friends',
+    who_can_see_last_seen: 'friends',
   };
 }
 
@@ -75,7 +81,7 @@ export const socialProfileRepository = {
     return String( data || check.normalized );
   },
 
-  async searchUsers( query: string ): Promise<UserSearchResult[]> {
+  async searchUsers( query: string, _viewerId?: string ): Promise<UserSearchResult[]> {
     const link = query.trim().match(/^(?:https?:\/\/[^/]+\/u\/|focus:\/\/u\/)([a-z0-9._]+)\/?$/i);
     const clean = (link?.[1] ?? query.trim()).replace( /^@+/, '' );
     if ( clean.length < 2 || !isSupabaseConfigured ) return [];
@@ -152,6 +158,10 @@ export const socialProfileRepository = {
       cover_url: ( p.cover_url as string | null ) ?? null,
       is_private: Boolean( p.is_private ),
       study_buddy_opt_in: p.study_buddy_opt_in as boolean | undefined,
+      study_preferences: ( p.study_preferences as EditableSocialProfile[ 'study_preferences' ] ) ?? {},
+      is_minor: Boolean( p.is_minor ),
+      passport_milestone_ids: Array.isArray( p.passport_milestone_ids ) ? ( p.passport_milestone_ids as string[] ) : [],
+      passport_visibility: ( p.passport_visibility as EditableSocialProfile[ 'passport_visibility' ] ) ?? 'followers',
       is_discoverable: p.is_discoverable === undefined ? true : Boolean( p.is_discoverable ),
       leaderboard_opt_in: Boolean( p.leaderboard_opt_in ),
       location_opt_in: Boolean( p.location_opt_in ),
@@ -162,25 +172,33 @@ export const socialProfileRepository = {
 
   async saveEditableProfile( userId: string, data: EditableSocialProfile ): Promise<void> {
     if ( !isSupabaseConfigured ) throw new Error( 'Sign in and connect to save public profile settings.' );
-    const { error: profileError } = await supabase
-      .from( 'profiles' )
-      .update( {
-        display_name: data.display_name,
-        bio: data.bio,
-        interests: data.interests,
-        education: data.education,
-        city: data.city,
-        country: data.country,
-        avatar_url: data.avatar_url,
-        cover_url: data.cover_url,
-        is_private: data.is_private,
-        is_discoverable: data.is_discoverable,
-        study_buddy_opt_in: data.study_buddy_opt_in,
-        leaderboard_opt_in: data.leaderboard_opt_in,
-        location_opt_in: data.location_opt_in,
-        updated_at: new Date().toISOString(),
-      } )
-      .eq( 'id', userId );
+    const basePatch: Record<string, unknown> = {
+      display_name: data.display_name,
+      bio: data.bio,
+      interests: data.interests,
+      education: data.education,
+      city: data.city,
+      country: data.country,
+      avatar_url: data.avatar_url,
+      cover_url: data.cover_url,
+      is_private: data.is_private,
+      is_discoverable: data.is_discoverable,
+      study_buddy_opt_in: data.study_buddy_opt_in,
+      leaderboard_opt_in: data.leaderboard_opt_in,
+      location_opt_in: data.location_opt_in,
+      updated_at: new Date().toISOString(),
+    };
+    const extendedPatch = {
+      ...basePatch,
+      ...( data.study_preferences !== undefined ? { study_preferences: data.study_preferences } : {} ),
+      ...( data.is_minor !== undefined ? { is_minor: data.is_minor } : {} ),
+      ...( data.passport_milestone_ids !== undefined ? { passport_milestone_ids: data.passport_milestone_ids } : {} ),
+      ...( data.passport_visibility !== undefined ? { passport_visibility: data.passport_visibility } : {} ),
+    };
+    let { error: profileError } = await supabase.from( 'profiles' ).update( extendedPatch ).eq( 'id', userId );
+    if ( profileError && /column/i.test( profileError.message ) ) {
+      ( { error: profileError } = await supabase.from( 'profiles' ).update( basePatch ).eq( 'id', userId ) );
+    }
     if ( profileError ) throw new Error( profileError.message );
 
     const { error: visError } = await supabase
@@ -343,7 +361,10 @@ export const socialProfileRepository = {
   async getStudyBuddyMatches( userId: string ): Promise<StudyBuddyMatch[]> {
     if ( !isSupabaseConfigured || !isUuid( userId ) ) return [];
     const { data, error } = await supabase.rpc( 'list_study_buddy_matches' );
-    if ( error ) throw error;
+    if ( error ) {
+      if ( /PGRST202|42883|does not exist/i.test( error.message ) ) return [];
+      throw error;
+    }
     return data ?? [];
   },
 };

@@ -5,16 +5,24 @@ import android.app.AppOpsManager
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.ComponentName
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.os.PowerManager
 import android.os.Process
+import android.provider.MediaStore
 import android.provider.Settings
+import android.util.Base64
 import android.view.accessibility.AccessibilityManager
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import java.io.File
+import java.io.FileOutputStream
 import java.util.Calendar
 
 class DigitalWellbeingModule : Module() {
@@ -114,6 +122,49 @@ class DigitalWellbeingModule : Module() {
     Function("getBlockedAttemptsCount") {
       val prefs = requireContext().getSharedPreferences(preferencesName(), Context.MODE_PRIVATE)
       prefs.getInt("blocked_attempts_today", 0)
+    }
+
+    AsyncFunction("writeTempShareImage") { base64Data: String, fileName: String, format: String ->
+      val context = requireContext()
+      val dir = File(context.cacheDir, "share_cards")
+      if (!dir.exists()) dir.mkdirs()
+      val cutoff = System.currentTimeMillis() - 3600_000L
+      dir.listFiles()?.forEach { f -> if (f.lastModified() < cutoff) f.delete() }
+
+      val bytes = Base64.decode(base64Data, Base64.DEFAULT)
+      val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        ?: throw IllegalArgumentException("Invalid share card image data")
+      val ext = if (format.equals("jpeg", ignoreCase = true)) "jpg" else "png"
+      val compressFmt = if (ext == "jpg") Bitmap.CompressFormat.JPEG else Bitmap.CompressFormat.PNG
+      val outFile = File(dir, "$fileName.$ext")
+      FileOutputStream(outFile).use { stream ->
+        bitmap.compress(compressFmt, 94, stream)
+      }
+      Uri.fromFile(outFile).toString()
+    }
+
+    AsyncFunction("saveGalleryShareImage") { base64Data: String, fileName: String, format: String ->
+      val context = requireContext()
+      val bytes = Base64.decode(base64Data, Base64.DEFAULT)
+      val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        ?: throw IllegalArgumentException("Invalid share card image data")
+      val ext = if (format.equals("jpeg", ignoreCase = true)) "jpg" else "png"
+      val mime = if (ext == "jpg") "image/jpeg" else "image/png"
+      val compressFmt = if (ext == "jpg") Bitmap.CompressFormat.JPEG else Bitmap.CompressFormat.PNG
+
+      val values = ContentValues().apply {
+        put(MediaStore.Images.Media.DISPLAY_NAME, "$fileName.$ext")
+        put(MediaStore.Images.Media.MIME_TYPE, mime)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+          put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/7ask")
+        }
+      }
+      val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+        ?: throw IllegalStateException("Could not save image to gallery")
+      context.contentResolver.openOutputStream(uri)?.use { stream ->
+        bitmap.compress(compressFmt, 94, stream)
+      }
+      uri.toString()
     }
 
     AsyncFunction("getInstalledApps") {

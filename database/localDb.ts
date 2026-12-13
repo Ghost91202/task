@@ -546,6 +546,49 @@ async function initTables( db: SQLite.SQLiteDatabase ): Promise<void> {
     );
     CREATE INDEX IF NOT EXISTS idx_local_reminder_occurrences_due
       ON local_reminder_occurrences(reminder_id, scheduled_at, status);
+    CREATE TABLE IF NOT EXISTS local_inbox_conversations (
+      user_id TEXT NOT NULL,
+      conversation_id TEXT NOT NULL,
+      payload_json TEXT NOT NULL,
+      is_pinned INTEGER NOT NULL DEFAULT 0,
+      last_message_at TEXT,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (user_id, conversation_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_local_inbox_sort
+      ON local_inbox_conversations(user_id, is_pinned DESC, last_message_at DESC);
+    CREATE TABLE IF NOT EXISTS local_messages (
+      user_id TEXT NOT NULL,
+      id TEXT NOT NULL,
+      conversation_id TEXT NOT NULL,
+      client_message_id TEXT NOT NULL,
+      payload_json TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (user_id, id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_local_messages_conv
+      ON local_messages(user_id, conversation_id, created_at DESC);
+    CREATE TABLE IF NOT EXISTS local_message_drafts (
+      user_id TEXT NOT NULL,
+      conversation_id TEXT NOT NULL,
+      draft_text TEXT NOT NULL,
+      reply_to_json TEXT,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (user_id, conversation_id)
+    );
+    CREATE TABLE IF NOT EXISTS local_pending_messages (
+      user_id TEXT NOT NULL,
+      client_message_id TEXT NOT NULL,
+      conversation_id TEXT NOT NULL,
+      payload_json TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      attempts INTEGER NOT NULL DEFAULT 0,
+      last_error TEXT,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (user_id, client_message_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_local_pending_msgs_conv
+      ON local_pending_messages(user_id, conversation_id, created_at ASC);
   ` );
 
   const taskColumns = await db.getAllAsync<{ name: string }>( 'PRAGMA table_info(local_study_tasks)' );
@@ -1631,7 +1674,8 @@ export async function clearAccountRecords( userId: string ) {
     const tables = [ 'local_exam_attempts', 'local_exam_topics', 'local_study_exams', 'local_flashcards', 'local_flashcard_decks', 'local_learning_notes',
       'local_study_tasks', 'local_study_plans', 'local_long_term_goals', 'local_focus_interruptions', 'local_sessions', 'local_goals', 'local_subjects',
       'local_daily_stats', 'local_preferences', 'local_blocked_apps', 'local_restriction_schedules', 'local_app_usage_logs',
-      'local_detox_sessions', 'local_habits', 'local_habit_completions', 'local_xp_events', 'local_user_achievements', 'sync_queue' ];
+      'local_detox_sessions', 'local_habits', 'local_habit_completions', 'local_xp_events', 'local_user_achievements', 'local_inbox_conversations',
+      'local_messages', 'local_message_drafts', 'local_pending_messages', 'sync_queue' ];
     for ( const table of tables ) await tx.runAsync( `DELETE FROM ${ table } WHERE user_id=?`, userId );
   } );
 }

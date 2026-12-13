@@ -210,15 +210,17 @@ export const useAuthStore = create<AuthState>( ( set, get ) => ( {
       if ( error ) throw error;
     }
     await storage.setGuestMode( false );
-    const [ { useStudyStore }, { useSubjectStore }, { useTimerStore }, { useNotificationStore } ] = await Promise.all( [
+    const [ { useStudyStore }, { useSubjectStore }, { useTimerStore }, { useNotificationStore }, { useMessagingStore } ] = await Promise.all( [
       import( './studyStore' ),
       import( './subjectStore' ),
       import( './timerStore' ),
       import( './notificationStore' ),
+      import( './messagingStore' ),
     ] );
     useStudyStore.getState().reset();
     useSubjectStore.getState().clearSubjects();
     useNotificationStore.getState().reset();
+    useMessagingStore.getState().reset();
     await useTimerStore.getState().resetTimer();
     authLoadVersion++;
     set( { status: 'UNAUTHENTICATED', authError: null, user: null, isGuest: false, isLoading: false } );

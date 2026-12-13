@@ -17,12 +17,12 @@ import { useAuthStore } from '../stores/authStore';
 import { useSettingsStore } from '../stores/settingsStore';
 import { Spacing, TouchTarget } from '../theme/spacing';
 import { Typography } from '../theme/typography';
-import type { EditableSocialProfile, FollowPermission, FriendPermission, InvitePermission } from '../types/social';
+import type { EditableSocialProfile, FollowPermission, FriendPermission, InvitePermission, MessagePermission } from '../types/social';
 
 export default function PrivacySafetyScreen() {
   const router = useRouter();
   const { user, isGuest } = useAuthStore();
-  const { colors } = useSettingsStore();
+  const { colors, mediaDownloadMode, chatSoundEnabled, updateChatPersonalization } = useSettingsStore();
 
   const userId = user?.id || '';
   const [ profile, setProfile ] = useState<EditableSocialProfile>( {
@@ -192,6 +192,145 @@ export default function PrivacySafetyScreen() {
               />
             ) )}
           </View>
+        </Card>
+
+        <Card variant="outlined" style={styles.card}>
+          <Text style={[ styles.sectionTitle, { color: colors.text } ]}>Messages &amp; Presence Privacy</Text>
+
+          <Text style={[ styles.fieldLabel, { color: colors.textSecondary } ]}>WHO CAN MESSAGE ME DIRECTLY</Text>
+          <View style={styles.chipsRow}>
+            {( [
+              { id: 'friends', label: 'Friends' },
+              { id: 'followers', label: 'Followers' },
+              { id: 'everyone', label: 'Everyone' },
+              { id: 'nobody', label: 'Nobody' },
+            ] as { id: MessagePermission; label: string }[] ).map( ( opt ) => (
+              <Chip
+                key={opt.id}
+                label={opt.label}
+                selected={( profile.privacy.who_can_message ?? 'friends' ) === opt.id}
+                onPress={() =>
+                  void persist( {
+                    ...profile,
+                    privacy: { ...profile.privacy, who_can_message: opt.id },
+                  } )
+                }
+              />
+            ) )}
+          </View>
+
+          <SettingsRow
+            title="Allow Message Requests"
+            subtitle="Route messages from non-connections into Requests for approval"
+            value={profile.privacy.allow_message_requests ?? true}
+            disabled={isGuest}
+            onValueChange={( val ) =>
+              void persist( {
+                ...profile,
+                privacy: { ...profile.privacy, allow_message_requests: val },
+              } )
+            }
+          />
+
+          <Text style={[ styles.fieldLabel, { color: colors.textSecondary } ]}>WHO CAN SEE MY ONLINE / STUDYING STATUS</Text>
+          <View style={styles.chipsRow}>
+            {( [
+              { id: 'friends', label: 'Friends' },
+              { id: 'followers', label: 'Followers' },
+              { id: 'everyone', label: 'Everyone' },
+              { id: 'nobody', label: 'Nobody' },
+            ] as { id: MessagePermission; label: string }[] ).map( ( opt ) => (
+              <Chip
+                key={`online-${ opt.id }`}
+                label={opt.label}
+                selected={( profile.privacy.who_can_see_online ?? 'friends' ) === opt.id}
+                onPress={() =>
+                  void persist( {
+                    ...profile,
+                    privacy: { ...profile.privacy, who_can_see_online: opt.id },
+                  } )
+                }
+              />
+            ) )}
+          </View>
+
+          <Text style={[ styles.fieldLabel, { color: colors.textSecondary } ]}>WHO CAN SEE LAST SEEN</Text>
+          <View style={styles.chipsRow}>
+            {( [
+              { id: 'friends', label: 'Friends' },
+              { id: 'followers', label: 'Followers' },
+              { id: 'everyone', label: 'Everyone' },
+              { id: 'nobody', label: 'Nobody' },
+            ] as { id: MessagePermission; label: string }[] ).map( ( opt ) => (
+              <Chip
+                key={`seen-${ opt.id }`}
+                label={opt.label}
+                selected={( profile.privacy.who_can_see_last_seen ?? 'friends' ) === opt.id}
+                onPress={() =>
+                  void persist( {
+                    ...profile,
+                    privacy: { ...profile.privacy, who_can_see_last_seen: opt.id },
+                  } )
+                }
+              />
+            ) )}
+          </View>
+
+          <SettingsRow
+            title="Read Receipts"
+            subtitle="Let accepted contacts know when you have read their messages"
+            value={profile.privacy.show_read_receipts ?? true}
+            disabled={isGuest}
+            onValueChange={( val ) =>
+              void persist( {
+                ...profile,
+                privacy: { ...profile.privacy, show_read_receipts: val },
+              } )
+            }
+          />
+
+          <SettingsRow
+            title="Typing Indicators"
+            subtitle="Show when you are typing in an active conversation"
+            value={profile.privacy.show_typing_indicators ?? true}
+            disabled={isGuest}
+            onValueChange={( val ) =>
+              void persist( {
+                ...profile,
+                privacy: { ...profile.privacy, show_typing_indicators: val },
+              } )
+            }
+          />
+
+          <SettingsRow
+            title="Chat Sound Effects"
+            subtitle="Subtle incoming/sent cues when active in a conversation"
+            value={chatSoundEnabled}
+            onValueChange={( val ) => void updateChatPersonalization( { chatSoundEnabled: val }, userId || 'guest' )}
+          />
+
+          <Text style={[ styles.fieldLabel, { color: colors.textSecondary } ]}>MEDIA AUTO-DOWNLOAD</Text>
+          <View style={styles.chipsRow}>
+            {( [
+              { id: 'wifi_only', label: 'Wi-Fi Only' },
+              { id: 'always', label: 'Always' },
+              { id: 'ask', label: 'Tap to Download' },
+            ] as const ).map( ( opt ) => (
+              <Chip
+                key={`media-${ opt.id }`}
+                label={opt.label}
+                selected={mediaDownloadMode === opt.id}
+                onPress={() => void updateChatPersonalization( { mediaDownloadMode: opt.id }, userId || 'guest' )}
+              />
+            ) )}
+          </View>
+
+          <SettingsRow
+            title="Notification Previews &amp; Quiet Mode"
+            subtitle="Control message previews, mentions, and Focus Quiet Mode"
+            icon="notifications-outline"
+            onPress={() => router.push( '/notifications-settings' as never )}
+          />
         </Card>
 
         <Card variant="outlined" style={styles.card}>

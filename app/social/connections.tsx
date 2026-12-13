@@ -223,9 +223,19 @@ export default function ConnectionsScreen() {
                   renderPersonRow(
                     b,
                     <View style={{ alignItems: 'flex-end', gap: 4 }}>
-                      {b.sharedInterests.length > 0 ? (
+                      {b.match_reasons && b.match_reasons.length > 0 ? (
+                        <Text style={{ color: colors.accent, fontSize: 11, fontWeight: '700' }}>
+                          {b.match_reasons[ 0 ]}
+                        </Text>
+                      ) : b.sharedInterests.length > 0 ? (
                         <Text style={{ color: colors.accent, fontSize: 11, fontWeight: '700' }}>
                           {b.sharedInterests.slice( 0, 2 ).join( ' · ' )}
+                        </Text>
+                      ) : null}
+                      {b.study_preferences?.availability ? (
+                        <Text style={{ color: colors.textSecondary, fontSize: 10 }}>
+                          {b.study_preferences.availability}
+                          {b.study_preferences.session_minutes ? ` · ${ b.study_preferences.session_minutes }m` : ''}
                         </Text>
                       ) : null}
                       <Button

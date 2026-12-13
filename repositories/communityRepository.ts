@@ -8,6 +8,7 @@ import type {
   PostComment,
   PostType,
   PostVisibility,
+  ReactionSummary,
   ReportReason,
   SocialNotification,
   SocialPost,
@@ -110,19 +111,32 @@ export const communityRepository = {
     const rows = ( rawPosts ?? [] ) as SocialPost[];
     if ( rows.length === 0 ) return { posts: [], nextCursor: null };
 
-    // Exclude muted & explicitly hidden posts
-    const [ mutesRes, hiddenRes, likesRes, savesRes ] = await Promise.all( [
+    // Exclude muted & explicitly hidden posts, and batch-load reactions, poll votes, and 1-comment preview
+    const postIds = rows.map( ( r ) => r.id );
+    const [ mutesRes, hiddenRes, likesRes, savesRes, reactRes, pollRes, previewCommentsRes ] = await Promise.all( [
       supabase.from( 'user_mutes' ).select( 'muted_id' ).eq( 'muter_id', params.userId ),
       supabase.from( 'hidden_posts' ).select( 'post_id' ).eq( 'user_id', params.userId ),
-      supabase.from( 'post_likes' ).select( 'post_id' ).eq( 'user_id', params.userId ).in( 'post_id', rows.map( ( r ) => r.id ) ),
-      supabase.from( 'saved_posts' ).select( 'post_id' ).eq( 'user_id', params.userId ).in( 'post_id', rows.map( ( r ) => r.id ) ),
+      supabase.from( 'post_likes' ).select( 'post_id' ).eq( 'user_id', params.userId ).in( 'post_id', postIds ),
+      supabase.from( 'saved_posts' ).select( 'post_id' ).eq( 'user_id', params.userId ).in( 'post_id', postIds ),
+      Promise.resolve( supabase.from( 'post_reactions' ).select( 'post_id,user_id,emoji' ).in( 'post_id', postIds ) ).then( ( r ) => r, () => ( { data: [] } ) ),
+      Promise.resolve( supabase.from( 'post_poll_votes' ).select( 'post_id,user_id,option_index' ).in( 'post_id', postIds ) ).then( ( r ) => r, () => ( { data: [] } ) ),
+      supabase
+        .from( 'post_comments' )
+        .select( 'id,post_id,user_id,parent_comment_id,content,created_at' )
+        .in( 'post_id', postIds )
+        .is( 'parent_comment_id', null )
+        .order( 'created_at', { ascending: false } )
+        .limit( Math.min( 30, postIds.length * 2 ) ),
     ] );
     const mutedIds = new Set( ( mutesRes.data ?? [] ).map( ( m: { muted_id: string } ) => m.muted_id ) );
     const hiddenIds = new Set( ( hiddenRes.data ?? [] ).map( ( h: { post_id: string } ) => h.post_id ) );
     const likedIds = new Set( ( likesRes.data ?? [] ).map( ( l: { post_id: string } ) => l.post_id ) );
     const savedIds = new Set( ( savesRes.data ?? [] ).map( ( s: { post_id: string } ) => s.post_id ) );
 
-    const authorIds = Array.from( new Set( rows.map( ( r ) => r.user_id ) ) );
+    const previewRows = ( previewCommentsRes.data ?? [] ) as PostComment[];
+    const authorIds = Array.from(
+      new Set( [ ...rows.map( ( r ) => r.user_id ), ...previewRows.map( ( c ) => c.user_id ) ] )
+    );
     const { data: authors } = await supabase
       .from( 'profiles' )
       .select( 'id, username, display_name, avatar_url' )
@@ -132,10 +146,59 @@ export const communityRepository = {
         .map( ( a ) => [ a.id, a ] )
     );
 
+    // Group reactions per post
+    const reactBuckets = new Map<string, Map<string, { count: number; mine: boolean }>>();
+    for ( const r of ( reactRes.data ?? [] ) as { post_id: string; user_id: string; emoji: string }[] ) {
+      let bucket = reactBuckets.get( r.post_id );
+      if ( !bucket ) {
+        bucket = new Map();
+        reactBuckets.set( r.post_id, bucket );
+      }
+      const cur = bucket.get( r.emoji ) ?? { count: 0, mine: false };
+      cur.count += 1;
+      if ( r.user_id === params.userId ) cur.mine = true;
+      bucket.set( r.emoji, cur );
+    }
+
+    // Group poll votes per post
+    const pollCounts = new Map<string, number[]>();
+    const myPollVote = new Map<string, number>();
+    for ( const v of ( pollRes.data ?? [] ) as { post_id: string; user_id: string; option_index: number }[] ) {
+      const counts = pollCounts.get( v.post_id ) ?? [ 0, 0, 0, 0 ];
+      if ( v.option_index >= 0 && v.option_index < 10 ) {
+        while ( counts.length <= v.option_index ) counts.push( 0 );
+        counts[ v.option_index ] += 1;
+      }
+      pollCounts.set( v.post_id, counts );
+      if ( v.user_id === params.userId ) myPollVote.set( v.post_id, v.option_index );
+    }
+
+    // Keep at most 1 latest comment preview per post
+    const previewByPost = new Map<string, PostComment[]>();
+    for ( const c of previewRows ) {
+      if ( previewByPost.has( c.post_id ) ) continue;
+      const cAuthor = authorMap.get( c.user_id );
+      previewByPost.set( c.post_id, [
+        {
+          ...c,
+          author_username: cAuthor?.username ?? null,
+          author_display_name: cAuthor?.display_name ?? null,
+        },
+      ] );
+    }
+
     const visible = rows
       .filter( ( p ) => !mutedIds.has( p.user_id ) && !hiddenIds.has( p.id ) )
       .map( ( p ) => {
         const author = authorMap.get( p.user_id );
+        const rMap = reactBuckets.get( p.id );
+        const reactions: ReactionSummary[] = rMap
+          ? Array.from( rMap.entries() ).map( ( [ emoji, val ] ) => ( {
+              emoji,
+              count: val.count,
+              reacted_by_me: val.mine,
+            } ) )
+          : [];
         return {
           ...p,
           author_username: author?.username ?? null,
@@ -143,6 +206,10 @@ export const communityRepository = {
           author_avatar_url: author?.avatar_url ?? null,
           liked_by_me: likedIds.has( p.id ),
           saved_by_me: savedIds.has( p.id ),
+          reactions,
+          poll_votes: pollCounts.get( p.id ),
+          my_poll_vote: myPollVote.has( p.id ) ? myPollVote.get( p.id )! : null,
+          preview_comments: previewByPost.get( p.id ) ?? [],
         };
       } );
 
@@ -239,27 +306,126 @@ export const communityRepository = {
     invalidateCachePrefix( userId, 'feed' );
   },
 
-  async getComments( postId: string ): Promise<PostComment[]> {
+  async togglePostReaction( postId: string, userId: string, emoji: string, currentlyReacted: boolean ): Promise<void> {
+    if ( currentlyReacted ) {
+      const { error } = await supabase
+        .from( 'post_reactions' )
+        .delete()
+        .eq( 'post_id', postId )
+        .eq( 'user_id', userId )
+        .eq( 'emoji', emoji );
+      if ( error ) throw new Error( error.message );
+    } else {
+      const { error } = await supabase
+        .from( 'post_reactions' )
+        .upsert( { post_id: postId, user_id: userId, emoji } );
+      if ( error ) throw new Error( error.message );
+    }
+    invalidateCachePrefix( userId, 'feed' );
+  },
+
+  async votePoll( postId: string, userId: string, optionIndex: number ): Promise<void> {
+    const { error } = await supabase
+      .from( 'post_poll_votes' )
+      .insert( { post_id: postId, user_id: userId, option_index: optionIndex } );
+    if ( error ) {
+      if ( error.code === '23505' ) throw new Error( 'You have already voted in this poll.' );
+      throw new Error( error.message );
+    }
+    invalidateCachePrefix( userId, 'feed' );
+  },
+
+  async getComments( postId: string, viewerId?: string, sort: 'latest' | 'oldest' | 'top' = 'oldest', limit = 40, offset = 0 ): Promise<PostComment[]> {
     if ( !isSupabaseConfigured ) return [];
     const { data, error } = await supabase
       .from( 'post_comments' )
       .select( '*' )
       .eq( 'post_id', postId )
-      .order( 'created_at', { ascending: true } )
-      .limit( 100 );
+      .order( 'created_at', { ascending: sort !== 'latest' } )
+      .range( offset, offset + limit - 1 );
     if ( error ) throw new Error( error.message );
     const list = ( data ?? [] ) as PostComment[];
     if ( list.length === 0 ) return [];
     const authorIds = Array.from( new Set( list.map( ( c ) => c.user_id ) ) );
-    const { data: profs } = await supabase.from( 'profiles' ).select( 'id, username, display_name' ).in( 'id', authorIds );
+    const commentIds = list.map( ( c ) => c.id );
+    const [ profRes, reactRes ] = await Promise.all( [
+      supabase.from( 'profiles' ).select( 'id, username, display_name, avatar_url' ).in( 'id', authorIds ),
+      Promise.resolve( supabase.from( 'comment_reactions' ).select( 'comment_id, user_id, emoji' ).in( 'comment_id', commentIds ) ).then( ( r ) => r, () => ( { data: [] } ) ),
+    ] );
     const map = new Map(
-      ( ( profs ?? [] ) as { id: string; username: string | null; display_name: string | null }[] ).map( ( p ) => [ p.id, p ] )
+      ( ( profRes.data ?? [] ) as { id: string; username: string | null; display_name: string | null; avatar_url: string | null }[] ).map( ( p ) => [ p.id, p ] )
     );
-    return list.map( ( c ) => ( {
-      ...c,
-      author_username: map.get( c.user_id )?.username ?? null,
-      author_display_name: map.get( c.user_id )?.display_name ?? null,
-    } ) );
+    const reactBuckets = new Map<string, Map<string, { count: number; mine: boolean }>>();
+    for ( const r of ( reactRes.data ?? [] ) as { comment_id: string; user_id: string; emoji: string }[] ) {
+      let bucket = reactBuckets.get( r.comment_id );
+      if ( !bucket ) {
+        bucket = new Map();
+        reactBuckets.set( r.comment_id, bucket );
+      }
+      const cur = bucket.get( r.emoji ) ?? { count: 0, mine: false };
+      cur.count += 1;
+      if ( viewerId && r.user_id === viewerId ) cur.mine = true;
+      bucket.set( r.emoji, cur );
+    }
+    const hydrated = list.map( ( c ) => {
+      const rMap = reactBuckets.get( c.id );
+      return {
+        ...c,
+        author_username: map.get( c.user_id )?.username ?? null,
+        author_display_name: map.get( c.user_id )?.display_name ?? null,
+        author_avatar_url: map.get( c.user_id )?.avatar_url ?? null,
+        reactions: rMap
+          ? Array.from( rMap.entries() ).map( ( [ emoji, v ] ) => ( {
+              emoji,
+              count: v.count,
+              reacted_by_me: v.mine,
+            } ) )
+          : [],
+      };
+    } );
+    if ( sort === 'top' ) {
+      return hydrated.sort( ( a, b ) => {
+        const aScore = ( a.reactions ?? [] ).reduce( ( sum, r ) => sum + r.count, 0 );
+        const bScore = ( b.reactions ?? [] ).reduce( ( sum, r ) => sum + r.count, 0 );
+        return bScore - aScore;
+      } );
+    }
+    return hydrated;
+  },
+
+  async toggleCommentReaction( commentId: string, userId: string, emoji: string, currentlyReacted: boolean ): Promise<void> {
+    if ( currentlyReacted ) {
+      const { error } = await supabase
+        .from( 'comment_reactions' )
+        .delete()
+        .eq( 'comment_id', commentId )
+        .eq( 'user_id', userId )
+        .eq( 'emoji', emoji );
+      if ( error ) throw new Error( error.message );
+    } else {
+      const { error } = await supabase
+        .from( 'comment_reactions' )
+        .upsert( { comment_id: commentId, user_id: userId, emoji } );
+      if ( error ) throw new Error( error.message );
+    }
+  },
+
+  async editComment( commentId: string, userId: string, content: string ): Promise<void> {
+    const { error } = await supabase
+      .from( 'post_comments' )
+      .update( { content: content.trim(), edited_at: new Date().toISOString() } )
+      .eq( 'id', commentId )
+      .eq( 'user_id', userId );
+    if ( error ) throw new Error( error.message );
+  },
+
+  async deleteComment( commentId: string, userId: string ): Promise<void> {
+    const { error } = await supabase
+      .from( 'post_comments' )
+      .delete()
+      .eq( 'id', commentId )
+      .eq( 'user_id', userId );
+    if ( error ) throw new Error( error.message );
   },
 
   async addComment( postId: string, userId: string, content: string, parentCommentId?: string | null ): Promise<PostComment> {

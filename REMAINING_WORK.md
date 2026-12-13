@@ -32,13 +32,18 @@
 
 ### Phase 5 — Sage Flow Visual Refinement & Native APK Build
 - Upgraded `components/ui/FlowCard.tsx` with gradient-depth SVG geometry (`wave`, `orbit`, `contour`, `horizon`, `aurora`), `standard`/`hero` radii, optional reduced-motion-safe entrance fade, and `useId()` stability; applied selectively to Home hero (`orbit`), Flashcards Revision center (`aurora`), Exam prep cards (`contour`), Profile Milestones (`aurora`), and Focus World hero (`contour`) while keeping lists/settings/forms clean and flat.
-- Compiled local Android `arm64-v8a` release APK (`android/app/build/outputs/apk/release/app-release.apk`, `22 MB`) via Gradle.
+- Compiled local Android `arm64-v8a` release APK (`android/app/build/outputs/apk/release/app-release.apk`, `22 MB`) via Gradle prior to the Share Studio Kotlin additions.
+
+### Phase 6 — Messaging, Study Together Redesign, Dedicated Comments, Share Studio & Engagement
+- Implemented full Direct & Group Messaging (`app/messages/index.tsx`, `app/messages/[id].tsx`, `repositories/messagingRepository.ts`, `stores/messagingStore.ts`, `database/localDb.ts`, `supabase/migrations/20261213000500_messaging_social_upgrade.sql`), Message Requests, typing indicators, privacy settings (`app/privacy.tsx`), WhatsApp-style notification grouping/quick-reply (`send-push-notifications/index.ts`, `utils/deviceNotifications.ts`, `app/_layout.tsx`), and single authoritative `totalUnreadMessages` badge on Community tab & header.
+- Redesigned Study Together (`components/engagement/FocusRoomPanel.tsx`), built `/rooms/create`, dedicated Active Study Room (`/rooms/[id]`) with authoritative shared timer (`utils/roomTimerMath.ts`), and separated `/rooms/[id]/chat`.
+- Upgraded Community Feed (`FeedView.tsx`), Polls, Emoji Picker (`EmojiPickerSheet.tsx`), Reactions (`ReactionBar.tsx`), dedicated `/community/comments/[postId]`, Share Studio (`/share`, `utils/shareCardSvg.ts`, `utils/shareCardExport.ts`, `DigitalWellbeingModule.kt` image writer), and `/community/engagement`.
 
 ---
 
 ## Remaining External / Hardware Blockers
 
-1. **Deploy Pending Supabase Migrations & Edge Functions**: Run `supabase db push` / SQL deployment for `20261213000100`–`20261213000400` and deploy `send-push-notifications` (`supabase` and `deno` CLIs are absent locally). Must resolve the currently live `get_world_activity` HTTP 400 (`DELETE` inside `STABLE` function) on Supabase.
-2. **Multi-Account Live Integration Verification**: Test 2+ signed-in accounts against deployed Supabase for room creation/discovery/join, Realtime presence expiry, RLS boundaries, and actual Expo push receipt delivery.
-3. **Physical Android Device / Emulator Verification**: Install `android/app/build/outputs/apk/release/app-release.apk` (`adb devices` currently empty) to verify native Digital Wellbeing app blocking, `FocusBootReceiver`, home-screen widgets, exact-alarm & notification actions, TalkBack, and 60 FPS profiling.
+1. **Deploy Pending Supabase Migrations & Edge Functions**: Run `supabase db push` / SQL deployment for `20261213000100`–`20261213000500` (including `20261213000300_focus_world_rooms_discovery.sql` and `20261213000500_messaging_social_upgrade.sql`) and deploy updated `send-push-notifications` (`supabase` and `deno` CLIs are absent locally). Must apply `20261213000500` to enable live DM/group RPCs, `post_reactions`, `post_poll_votes`, `focus_room_members.last_read_chat_at`, and non-recursive `study_challenges` RLS (`is_challenge_participant`).
+2. **Multi-Account Live Integration Verification**: Test 2+ signed-in accounts against deployed Supabase for DMs, message requests, group chats, read receipts, room creation/discovery/join/shared timer, Realtime presence expiry, RLS boundaries, and actual Expo push receipt delivery.
+3. **Java Runtime & Physical Android Device / Emulator Verification**: Install JDK locally to recompile the APK including the Share Studio `DigitalWellbeingModule.kt` image helpers, then install on physical Android hardware (`adb devices` currently empty) to verify Share Studio MediaStore/native sharing, DM Quick Reply push actions, Digital Wellbeing app blocking, `FocusBootReceiver`, home-screen widgets, TalkBack, and 60 FPS profiling.
 4. **EAS Project Slug & Play Billing**: Align `app.json` `"slug": "7ask"` vs EAS project slug `"app"`, and provision `EXPO_PUBLIC_REVENUECAT_ANDROID_KEY` & Play Console product IDs.

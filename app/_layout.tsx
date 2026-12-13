@@ -14,6 +14,11 @@ import { supabase } from '../services/supabase/client';
 import { ToastHost } from '../components/ui/Toast';
 import { AppAlertHost } from '../components/ui/AppAlertHost';
 import { AppErrorBoundary } from '../components/ui/AppErrorBoundary';
+import {
+  consumePendingNotificationTarget,
+  resolveNotificationRoute,
+  setPendingNotificationTarget,
+} from '../utils/deepLinkRouter';
 
 export default function RootLayout() {
   const initializeAuth = useAuthStore( ( state ) => state.initializeAuth );
@@ -191,20 +196,69 @@ export default function RootLayout() {
           notifications.clearLastNotificationResponse();
           return;
         }
+        if ( actionId === 'reply_message' ) {
+          const data = response.notification.request.content.data ?? {};
+          const convId = typeof data.entityId === 'string' ? data.entityId : null;
+          const replyText = typeof response.userText === 'string' ? response.userText.trim() : '';
+          const authState = useAuthStore.getState();
+          if ( convId && replyText && activeUserId && !authState.isGuest ) {
+            void Promise.all( [
+              import( '../stores/messagingStore' ),
+              import( '../repositories/messagingRepository' ),
+            ] )
+              .then( async ( [ { useMessagingStore }, { messagingRepository } ] ) => {
+                await useMessagingStore.getState().sendMessage( {
+                  userId: activeUserId,
+                  senderName: authState.user?.display_name ?? null,
+                  conversationId: convId,
+                  content: replyText,
+                  messageType: 'text',
+                } );
+                await messagingRepository.markConversationRead( convId, null );
+              } )
+              .catch( console.warn );
+          }
+          notifications.clearLastNotificationResponse();
+          return;
+        }
+        if ( actionId === 'mark_message_read' ) {
+          const data = response.notification.request.content.data ?? {};
+          const convId = typeof data.entityId === 'string' ? data.entityId : null;
+          if ( convId && activeUserId && !useAuthStore.getState().isGuest ) {
+            void import( '../stores/messagingStore' )
+              .then( ( { useMessagingStore } ) => useMessagingStore.getState().markRead( activeUserId, convId, null ) )
+              .catch( console.warn );
+          }
+          notifications.clearLastNotificationResponse();
+          return;
+        }
+        if ( actionId === 'mute_conversation' ) {
+          const data = response.notification.request.content.data ?? {};
+          const convId = typeof data.entityId === 'string' ? data.entityId : null;
+          if ( convId && activeUserId && !useAuthStore.getState().isGuest ) {
+            void import( '../repositories/messagingRepository' )
+              .then( ( { messagingRepository } ) =>
+                messagingRepository.updateConversationPref( convId, activeUserId, { is_muted: true } )
+              )
+              .catch( console.warn );
+          }
+          notifications.clearLastNotificationResponse();
+          return;
+        }
         const data = response.notification.request.content.data ?? {};
         notifications.clearLastNotificationResponse();
-        if ( data.userId && data.userId !== activeUserId ) return;
+        if ( !useAuthStore.getState().user && !useAuthStore.getState().isGuest ) {
+          setPendingNotificationTarget( data );
+          return;
+        }
+        const resolved = resolveNotificationRoute( data, activeUserId );
+        if ( resolved ) {
+          router.push( resolved as never );
+          return;
+        }
         const kind = typeof data.kind === 'string' ? data.kind : '';
-        const entityType = typeof data.entityType === 'string' ? data.entityType : '';
         const entityId = typeof data.entityId === 'string' ? data.entityId : typeof data.sourceId === 'string' ? data.sourceId : null;
-
-        if ( kind === 'follow_request' || kind === 'friend_request' ) router.push( '/social/connections?tab=requests' as never );
-        else if ( entityType === 'room' || kind === 'room_invite' ) router.push( '/(tabs)/timer?view=rooms' as never );
-        else if ( entityType === 'plan' || kind === 'plan_shared' || kind === 'task_assigned' ) router.push( '/planner/shared' as never );
-        else if ( entityType === 'journal' && entityId ) router.push( `/journal/shared?id=${ entityId }` as never );
-        else if ( entityType === 'group' && entityId ) router.push( `/groups/${ entityId }` as never );
-        else if ( entityType === 'profile' && entityId ) router.push( `/profile/public?userId=${ entityId }` as never );
-        else if ( kind === 'exam' ) router.push( '/learn/exams' );
+        if ( kind === 'exam' ) router.push( '/learn/exams' );
         else if ( kind === 'task' && entityId ) router.push( `/planner/task-editor?id=${ entityId }` as never );
         else if ( kind === 'task' ) router.push( '/planner' );
         else if ( kind === 'habit' ) router.push( '/learn/habits' as never );
@@ -269,7 +323,13 @@ export default function RootLayout() {
       ( user && !isGuest && isAuthRoute && !isPasswordResetRoute && segments.join( '/' ) !== '(auth)/username-setup' ) ||
       ( ( user || isGuest ) && isOnboardingRoute && !isRevisitingOnboarding )
     ) {
-      router.replace( '/(tabs)' );
+      const pending = consumePendingNotificationTarget();
+      const pendingRoute = pending ? resolveNotificationRoute( pending, user?.id ) : null;
+      if ( pendingRoute ) {
+        router.replace( pendingRoute as never );
+      } else {
+        router.replace( '/(tabs)' );
+      }
     }
   }, [ hasCompletedOnboarding, isGuest, isLoading, isRevisitingOnboarding, router, segments, user ] );
 

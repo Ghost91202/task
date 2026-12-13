@@ -19,11 +19,15 @@
 ## Rendering, Asset & Bundle Measurements (Verified 2026-12-13)
 - **Asset Optimization (`assets/`)**:
   - Resized `assets/icon.png` (`1.2 MB`, `1024×1024`), `assets/favicon.png` (`4.3 KB`), and 6 bundled `24 KB` `.wav` ambient audio loops (`assets/audio/*.wav`).
-  - Lightweight SVG vector geometry for `FlowCard` (`Wave`, `Orbit`, `Contour`, `Horizon`, `Aurora`), `FocusWorldGlobe`, and `FocusWorldMap` using `React.useId()` gradient IDs and reduced-motion/off-screen pause awareness.
-- **Production Bundle & Native APK Sizes (Measured 2026-12-13)**:
-  - Android production JS export (`EXPO_NO_TELEMETRY=1 npx expo export --platform android`): **`12 MB` total `dist/`** (`2,293` modules, Hermes `.hbc` `7.7 MB`).
-  - Web production export (`EXPO_NO_TELEMETRY=1 npx expo export --platform web`): **`9.4 MB` total `dist/`** (`1,887` modules, main entry JS `4.6 MB`).
-  - Compiled Android `arm64-v8a` release APK (`./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a --no-daemon`): **`22 MB`** (`android/app/build/outputs/apk/release/app-release.apk`, built in `5m 35s` with R8 minification & resource shrinking enabled).
+  - Lightweight SVG vector geometry for `FlowCard` (`Wave`, `Orbit`, `Contour`, `Horizon`, `Aurora`), `FocusWorldGlobe`, `FocusWorldMap`, and Share Studio (`utils/shareCardSvg.ts` — pure SVG string generation without heavyweight canvas/emoji asset bundles).
+- **Messaging & Feed Optimization**:
+  - **Cache-First SQLite Inbox & Conversations (`database/localDb.ts`, `repositories/messagingRepository.ts`)**: `local_inbox_conversations`, `local_messages`, `local_message_drafts`, and `local_pending_messages` render cached conversations immediately before background reconciliation; single aggregated `get_inbox_summaries` RPC eliminates per-conversation N+1 queries for last message, peer profile, and unread counts.
+  - **Cursor Pagination & Scoped Subscriptions (`stores/messagingStore.ts`)**: Messages paginate deterministically by `created_at` cursor (30 per page); Realtime opens only 1 user-scoped inbox channel plus 1 active-conversation channel (`conv-live-*`) with ephemeral Broadcast typing indicators (throttled `>= 2s`, zero per-keystroke DB writes).
+  - **Feed & Comment Separation (`FeedView.tsx`, `app/community/comments/[postId].tsx`)**: Removed full inline comment threads from feed rows (batched 1-comment preview + on-demand paginated comment route).
+- **Production Bundle Sizes (Measured after final edit 2026-12-13)**:
+  - Android production JS export (`EXPO_NO_TELEMETRY=1 npx expo export --platform android`): **`2,312` modules**, passed.
+  - Web production export (`EXPO_NO_TELEMETRY=1 npx expo export --platform web`): **`1,906` modules**, **`9.6 MB` total `dist/`** (entry JS `4.8 MB`).
+  - Earlier Android `arm64-v8a` release APK (`./gradlew assembleRelease`, prior to Share Studio Kotlin helpers): `22 MB` in `5m 35s` (requires JDK locally to recompile after Kotlin Share Studio additions).
 
-## Not Verified (Requires Physical Android Hardware)
-- Cold/warm APK startup latency, JavaScript/native heap memory footprint, 60 FPS scroll frame timing, and battery impact under Android Doze / OEM power management (no physical Android device or emulator connected via `adb`).
+## Not Verified (Requires Physical Android Hardware & Live Deployed Backend)
+- Cold/warm APK startup latency, JavaScript/native heap memory footprint, 60 FPS scroll frame timing, live Supabase Postgres `EXPLAIN ANALYZE` query plans on `20261213000500_messaging_social_upgrade.sql`, and multi-device message delivery p95 latency (no physical Android device via `adb` and no `supabase` CLI in environment).

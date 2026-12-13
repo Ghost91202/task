@@ -25,6 +25,10 @@ class SyncManager {
           useStudyStore.getState().setSyncState( 'offline' );
         } else if ( this.activeUserId ) {
           void this.syncNow( this.activeUserId );
+          const reconnectUser = this.activeUserId;
+          void import( '../../stores/messagingStore' )
+            .then( ( { useMessagingStore } ) => useMessagingStore.getState().reconnectAndSync( reconnectUser ) )
+            .catch( () => { } );
         }
       } );
     }

@@ -88,15 +88,29 @@ Deno.serve(async (request) => {
       supabase.from("push_devices").select("push_token").eq("user_id", row.recipient_id).eq("active", true),
     ]);
 
+    const isMsgEvent =
+      row.event_type === "dm_message" ||
+      row.event_type === "group_message" ||
+      row.event_type === "message_reply" ||
+      row.event_type === "message_accepted";
+    const isMsgReqEvent = row.event_type === "message_request";
+    const isMentionEvent = row.event_type === "mention";
+
     const categorySuppressed =
       userPref?.notifications_enabled === false ||
       (notifPref &&
         ((row.event_type.includes("room") && notifPref.study_rooms_enabled === false) ||
-          (row.event_type.includes("group") && notifPref.groups_enabled === false) ||
+          (row.event_type.includes("group") && !isMsgEvent && notifPref.groups_enabled === false) ||
           (row.event_type.includes("achievement") && notifPref.achievements_enabled === false) ||
+          (isMsgEvent && notifPref.messages_enabled === false) ||
+          (isMsgReqEvent && notifPref.message_requests_enabled === false) ||
+          (isMentionEvent && notifPref.mentions_enabled === false) ||
           (!row.event_type.includes("room") &&
             !row.event_type.includes("group") &&
             !row.event_type.includes("achievement") &&
+            !isMsgEvent &&
+            !isMsgReqEvent &&
+            !isMentionEvent &&
             notifPref.social_enabled === false))) ||
       (notifPref &&
         isQuietHoursNow(
@@ -126,19 +140,34 @@ Deno.serve(async (request) => {
     const payload = row.payload as { title?: string; body?: string; entity_type?: string; entity_id?: string };
     const privacyMode = notifPref?.preview_privacy ?? "hide_sensitive";
 
-    const pushTitle = privacyMode === "generic" ? "7ask notification" : payload.title ?? "7ask notification";
+    const pushTitle = privacyMode === "generic" ? "7ask" : payload.title ?? "7ask notification";
     const pushBody =
       privacyMode === "generic"
-        ? "Open 7ask to view your activity."
-        : privacyMode === "hide_sensitive" && (payload.entity_type === "journal" || payload.entity_type === "group")
-          ? "Open 7ask to view this private study update."
+        ? isMsgEvent || isMsgReqEvent
+          ? "You have a new message."
+          : "Open 7ask to view your activity."
+        : privacyMode === "hide_sensitive" &&
+            (payload.entity_type === "journal" ||
+              payload.entity_type === "group" ||
+              payload.entity_type === "conversation")
+          ? isMsgEvent
+            ? "New message"
+            : "Open 7ask to view this private study update."
           : payload.body ?? "Open 7ask for the latest update.";
+
+    const threadId =
+      payload.entity_type === "conversation" && payload.entity_id
+        ? `conv_${payload.entity_id}`
+        : undefined;
 
     const messages = devices.map((device) => ({
       to: device.push_token,
       sound: "default",
       title: pushTitle,
       body: pushBody,
+      channelId: isMsgEvent || isMsgReqEvent ? "messages" : "default",
+      categoryId: isMsgEvent ? "7ask_direct_message" : undefined,
+      ...(threadId ? { threadId, collapseId: threadId } : {}),
       data: {
         eventId: row.event_id,
         kind: row.event_type,

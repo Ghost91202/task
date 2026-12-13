@@ -12,12 +12,16 @@ import { EmptyState } from '../../components/ui/EmptyState';
 import { useToastStore } from '../../components/ui/Toast';
 import { ACHIEVEMENTS } from '../../constants/achievements';
 import { socialProfileRepository } from '../../repositories/socialProfileRepository';
+import { messagingRepository } from '../../repositories/messagingRepository';
+import { socialExtensionRepository } from '../../repositories/socialExtensionRepository';
+import { formatStudyStatusLabel } from '../../components/social/StudyStatusSheet';
 import { isSupabaseConfigured, supabase } from '../../services/supabase/client';
 import { useAuthStore } from '../../stores/authStore';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { BorderRadius, Spacing, TouchTarget } from '../../theme/spacing';
 import { Typography } from '../../theme/typography';
 import type { PublicProfileData } from '../../types/social';
+import type { VisibleStudyStatus } from '../../types/messaging';
 
 export default function PublicProfileScreen() {
   const { userId: paramUserId, username: paramUsername, preview } = useLocalSearchParams<{
@@ -31,6 +35,7 @@ export default function PublicProfileScreen() {
 
   const [ loading, setLoading ] = useState( true );
   const [ profile, setProfile ] = useState<PublicProfileData | null>( null );
+  const [ studyStatus, setStudyStatus ] = useState<VisibleStudyStatus | null>( null );
   const [ actionBusy, setActionBusy ] = useState( false );
   const [ blockDialogVisible, setBlockDialogVisible ] = useState( false );
 
@@ -42,6 +47,11 @@ export default function PublicProfileScreen() {
         username: paramUsername, preview:preview === '1',
       } );
       setProfile( data );
+      if ( data?.id && preview !== '1' ) {
+        void socialExtensionRepository.getVisibleStudyStatus( data.id ).then( setStudyStatus ).catch( () => { } );
+      } else {
+        setStudyStatus( null );
+      }
     } catch ( error ) {
       console.error( '[PublicProfile] Load error:', error );
       setProfile( null );
@@ -199,6 +209,11 @@ export default function PublicProfileScreen() {
                 <Text style={[ styles.handle, { color: colors.accent } ]}>
                   @{profile.username || 'no_username'} {profile.is_private ? '· Private' : '· Public'}
                 </Text>
+                {formatStudyStatusLabel( studyStatus ) && (
+                  <Text style={[ styles.meta, { color: colors.accent, fontWeight: '600' } ]}>
+                    {formatStudyStatusLabel( studyStatus )}
+                  </Text>
+                )}
                 {( profile.city || profile.country ) && (
                   <Text style={[ styles.meta, { color: colors.textSecondary } ]}>
                     📍 {[ profile.city, profile.country ].filter( Boolean ).join( ', ' )}
@@ -266,6 +281,27 @@ export default function PublicProfileScreen() {
                   title={profile.is_friend ? 'Friends ✓' : 'Add Friend'}
                   variant="outline"
                   onPress={() => void handleFriendAction()}
+                  style={{ flex: 1 }}
+                />
+                <Button
+                  title="Message"
+                  variant="outline"
+                  onPress={() => {
+                    void messagingRepository
+                      .startOrGetDirectConversation( profile.id )
+                      .then( ( { conversationId, status } ) => {
+                        if ( status === 'pending_request' ) {
+                          useToastStore.getState().show( 'Message request opened.', 'info' );
+                        }
+                        router.push( `/messages/${ conversationId }` as never );
+                      } )
+                      .catch( ( err ) => {
+                        useToastStore.getState().show(
+                          err instanceof Error ? err.message : 'Unable to message this user.',
+                          'error'
+                        );
+                      } );
+                  }}
                   style={{ flex: 1 }}
                 />
               </View>

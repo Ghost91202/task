@@ -29,6 +29,7 @@ interface Bucket {
 }
 
 function getNotificationIcon( item: SocialNotification ): keyof typeof Ionicons.glyphMap {
+  if ( item.entity_type === 'conversation' || item.type.includes( 'message' ) ) return 'chatbubbles-outline';
   if ( item.type === 'follow_request' || item.type === 'follow' ) return 'person-add-outline';
   if ( item.type === 'friend_request' || item.type === 'friend_accepted' ) return 'people-outline';
   if ( item.type === 'like' ) return 'heart-outline';
@@ -170,6 +171,10 @@ export default function NotificationsInboxScreen() {
   };
 
   const handleOpenNotification = async ( item: SocialNotification ) => {
+    if ( item.entity_type === 'conversation' && item.entity_id ) {
+      router.push( `/messages/${ item.entity_id }` as never );
+      return;
+    }
     if ( item.type === 'follow_request' || item.type === 'friend_request' ) {
       router.push( '/social/connections?tab=requests' as never );
       return;
@@ -180,7 +185,7 @@ export default function NotificationsInboxScreen() {
         useToastStore.getState().show( 'This study room has ended.', 'info' );
         return;
       }
-      router.push( '/(tabs)/timer?view=rooms' as never );
+      router.push( `/rooms/${ item.entity_id }` as never );
       return;
     }
     if ( item.entity_type === 'journal' && item.entity_id ) {
@@ -194,7 +199,13 @@ export default function NotificationsInboxScreen() {
       router.push( `/journal/shared?id=${ item.entity_id }` as never );
       return;
     }
-    if ( item.entity_type === 'group' && item.entity_id ) {
+    if ( item.entity_type === 'study_event' ) {
+      router.push( ( item.entity_id ? `/events/create?eventId=${ item.entity_id }` : '/events/create' ) as never );
+    } else if ( ( item.entity_type === 'post' || item.entity_type === 'comment' ) && item.entity_id ) {
+      router.push( `/community/comments/${ item.entity_id }` as never );
+    } else if ( item.entity_type === 'challenge' ) {
+      router.push( '/community/engagement' as never );
+    } else if ( item.entity_type === 'group' && item.entity_id ) {
       router.push( `/groups/${ item.entity_id }` as never );
     } else if ( item.entity_type === 'profile' && item.entity_id ) {
       router.push( `/profile/public?userId=${ item.entity_id }` as never );

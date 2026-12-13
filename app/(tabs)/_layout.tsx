@@ -1,8 +1,11 @@
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import React from 'react';
+import React, { useEffect } from 'react';
 import { View, StyleSheet, Platform, useWindowDimensions } from 'react-native';
 import { Tabs } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { AppText as Text } from '../../components/ui/AppText';
+import { useAuthStore } from '../../stores/authStore';
+import { useMessagingStore } from '../../stores/messagingStore';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { MiniFocusTimer } from '../../components/timer/MiniFocusTimer';
 import { BorderRadius } from '../../theme/spacing';
@@ -11,7 +14,16 @@ export default function TabLayout() {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const { colors } = useSettingsStore();
+  const { user, isGuest } = useAuthStore();
+  const totalUnreadMessages = useMessagingStore( ( s ) => s.totalUnreadMessages );
+  const loadInbox = useMessagingStore( ( s ) => s.loadInbox );
   const bottomPad = Math.max( insets.bottom, 8 );
+
+  useEffect( () => {
+    if ( !isGuest && user?.id ) {
+      void loadInbox( user.id, 'all', undefined, false );
+    }
+  }, [ isGuest, loadInbox, user?.id ] );
 
   const tabHeight = Platform.OS === 'web' ? 76 : 68 + bottomPad;
   const labelFontSize = width < 360 ? 9 : 10;
@@ -99,6 +111,13 @@ export default function TabLayout() {
           tabBarIcon: ( { color, focused } ) => (
             <View style={[ styles.iconWrapper, focused && { backgroundColor: colors.tabBarActivePill } ]}>
               <Ionicons name={focused ? 'people' : 'people-outline'} size={20} color={color as string} />
+              {totalUnreadMessages > 0 && (
+                <View style={[ styles.tabBadge, { backgroundColor: colors.danger } ]}>
+                  <Text style={styles.tabBadgeText}>
+                    {totalUnreadMessages > 99 ? '99+' : totalUnreadMessages}
+                  </Text>
+                </View>
+              )}
             </View>
           ),
         }}
@@ -128,5 +147,22 @@ const styles = StyleSheet.create( {
     borderRadius: BorderRadius.full,
     alignItems: 'center',
     justifyContent: 'center',
+    position: 'relative',
+  },
+  tabBadge: {
+    position: 'absolute',
+    top: -3,
+    right: 2,
+    minWidth: 16,
+    height: 16,
+    borderRadius: 8,
+    paddingHorizontal: 4,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tabBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 9,
+    fontWeight: '800',
   },
 } );

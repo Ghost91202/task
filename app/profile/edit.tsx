@@ -259,6 +259,57 @@ export default function EditPublicProfileScreen() {
             trackColor={{ false: colors.border, true: colors.accent }}
           />
         </View>
+
+        {profile.study_buddy_opt_in && (
+          <View style={{ gap: Spacing.sm, paddingTop: 4 }}>
+            <Text style={[ styles.helpText, { color: colors.textSecondary } ]}>
+              Preferred block duration, availability window &amp; age-appropriate matching
+            </Text>
+            <View style={styles.visChips}>
+              {[ 25, 45, 60 ].map( ( mins ) => (
+                <Chip
+                  key={`sb-min-${ mins }`}
+                  label={`${ mins }m session`}
+                  selected={profile.study_preferences?.session_minutes === mins}
+                  onPress={() =>
+                    setProfile( ( p ) => ( {
+                      ...p,
+                      study_preferences: { ...( p.study_preferences ?? {} ), session_minutes: mins },
+                    } ) )
+                  }
+                />
+              ) )}
+            </View>
+            <View style={styles.visChips}>
+              {[ 'Morning', 'Afternoon', 'Evening', 'Flexible' ].map( ( win ) => (
+                <Chip
+                  key={`sb-win-${ win }`}
+                  label={win}
+                  selected={profile.study_preferences?.availability === win}
+                  onPress={() =>
+                    setProfile( ( p ) => ( {
+                      ...p,
+                      study_preferences: { ...( p.study_preferences ?? {} ), availability: win },
+                    } ) )
+                  }
+                />
+              ) )}
+            </View>
+            <View style={styles.switchRow}>
+              <View style={styles.switchCopy}>
+                <Text style={[ styles.rowTitle, { color: colors.text } ]}>Under-18 Study Safe Mode</Text>
+                <Text style={[ styles.helpText, { color: colors.textSecondary } ]}>
+                  Restrict Study Buddy matching to peer youth accounts
+                </Text>
+              </View>
+              <Switch
+                value={Boolean( profile.is_minor )}
+                onValueChange={( val ) => setProfile( ( p ) => ( { ...p, is_minor: val } ) )}
+                trackColor={{ false: colors.border, true: colors.accent }}
+              />
+            </View>
+          </View>
+        )}
         <View style={styles.switchRow}>
           <View style={styles.switchCopy}>
             <Text style={[ styles.rowTitle, { color: colors.text } ]}>Public Leaderboard Opt-In</Text>

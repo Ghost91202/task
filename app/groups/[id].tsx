@@ -10,11 +10,16 @@ import { Card } from '../../components/ui/Card';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { useToastStore } from '../../components/ui/Toast';
 import { communityRepository } from '../../repositories/communityRepository';
+import { engagementRepository } from '../../repositories/engagementRepository';
+import { messagingRepository } from '../../repositories/messagingRepository';
+import { socialExtensionRepository } from '../../repositories/socialExtensionRepository';
+import { StudyEventCard } from '../../components/social/StudyEventCard';
 import { useAuthStore } from '../../stores/authStore';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { shareText } from '../../utils/shareText';
 import { Spacing, TouchTarget } from '../../theme/spacing';
 import { Typography } from '../../theme/typography';
+import type { CollaborativeStreak, StudyChallenge, StudyEventRecord } from '../../types/messaging';
 import type { GroupRole, SocialPost, StudyGroup } from '../../types/social';
 
 export default function GroupDetailScreen() {
@@ -27,18 +32,27 @@ export default function GroupDetailScreen() {
   const [ members, setMembers ] = useState<{ user_id: string; role: GroupRole; username?: string | null; display_name?: string | null }[]>( [] );
   const [ invitations, setInvitations ] = useState<{ id: string; invite_code: string; expires_at: string; use_count: number; max_uses: number }[]>( [] );
   const [ feed, setFeed ] = useState<SocialPost[]>( [] );
+  const [ groupStreaks, setGroupStreaks ] = useState<CollaborativeStreak[]>( [] );
+  const [ groupEvents, setGroupEvents ] = useState<StudyEventRecord[]>( [] );
+  const [ groupChallenges, setGroupChallenges ] = useState<StudyChallenge[]>( [] );
 
   const loadGroup = useCallback( async () => {
     if ( !id || !user?.id ) return;
     try {
-      const [ details, postsRes ] = await Promise.all( [
+      const [ details, postsRes, streaks, events, challenges ] = await Promise.all( [
         communityRepository.getGroupDetails( id ),
         communityRepository.getFeed( { userId: user.id, filter: 'group', groupId: id } ),
+        socialExtensionRepository.listCollaborativeStreaks( user.id, id ).catch( () => [] ),
+        socialExtensionRepository.listStudyEvents( user.id, { groupId: id } ).catch( () => [] ),
+        engagementRepository.getChallenges( user.id ).catch( () => [] ),
       ] );
       setGroup( details.group );
       setMembers( details.members );
       setInvitations( details.invitations );
       setFeed( postsRes.posts );
+      setGroupStreaks( streaks );
+      setGroupEvents( events );
+      setGroupChallenges( challenges.filter( ( c ) => c.group_id === id ) );
     } catch { }
   }, [ id, user ] );
 
@@ -87,7 +101,114 @@ export default function GroupDetailScreen() {
               <Text style={[ styles.meta, { color: colors.textTertiary } ]}>
                 {members.length} members · Your role: {myRole ?? 'member'}
               </Text>
+              <View style={{ flexDirection: 'row', gap: Spacing.xs, flexWrap: 'wrap' }}>
+                <Button
+                  title="Open Group Chat"
+                  onPress={() => {
+                    void messagingRepository
+                      .ensureGroupConversation( group.id )
+                      .then( ( convId ) => router.push( `/messages/${ convId }` as never ) )
+                      .catch( ( err ) => {
+                        useToastStore.getState().show(
+                          err instanceof Error ? err.message : 'Unable to open group chat.',
+                          'error'
+                        );
+                      } );
+                  }}
+                />
+                <Button
+                  title="Schedule Session"
+                  variant="outline"
+                  onPress={() => router.push( `/events/create?groupId=${ group.id }` as never )}
+                />
+                <Button
+                  title="Start Room"
+                  variant="outline"
+                  onPress={() => router.push( `/rooms/create?groupId=${ group.id }` as never )}
+                />
+              </View>
             </Card>
+
+            {/* Study Circle: Collaborative Streaks & Accountability */}
+            <Card variant="outlined" style={styles.card}>
+              <View style={styles.rowBetween}>
+                <Text style={[ styles.sectionTitle, { color: colors.text } ]}>Collaborative Study Streaks</Text>
+                <Button
+                  title="+ Goal"
+                  size="sm"
+                  variant="outline"
+                  onPress={async () => {
+                    if ( !user?.id ) return;
+                    try {
+                      await socialExtensionRepository.createCollaborativeStreak( user.id, {
+                        title: `${ group.name } Weekly Goal`,
+                        groupId: group.id,
+                        goalSessions: 5,
+                        goalMinutes: 300,
+                      } );
+                      useToastStore.getState().show( 'Group study streak goal created!', 'success' );
+                      void loadGroup();
+                    } catch ( err ) {
+                      useToastStore.getState().show( err instanceof Error ? err.message : 'Could not create goal.', 'error' );
+                    }
+                  }}
+                />
+              </View>
+              {groupStreaks.length === 0 ? (
+                <Text style={[ styles.desc, { color: colors.textSecondary } ]}>
+                  Create a shared weekly study target so circle members can check in real focus sessions together.
+                </Text>
+              ) : (
+                groupStreaks.map( ( st ) => (
+                  <View key={st.id} style={[ styles.inviteRow, { borderTopWidth: 1, borderTopColor: colors.borderSubtle, paddingTop: 8 } ]}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={[ styles.memberName, { color: colors.text } ]}>{st.title}</Text>
+                      <Text style={[ styles.meta, { color: colors.textSecondary } ]}>
+                        {st.total_sessions}/{st.goal_sessions} sessions · {st.total_minutes}/{st.goal_minutes}m combined
+                      </Text>
+                    </View>
+                    <Button
+                      title="Check In"
+                      size="sm"
+                      onPress={async () => {
+                        if ( !user?.id ) return;
+                        try {
+                          const res = await socialExtensionRepository.contributeRealSessionToStreak( user.id, st.id );
+                          useToastStore.getState().show( `Logged ${ res.contributedMinutes }m toward circle streak!`, 'success' );
+                          void loadGroup();
+                        } catch ( err ) {
+                          useToastStore.getState().show( err instanceof Error ? err.message : 'Unable to check in.', 'info' );
+                        }
+                      }}
+                    />
+                    <Button
+                      title="Card"
+                      size="sm"
+                      variant="outline"
+                      onPress={() =>
+                        router.push(
+                          `/share?template=study_streak&title=${ encodeURIComponent( st.title ) }&metricValue=${ encodeURIComponent( `${ st.total_sessions }/${ st.goal_sessions }` ) }&subtitle=${ encodeURIComponent( `${ st.total_minutes } combined focus minutes` ) }` as never
+                        )
+                      }
+                    />
+                  </View>
+                ) )
+              )}
+              {groupChallenges.length > 0 && (
+                <Text style={[ styles.meta, { color: colors.accent } ]}>
+                  {groupChallenges.length} active group challenge{groupChallenges.length === 1 ? '' : 's'}
+                </Text>
+              )}
+            </Card>
+
+            {groupEvents.length > 0 && user?.id && (
+              <View style={{ gap: Spacing.xs }}>
+                <Text style={[ styles.sectionTitle, { color: colors.text } ]}>Scheduled Circle Sessions</Text>
+                {groupEvents.map( ( ev ) => (
+                  <StudyEventCard key={ev.id} userId={user.id} event={ev} />
+                ) )}
+              </View>
+            )}
 
             {canInvite && (
               <Card variant="outlined" style={styles.card}>

@@ -15,9 +15,11 @@ import { Card } from '../../components/ui/Card';
 import { ListRow } from '../../components/ui/ListRow';
 import { UnderlineTabs } from '../../components/ui/UnderlineTabs';
 import { FeedView } from '../../components/community/FeedView';
+import { StoriesStrip } from '../../components/community/StoriesStrip';
 import { AppErrorBoundary } from '../../components/ui/AppErrorBoundary';
 import { ExpandableGlobalSearch } from '../../components/search/ExpandableGlobalSearch';
 import { useAuthStore } from '../../stores/authStore';
+import { useMessagingStore } from '../../stores/messagingStore';
 import { useNotificationStore } from '../../stores/notificationStore';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { BorderRadius, Spacing, TouchTarget } from '../../theme/spacing';
@@ -30,6 +32,7 @@ export default function CommunityScreen() {
   const { user, isGuest } = useAuthStore();
   const { colors, communityDailyLimitMinutes, setCommunityDailyLimit } = useSettingsStore();
   const { unreadCount, refresh: refreshNotifications } = useNotificationStore();
+  const { totalUnreadMessages, loadInbox } = useMessagingStore();
 
   const [ section, setSection ] = useState<CommunitySection>( 'discover' );
   const [ refreshSignal, setRefreshSignal ] = useState( 0 );
@@ -41,12 +44,13 @@ export default function CommunityScreen() {
     useCallback( () => {
       if ( !isGuest && user?.id ) {
         void refreshNotifications( user.id );
+        void loadInbox( user.id, 'all', undefined, false );
       }
       const interval = setInterval( () => {
         setBrowsedSeconds( ( s ) => s + 5 );
       }, 5000 );
       return () => clearInterval( interval );
-    }, [ isGuest, refreshNotifications, user ] )
+    }, [ isGuest, loadInbox, refreshNotifications, user ] )
   );
 
   const limitReached =
@@ -83,6 +87,21 @@ export default function CommunityScreen() {
               defaultCategory="all"
               placeholder="Search posts, users, rooms, groups…"
             />
+            <TouchableOpacity
+              onPress={() => router.push( '/messages' as never )}
+              accessibilityRole="button"
+              accessibilityLabel="Direct and group messages"
+              style={styles.iconBtn}
+            >
+              <Ionicons name="chatbubbles-outline" size={21} color={colors.text} />
+              {totalUnreadMessages > 0 && (
+                <View style={[ styles.badgeDot, { backgroundColor: colors.accent } ]}>
+                  <Text style={[ styles.badgeDotText, { color: colors.onAccent } ]}>
+                    {totalUnreadMessages > 99 ? '99+' : totalUnreadMessages}
+                  </Text>
+                </View>
+              )}
+            </TouchableOpacity>
             <TouchableOpacity
               onPress={() => router.push( '/notifications' as never )}
               accessibilityRole="button"
@@ -191,6 +210,8 @@ export default function CommunityScreen() {
               </TouchableOpacity>
             </View>
 
+            <StoriesStrip refreshSignal={refreshSignal} />
+
             <View style={styles.sectionHeaderRow}>
               <Text style={[ styles.sectionTitle, { color: colors.text } ]}>Study feed</Text>
               {!isGuest && (
@@ -249,8 +270,14 @@ export default function CommunityScreen() {
             <ListRow
               icon="people-outline"
               title="Private study groups"
-              subtitle="Invite-only study circles, group feeds, and challenges"
+              subtitle="Invite-only study circles, group chats, and challenges"
               onPress={() => router.push( '/groups' as never )}
+            />
+            <ListRow
+              icon="trophy-outline"
+              title="Study challenges & accountability"
+              subtitle="Collaborative streaks, weekly goals, and partner check-ins"
+              onPress={() => router.push( '/community/engagement' as never )}
             />
             <ListRow
               icon="person-add-outline"

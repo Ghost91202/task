@@ -4,17 +4,34 @@ export const FOCUS_SESSION_CATEGORY_ID = 'focus_active_session';
 export const ALARM_CATEGORY_ID = '7ask_study_alarm';
 export const TASK_REMINDER_CATEGORY_ID = '7ask_task_reminder';
 export const HABIT_REMINDER_CATEGORY_ID = '7ask_habit_reminder';
+export const MESSAGE_CATEGORY_ID = '7ask_direct_message';
 
 export async function configureNotifications() {
   if ( Platform.OS === 'web' ) return;
   const notifications = await import( 'expo-notifications' );
   notifications.setNotificationHandler( {
-    handleNotification: async () => ( {
-      shouldShowBanner: true,
-      shouldShowList: true,
-      shouldPlaySound: true,
-      shouldSetBadge: false,
-    } ),
+    handleNotification: async ( notification ) => {
+      try {
+        const data = notification.request.content.data ?? {};
+        if ( data.entityType === 'conversation' && typeof data.entityId === 'string' ) {
+          const { useMessagingStore } = await import( '../stores/messagingStore' );
+          if ( useMessagingStore.getState().activeConversationId === data.entityId ) {
+            return {
+              shouldShowBanner: false,
+              shouldShowList: false,
+              shouldPlaySound: false,
+              shouldSetBadge: false,
+            };
+          }
+        }
+      } catch { }
+      return {
+        shouldShowBanner: true,
+        shouldShowList: true,
+        shouldPlaySound: true,
+        shouldSetBadge: false,
+      };
+    },
   } );
 
   if ( Platform.OS === 'android' ) {
@@ -32,6 +49,13 @@ export async function configureNotifications() {
     await notifications.setNotificationChannelAsync( 'focus_timer', {
       name: 'Active focus timer',
       importance: notifications.AndroidImportance.LOW,
+    } );
+    await notifications.setNotificationChannelAsync( 'messages', {
+      name: 'Direct & group messages',
+      importance: notifications.AndroidImportance.HIGH,
+      sound: 'default',
+      vibrationPattern: [ 0, 180, 100, 180 ],
+      enableVibrate: true,
     } );
     await notifications.setNotificationChannelAsync( 'alarms', {
       name: 'Study alarms',
@@ -107,6 +131,25 @@ export async function configureNotifications() {
       identifier: 'open_focus',
       buttonTitle: 'Open timer',
       options: { opensAppToForeground: true },
+    },
+  ] ).catch( () => { } );
+
+  await notifications.setNotificationCategoryAsync( MESSAGE_CATEGORY_ID, [
+    {
+      identifier: 'reply_message',
+      buttonTitle: 'Reply',
+      textInput: { submitButtonTitle: 'Send', placeholder: 'Write a quick reply…' },
+      options: { opensAppToForeground: false },
+    },
+    {
+      identifier: 'mark_message_read',
+      buttonTitle: 'Mark read',
+      options: { opensAppToForeground: false },
+    },
+    {
+      identifier: 'mute_conversation',
+      buttonTitle: 'Mute',
+      options: { opensAppToForeground: false },
     },
   ] ).catch( () => { } );
 }

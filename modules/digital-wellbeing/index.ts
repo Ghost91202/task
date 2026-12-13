@@ -33,6 +33,8 @@ interface DigitalWellbeingNativeModule {
 	getBlockedAttemptsCount(): number;
 	getInstalledApps(): Promise<Array<{ packageName: string; label: string }>>;
 	getDailyUsage(packageNames: string[]): Promise<AppUsageSnapshot[]>;
+	writeTempShareImage(base64Data: string, fileName: string, format: 'png' | 'jpeg'): Promise<string>;
+	saveGalleryShareImage(base64Data: string, fileName: string, format: 'png' | 'jpeg'): Promise<string>;
 }
 
 const nativeModule = requireOptionalNativeModule<DigitalWellbeingNativeModule>('DigitalWellbeing');
@@ -99,6 +101,24 @@ export function updateWidgetSnapshot(snapshot: Record<string, unknown>): void {
 
 export function getBlockedAttemptsCount(): number {
 	return nativeModule?.getBlockedAttemptsCount() ?? 0;
+}
+
+export async function writeTempShareImage(
+	base64Data: string,
+	fileName: string,
+	format: 'png' | 'jpeg' = 'png',
+): Promise<string | null> {
+	if (!nativeModule?.writeTempShareImage) return null;
+	return nativeModule.writeTempShareImage(base64Data, fileName, format);
+}
+
+export async function saveGalleryShareImage(
+	base64Data: string,
+	fileName: string,
+	format: 'png' | 'jpeg' = 'png',
+): Promise<string | null> {
+	if (!nativeModule?.saveGalleryShareImage) return null;
+	return nativeModule.saveGalleryShareImage(base64Data, fileName, format);
 }
 
 export async function getInstalledApps(): Promise<Array<{ packageName: string; label: string }>> {

@@ -32,6 +32,9 @@ export default function PostEditorScreen() {
   const [ groupId, setGroupId ] = useState<string | null>( null );
   const [ earnedAchIds, setEarnedAchIds ] = useState<string[]>( [] );
   const [ selectedAchId, setSelectedAchId ] = useState<string | null>( null );
+  const [ pollOpt1, setPollOpt1 ] = useState( 'Mathematics' );
+  const [ pollOpt2, setPollOpt2 ] = useState( 'Computer Science' );
+  const [ pollOpt3, setPollOpt3 ] = useState( 'Physics / Science' );
   const [ saving, setSaving ] = useState( false );
   const [ draftRestored, setDraftRestored ] = useState( false );
   const draftOwner = user?.id || 'guest_user';
@@ -90,6 +93,15 @@ export default function PostEditorScreen() {
       return;
     }
 
+    const pollOptions =
+      postType === 'poll'
+        ? [ pollOpt1.trim(), pollOpt2.trim(), pollOpt3.trim() ].filter( Boolean )
+        : [];
+    if ( postType === 'poll' && pollOptions.length < 2 ) {
+      useToastStore.getState().show( 'Add at least two poll options.', 'warning' );
+      return;
+    }
+
     setSaving( true );
     try {
       await communityRepository.createPost( {
@@ -100,7 +112,10 @@ export default function PostEditorScreen() {
         mediaUrl: mediaUrl.trim() || null,
         visibility,
         groupId,
-        metadata: selectedAchId ? { achievement_id: selectedAchId } : {},
+        metadata: {
+          ...( selectedAchId ? { achievement_id: selectedAchId } : {} ),
+          ...( pollOptions.length >= 2 ? { poll_options: pollOptions } : {} ),
+        },
       } );
       await clearDraft( 'community_post', draftOwner, 'new' );
       useToastStore.getState().show( 'Shared to community feed!', 'success' );
@@ -136,6 +151,9 @@ export default function PostEditorScreen() {
           {( [
             { id: 'thought', label: 'Thought / Reflection' },
             { id: 'study_update', label: 'Study Update' },
+            { id: 'question', label: 'Question' },
+            { id: 'study_tip', label: 'Study Tip' },
+            { id: 'poll', label: 'Poll' },
             { id: 'achievement', label: 'Verified Achievement' },
             { id: 'shared_resource', label: 'Resource' },
           ] as { id: PostType; label: string }[] ).map( ( item ) => (
@@ -148,6 +166,15 @@ export default function PostEditorScreen() {
           ) )}
         </View>
       </View>
+
+      {postType === 'poll' && (
+        <View style={styles.section}>
+          <Text style={[ styles.label, { color: colors.textSecondary } ]}>POLL OPTIONS</Text>
+          <TextInputField label="Option 1" value={pollOpt1} onChangeText={setPollOpt1} maxLength={60} />
+          <TextInputField label="Option 2" value={pollOpt2} onChangeText={setPollOpt2} maxLength={60} />
+          <TextInputField label="Option 3 (optional)" value={pollOpt3} onChangeText={setPollOpt3} maxLength={60} />
+        </View>
+      )}
 
       {postType === 'achievement' && (
         <View style={styles.section}>

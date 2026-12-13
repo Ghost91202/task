@@ -19,10 +19,12 @@ import { ListRow } from '../../components/ui/ListRow';
 import { ProgressBar } from '../../components/ui/ProgressBar';
 import { UnderlineTabs } from '../../components/ui/UnderlineTabs';
 import { ExpandableGlobalSearch } from '../../components/search/ExpandableGlobalSearch';
+import { formatStudyStatusLabel, StudyStatusSheet } from '../../components/social/StudyStatusSheet';
 import { ACHIEVEMENTS } from '../../constants/achievements';
 import { achievementRepository } from '../../repositories/achievementRepository';
 import { learningRepository } from '../../repositories/learningRepository';
 import { sessionRepository } from '../../repositories/sessionRepository';
+import { socialExtensionRepository } from '../../repositories/socialExtensionRepository';
 import { socialProfileRepository } from '../../repositories/socialProfileRepository';
 import { statsRepository } from '../../repositories/statsRepository';
 import { isSupabaseConfigured, supabase } from '../../services/supabase/client';
@@ -31,12 +33,12 @@ import { useNotificationStore } from '../../stores/notificationStore';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { useStudyStore } from '../../stores/studyStore';
 import { fetchWithCache } from '../../utils/queryCache';
-import { shareText } from '../../utils/shareText';
 import { formatMinutes, stripMarkdownPreview, toWholeFocusMinutes } from '../../utils/timeUtils';
 import { BorderRadius, Spacing, TouchTarget } from '../../theme/spacing';
 import { Typography } from '../../theme/typography';
 import type { LearningNote, StudyPlan } from '../../types';
 import type { EditableSocialProfile, SocialPost } from '../../types/social';
+import type { VisibleStudyStatus } from '../../types/messaging';
 
 type ProfileSection = 'overview' | 'posts' | 'achievements' | 'journals' | 'plans';
 
@@ -69,6 +71,8 @@ export default function ProfileScreen() {
   const [ownPosts, setOwnPosts] = useState<SocialPost[]>([]);
   const [notes, setNotes] = useState<LearningNote[]>([]);
   const [plans, setPlans] = useState<StudyPlan[]>([]);
+  const [myStatus, setMyStatus] = useState<VisibleStudyStatus | null>(null);
+  const [statusOpen, setStatusOpen] = useState(false);
 
   const loadLocalSummary = useCallback(async () => {
     try {
@@ -128,6 +132,7 @@ export default function ProfileScreen() {
       setFollowingCount(connections.data.following.length);
       setFriendsCount(connections.data.friends.length);
       setOwnPosts(postsRes.data);
+      void socialExtensionRepository.getVisibleStudyStatus(user.id).then(setMyStatus).catch(() => {});
       void refreshNotifications(user.id);
     } catch {
       // offline safe
@@ -157,9 +162,10 @@ export default function ProfileScreen() {
       router.push('/(auth)/login');
       return;
     }
-    const handleText = username ? `@${username}` : displayName;
-    const link = username ? `focus://u/${username}` : `focus://profile/public?userId=${userId}`;
-    void shareText(`${displayName} on 7ask`, `Connect with ${handleText} on 7ask: ${link}`);
+    const metricVal = currentStreak > 0 ? `${currentStreak}d` : `${totalFocusMinutes}m`;
+    router.push(
+      `/share?template=${currentStreak >= 3 ? 'study_streak' : 'focus_achievement'}&title=${encodeURIComponent(displayName || 'Focused on 7ask')}&metricValue=${encodeURIComponent(metricVal)}&subtitle=${encodeURIComponent(`${completedSessionsCount} focus sessions · Level ${levelNum}`)}&username=${encodeURIComponent(username || '')}` as never
+    );
   };
 
   return (
@@ -227,6 +233,13 @@ export default function ProfileScreen() {
                   {[socialProfile.city?.trim(), socialProfile.country?.trim()].filter(Boolean).join(', ')}
                 </Text>
               ) : null}
+              {!isGuest && (
+                <TouchableOpacity onPress={() => setStatusOpen(true)} style={{ marginTop: 4 }}>
+                  <Text style={[styles.handleText, { color: colors.accent }]} numberOfLines={1}>
+                    {formatStudyStatusLabel(myStatus) || '+ Set study status'}
+                  </Text>
+                </TouchableOpacity>
+              )}
             </View>
           </View>
 
@@ -348,6 +361,18 @@ export default function ProfileScreen() {
                 title="Personal insights"
                 subtitle="Trends and Focus DNA"
                 onPress={() => router.push('/insights' as never)}
+              />
+              <ListRow
+                icon="sparkles-outline"
+                title="Weekly study recap"
+                subtitle="Summary, comparison & shareable report card"
+                onPress={() => router.push('/insights/weekly-recap' as never)}
+              />
+              <ListRow
+                icon="compass-outline"
+                title="Study passport"
+                subtitle="All earned milestones & public showcase selection"
+                onPress={() => router.push('/profile/passport' as never)}
               />
               <ListRow
                 icon="ribbon-outline"
@@ -523,6 +548,14 @@ export default function ProfileScreen() {
           </View>
         )}
       </ScrollView>
+
+      <StudyStatusSheet
+        visible={statusOpen}
+        userId={userId}
+        initialStatus={myStatus}
+        onClose={() => setStatusOpen(false)}
+        onUpdated={setMyStatus}
+      />
     </SafeAreaView>
   );
 }
