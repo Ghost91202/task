@@ -219,6 +219,11 @@ test( 'buildHomeContextSummary prioritizes active focus, offline state, exams, a
 
   const evening = buildHomeContextSummary( { ...base, now: new Date( '2026-12-12T20:00:00' ) } );
   assert.equal( evening.situation, 'evening' );
+  for (const hour of [0, 4, 21, 23]) {
+    const night = buildHomeContextSummary({ ...base, now: new Date(2026, 11, 12, hour) });
+    assert.equal(night.situation, 'night');
+    assert.equal(night.primaryRoute, '/learn/journal');
+  }
 } );
 
 test( 'buildFocusRecommendation adapts duration from history and prioritizes exam subject', () => {

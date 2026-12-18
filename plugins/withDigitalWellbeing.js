@@ -31,6 +31,16 @@ const WIDGET_PROVIDERS = [
     label: "@string/widget_exam_countdown_label",
     resource: "@xml/widget_exam_countdown_info",
   },
+  {
+    name: "expo.modules.digitalwellbeing.AvatarCompanionWidgetProvider",
+    label: "@string/widget_avatar_companion_label",
+    resource: "@xml/widget_avatar_companion_info",
+  },
+  {
+    name: "expo.modules.digitalwellbeing.DigitalWellbeingWidgetProvider",
+    label: "@string/widget_digital_wellbeing_label",
+    resource: "@xml/widget_digital_wellbeing_info",
+  },
 ];
 
 function withDigitalWellbeing(config) {
@@ -39,35 +49,43 @@ function withDigitalWellbeing(config) {
     const application =
       AndroidConfig.Manifest.getMainApplicationOrThrow(manifest);
     const queries = manifest.manifest.queries ?? [];
+    const hasCategoryQuery = (categoryName) =>
+      queries.some((query) =>
+        (query.intent ?? []).some(
+          (intent) =>
+            (intent.action ?? []).some(
+              (action) =>
+                action.$["android:name"] === "android.intent.action.MAIN",
+            ) &&
+            (intent.category ?? []).some(
+              (category) => category.$["android:name"] === categoryName,
+            ),
+        ),
+      );
 
-    const hasLauncherQuery = queries.some((query) =>
-      (query.intent ?? []).some(
-        (intent) =>
-          (intent.action ?? []).some(
-            (action) =>
-              action.$["android:name"] === "android.intent.action.MAIN",
-          ) &&
-          (intent.category ?? []).some(
-            (category) =>
-              category.$["android:name"] === "android.intent.category.LAUNCHER",
-          ),
-      ),
-    );
+    const neededIntents = [];
+    if (!hasCategoryQuery("android.intent.category.LAUNCHER")) {
+      neededIntents.push({
+        action: [{ $: { "android:name": "android.intent.action.MAIN" } }],
+        category: [
+          { $: { "android:name": "android.intent.category.LAUNCHER" } },
+        ],
+      });
+    }
+    if (!hasCategoryQuery("android.intent.category.HOME")) {
+      neededIntents.push({
+        action: [{ $: { "android:name": "android.intent.action.MAIN" } }],
+        category: [{ $: { "android:name": "android.intent.category.HOME" } }],
+      });
+    }
 
-    if (!hasLauncherQuery) {
-      manifest.manifest.queries = [
-        ...queries,
-        {
-          intent: [
-            {
-              action: [{ $: { "android:name": "android.intent.action.MAIN" } }],
-              category: [
-                { $: { "android:name": "android.intent.category.LAUNCHER" } },
-              ],
-            },
-          ],
-        },
-      ];
+    if (neededIntents.length > 0) {
+      if (queries.length > 0) {
+        queries[0].intent = [...(queries[0].intent ?? []), ...neededIntents];
+        manifest.manifest.queries = queries;
+      } else {
+        manifest.manifest.queries = [{ intent: neededIntents }];
+      }
     }
 
     for (const permName of [
@@ -83,42 +101,27 @@ function withDigitalWellbeing(config) {
       }
     }
 
-    const receivers = application.receiver ?? [];
-    if (!receivers.some((r) => r.$["android:name"] === BOOT_RECEIVER_NAME)) {
-      application.receiver = [
-        ...receivers,
-        {
-          $: {
-            "android:name": BOOT_RECEIVER_NAME,
-            "android:exported": "false",
-          },
-          "intent-filter": [
-            {
-              action: [
-                {
-                  $: { "android:name": "android.intent.action.BOOT_COMPLETED" },
-                },
-                {
-                  $: {
-                    "android:name": "android.intent.action.MY_PACKAGE_REPLACED",
-                  },
-                },
-                {
-                  $: {
-                    "android:name": "android.intent.action.TIMEZONE_CHANGED",
-                  },
-                },
-                { $: { "android:name": "android.intent.action.TIME_SET" } },
-              ],
-            },
-          ],
-        },
-      ];
-    }
+    // Remove registrations left by older prebuilds. Only the advanced
+    // library source set may contribute these components.
+    application.receiver = (application.receiver ?? []).filter(
+      (row) => row.$["android:name"] !== BOOT_RECEIVER_NAME,
+    );
+    application.service = (application.service ?? []).filter(
+      (row) => row.$["android:name"] !== SERVICE_NAME,
+    );
 
     for (const widget of WIDGET_PROVIDERS) {
       const currentReceivers = application.receiver ?? [];
-      if (!currentReceivers.some((r) => r.$["android:name"] === widget.name)) {
+      const existing = currentReceivers.find((r) => r.$["android:name"] === widget.name);
+      if (existing) {
+        // Repair earlier prebuilds without removing other receiver metadata.
+        existing["meta-data"] = [
+          ...(existing["meta-data"] ?? []).filter(
+            (row) => !["android.appwidget", "android.appwidget.provider"].includes(row.$["android:name"]),
+          ),
+          { $: { "android:name": "android.appwidget.provider", "android:resource": widget.resource } },
+        ];
+      } else {
         application.receiver = [
           ...currentReceivers,
           {
@@ -142,7 +145,7 @@ function withDigitalWellbeing(config) {
             "meta-data": [
               {
                 $: {
-                  "android:name": "android.appwidget",
+                  "android:name": "android.appwidget.provider",
                   "android:resource": widget.resource,
                 },
               },
@@ -150,46 +153,6 @@ function withDigitalWellbeing(config) {
           },
         ];
       }
-    }
-
-    const services = application.service ?? [];
-    if (
-      !services.some((service) => service.$["android:name"] === SERVICE_NAME)
-    ) {
-      application.service = [
-        ...services,
-        {
-          $: {
-            "android:name": SERVICE_NAME,
-            "android:label": "@string/digital_wellbeing_accessibility_label",
-            "android:permission":
-              "android.permission.BIND_ACCESSIBILITY_SERVICE",
-            "android:enabled": "true",
-            "android:exported": "true",
-          },
-          "intent-filter": [
-            {
-              action: [
-                {
-                  $: {
-                    "android:name":
-                      "android.accessibilityservice.AccessibilityService",
-                  },
-                },
-              ],
-            },
-          ],
-          "meta-data": [
-            {
-              $: {
-                "android:name": "android.accessibilityservice",
-                "android:resource":
-                  "@xml/digital_wellbeing_accessibility_service",
-              },
-            },
-          ],
-        },
-      ];
     }
 
     const activities = application.activity ?? [];
@@ -261,17 +224,7 @@ function withDigitalWellbeing(config) {
       fs.mkdirSync(valuesDirectory, { recursive: true });
       fs.mkdirSync(layoutDirectory, { recursive: true });
 
-      fs.writeFileSync(
-        path.join(xmlDirectory, "digital_wellbeing_accessibility_service.xml"),
-        '<?xml version="1.0" encoding="utf-8"?>\n' +
-          '<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"\n' +
-          '    android:accessibilityEventTypes="typeWindowStateChanged"\n' +
-          '    android:accessibilityFeedbackType="feedbackGeneric"\n' +
-          '    android:notificationTimeout="100"\n' +
-          '    android:canRetrieveWindowContent="false"\n' +
-          '    android:accessibilityFlags="flagDefault"\n' +
-          '    android:description="@string/digital_wellbeing_accessibility_description" />\n',
-      );
+      fs.rmSync(path.join(xmlDirectory, "digital_wellbeing_accessibility_service.xml"), { force: true });
 
       const stringsPath = path.join(
         valuesDirectory,
@@ -281,8 +234,6 @@ function withDigitalWellbeing(config) {
         stringsPath,
         '<?xml version="1.0" encoding="utf-8"?>\n' +
           "<resources>\n" +
-          '    <string name="digital_wellbeing_accessibility_label">7ask App Restrictions</string>\n' +
-          '    <string name="digital_wellbeing_accessibility_description">Lets 7ask identify the foreground app and redirect away from apps you selected while your focus restrictions are active. It only receives window-state changes and foreground package names; it does not retrieve screen text or private app content.</string>\n' +
           '    <string name="shortcut_start_focus">Start Focus</string>\n' +
           '    <string name="shortcut_quick_capture">Quick Capture</string>\n' +
           '    <string name="shortcut_add_task">Add Task</string>\n' +
@@ -291,6 +242,8 @@ function withDigitalWellbeing(config) {
           '    <string name="widget_todays_plan_label">7ask Today’s Plan</string>\n' +
           '    <string name="widget_focus_progress_label">7ask Focus Progress</string>\n' +
           '    <string name="widget_exam_countdown_label">7ask Exam Countdown</string>\n' +
+          '    <string name="widget_avatar_companion_label">7ask Companion</string>\n' +
+          '    <string name="widget_digital_wellbeing_label">7ask Digital Wellbeing</string>\n' +
           "</resources>\n",
       );
 
@@ -340,6 +293,8 @@ function withDigitalWellbeing(config) {
         "widget_todays_plan_info.xml",
         "widget_focus_progress_info.xml",
         "widget_exam_countdown_info.xml",
+        "widget_avatar_companion_info.xml",
+        "widget_digital_wellbeing_info.xml",
       ]) {
         fs.writeFileSync(
           path.join(xmlDirectory, infoName),

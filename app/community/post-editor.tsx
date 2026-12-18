@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Image, Platform, StyleSheet, View } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { AppText as Text } from '../../components/ui/AppText';
 import { Button } from '../../components/ui/Button';
 import { Chip } from '../../components/ui/Chip';
@@ -17,12 +17,18 @@ import { Spacing } from '../../theme/spacing';
 import { Typography } from '../../theme/typography';
 import type { PostType, PostVisibility, StudyGroup } from '../../types/social';
 
+const VALID_POST_TYPES = new Set<PostType>( [ 'thought', 'study_tip', 'question', 'poll', 'achievement', 'shared_resource' ] );
+
 export default function PostEditorScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ type?: string }>();
+  const initialType: PostType = params.type && VALID_POST_TYPES.has( params.type as PostType )
+    ? ( params.type as PostType )
+    : 'thought';
   const { user, isGuest } = useAuthStore();
   const { colors } = useSettingsStore();
 
-  const [ postType, setPostType ] = useState<PostType>( 'thought' );
+  const [ postType, setPostType ] = useState<PostType>( initialType );
   const [ title, setTitle ] = useState( '' );
   const [ content, setContent ] = useState( '' );
   const [ mediaUrl, setMediaUrl ] = useState( '' );

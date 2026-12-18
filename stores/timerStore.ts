@@ -10,8 +10,9 @@ import type { FocusMode, FocusSession, TimerState } from '../types';
 import { sessionRepository } from '../repositories/sessionRepository';
 import { useAuthStore } from './authStore';
 import { useStudyStore } from './studyStore';
+import { useAvatarStore } from './avatarStore';
 import { calculateElapsedSeconds } from '../utils/timeUtils';
-import { setBlockingRules, setStrictFocusUntil } from '../modules/digital-wellbeing';
+import { setStrictFocusUntil } from '../modules/digital-wellbeing';
 
 type PersistedTimerState = TimerState & {
   selectedSubjectId: string | null;
@@ -36,7 +37,7 @@ interface TimerStoreState extends PersistedTimerState {
   selectSubject: ( subjectId: string | null ) => void;
   selectTask: ( taskId: string | null ) => void;
   setNotes: ( notes: string ) => void;
-  setStrictFocusEnabled: ( enabled: boolean ) => Promise<void>;
+  setStrictFocusEnabled: ( enabled: boolean, owner: string ) => Promise<void>;
   startTimer: ( userId: string ) => Promise<void>;
   pauseTimer: () => Promise<void>;
   resumeTimer: () => Promise<void>;
@@ -132,7 +133,7 @@ export const useTimerStore = create<TimerStoreState>( ( set, get ) => ( {
   initTimer: async ( ownerId?: string ) => {
     try {
       const saved = await storage.getTimerState();
-      const strictFocusEnabled = await storage.getStrictFocusEnabled();
+      const strictFocusEnabled = await storage.getStrictFocusEnabled(ownerId);
       if ( !saved ) {
         set( { userId: ownerId ?? null, strictFocusEnabled } );
         setStrictFocusUntil( 0 );
@@ -180,7 +181,7 @@ export const useTimerStore = create<TimerStoreState>( ( set, get ) => ( {
           const totalElapsed = restored.accumulatedSeconds + elapsed;
 
           if ( isStopwatch ) {
-            setStrictFocusUntil( strictFocusEnabled ? Date.now() + 2 * 60 * 60 * 1000 : 0 );
+            setStrictFocusUntil( strictFocusEnabled ? restored.startTimestamp + 2 * 60 * 60 * 1000 : 0, restored.subjectId );
             set( {
               ...restored,
               strictFocusEnabled,
@@ -205,7 +206,7 @@ export const useTimerStore = create<TimerStoreState>( ( set, get ) => ( {
           } else {
             setStrictFocusUntil( !restored.isBreak && strictFocusEnabled
               ? restored.startTimestamp + restored.durationSeconds * 1000
-              : 0 );
+              : 0, restored.subjectId );
             set( {
               ...restored,
               strictFocusEnabled,
@@ -268,10 +269,10 @@ export const useTimerStore = create<TimerStoreState>( ( set, get ) => ( {
     set( { notes } );
   },
 
-  setStrictFocusEnabled: async ( enabled: boolean ) => {
+  setStrictFocusEnabled: async ( enabled, owner ) => {
     if ( get().status !== 'idle' ) return;
     set( { strictFocusEnabled: enabled } );
-    await storage.setStrictFocusEnabled( enabled );
+    await storage.setStrictFocusEnabled( enabled, owner );
   },
 
   startTimer: async ( userId: string ) => {
@@ -291,10 +292,8 @@ export const useTimerStore = create<TimerStoreState>( ( set, get ) => ( {
     const isStopwatch = mode === 'stopwatch';
     setStrictFocusUntil( strictFocusEnabled
       ? ( isStopwatch ? nowMs + 2 * 60 * 60 * 1000 : nowMs + durationSeconds * 1000 )
-      : 0 );
-    if ( strictFocusEnabled && Platform.OS === 'android' ) {
-      void syncAndroidBlockingRules( userId );
-    }
+      : 0, selectedSubjectId );
+
 
     const newState: TimerState = {
       userId,
@@ -318,6 +317,7 @@ export const useTimerStore = create<TimerStoreState>( ( set, get ) => ( {
       ...newState,
       elapsedSeconds: 0,
     } );
+    useAvatarStore.getState().dispatch( { type: 'focus_started' }, true );
     startHeartbeat();
     if ( !isStopwatch && durationSeconds > 0 ) {
       void scheduleSessionNotification( durationSeconds ).then( ( scheduledId ) => {
@@ -399,6 +399,7 @@ export const useTimerStore = create<TimerStoreState>( ( set, get ) => ( {
       startTimestamp: null,
       pausedAt: nowMs,
     } );
+    useAvatarStore.getState().dispatch( { type: 'focus_paused' }, false );
 
     await storage.saveTimerState( get() );
   },
@@ -413,13 +414,10 @@ export const useTimerStore = create<TimerStoreState>( ( set, get ) => ( {
 
     const nowMs = Date.now();
     const isStopwatch = mode === 'stopwatch' && !isBreak;
-    const effectiveUserId = get().userId;
-    setStrictFocusUntil( strictFocusEnabled
+    setStrictFocusUntil( !isBreak && strictFocusEnabled
       ? ( isStopwatch ? nowMs + 2 * 60 * 60 * 1000 : nowMs + remainingSeconds * 1000 )
-      : 0 );
-    if ( strictFocusEnabled && effectiveUserId && Platform.OS === 'android' ) {
-      void syncAndroidBlockingRules( effectiveUserId );
-    }
+      : 0, get().subjectId );
+
 
     set( {
       status: 'running',
@@ -427,6 +425,7 @@ export const useTimerStore = create<TimerStoreState>( ( set, get ) => ( {
       pausedAt: null,
       durationSeconds: isStopwatch ? 0 : remainingSeconds,
     } );
+    useAvatarStore.getState().dispatch( { type: isBreak ? 'break_started' : 'focus_started' }, !isBreak );
 
     await storage.saveTimerState( get() );
     if ( !isStopwatch && remainingSeconds > 0 ) {
@@ -459,7 +458,7 @@ export const useTimerStore = create<TimerStoreState>( ( set, get ) => ( {
       cancelSessionNotification();
       const remainingFromStart = Math.max( 1, nextDuration - calculateElapsedSeconds( startTimestamp ) );
       if ( strictFocusEnabled ) {
-        setStrictFocusUntil( startTimestamp + nextDuration * 1000 );
+        setStrictFocusUntil( startTimestamp + nextDuration * 1000, get().subjectId );
       }
       void scheduleSessionNotification( remainingFromStart ).then( ( scheduledId ) => {
         if ( get().status === 'running' ) notificationId = scheduledId;
@@ -601,6 +600,7 @@ export const useTimerStore = create<TimerStoreState>( ( set, get ) => ( {
         isBreak: false,
         notes: '',
       } );
+      useAvatarStore.getState().dispatch( { type: elapsedSeconds >= MIN_SESSION_SAVE_SECONDS ? 'focus_completed' : 'reset_idle' }, false );
 
       await storage.clearTimerState();
       if ( elapsedSeconds < MIN_SESSION_SAVE_SECONDS && sessionId ) {
@@ -614,6 +614,7 @@ export const useTimerStore = create<TimerStoreState>( ( set, get ) => ( {
   startBreak: async ( durationMinutes: number ) => {
     if ( get().status === 'running' || get().status === 'paused' || get().status === 'break' ) return;
     setStrictFocusUntil( 0 );
+    useAvatarStore.getState().dispatch({ type: 'break_started' });
     const breakSecs = durationMinutes * 60;
     const nowMs = Date.now();
 
@@ -644,6 +645,7 @@ export const useTimerStore = create<TimerStoreState>( ( set, get ) => ( {
   },
 
   skipBreak: async () => {
+    useAvatarStore.getState().dispatch({ type: 'reset_idle' });
     stopHeartbeat();
     cancelSessionNotification();
     setStrictFocusUntil( 0 );
@@ -775,6 +777,7 @@ export const useTimerStore = create<TimerStoreState>( ( set, get ) => ( {
           completedSessionData: sessionData,
           reflectionModalVisible: true,
         } );
+        useAvatarStore.getState().dispatch({ type: 'focus_completed' });
         void useStudyStore.getState().onSessionCompleted( sessionData, dailyGoalMinutes );
         void activeSessionPersistence.then( () => sessionRepository.saveCompletedSession(
           sessionData,
@@ -790,6 +793,7 @@ export const useTimerStore = create<TimerStoreState>( ( set, get ) => ( {
       } else {
         const settings = useSettingsStore.getState();
         const cfg = FOCUS_MODES.find( ( focusMode ) => focusMode.id === mode );
+        useAvatarStore.getState().dispatch({ type: 'reset_idle' });
         const nextDuration = mode === 'stopwatch'
           ? 0
           : mode === 'pomodoro'
@@ -845,28 +849,6 @@ async function checkAutoHabits( userId: string ): Promise<void> {
     const todaySessions = await getLocalSessionsForDate( userId, getCurrentLocalDate() );
     const focusMinutesToday = Math.round( todaySessions.reduce( ( s, x ) => s + ( x.duration_seconds || 0 ), 0 ) / 60 );
     await habitRepository.markCompletedIfEligible( userId, { focusMinutesToday } );
-  } catch { }
-}
-
-async function syncAndroidBlockingRules( userId: string ): Promise<void> {
-  try {
-    const { wellbeingRepository } = await import( '../repositories/wellbeingRepository' );
-    const [ blocked, schedules ] = await Promise.all( [
-      wellbeingRepository.getBlockedApps( userId ),
-      wellbeingRepository.getSchedules( userId ),
-    ] );
-    const activePackages = blocked.filter( ( a ) => a.is_active ).map( ( a ) => a.package_name );
-    const dailyLimits = Object.fromEntries(
-      blocked
-        .filter( ( a ) => a.is_active && a.daily_limit_minutes != null )
-        .map( ( a ) => [ a.package_name, a.daily_limit_minutes! ] )
-    );
-    const temporaryBlocks = Object.fromEntries(
-      blocked
-        .filter( ( a ) => a.is_active && a.temporary_until != null && a.temporary_until > Date.now() )
-        .map( ( a ) => [ a.package_name, a.temporary_until! ] )
-    );
-    setBlockingRules( activePackages, schedules, dailyLimits, temporaryBlocks );
   } catch { }
 }
 

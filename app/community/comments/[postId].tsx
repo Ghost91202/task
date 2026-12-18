@@ -56,7 +56,11 @@ export default function PostCommentsScreen() {
     if ( !postId || !isSupabaseConfigured ) return;
     try {
       if ( offset === 0 ) {
-        const { data: postRow } = await supabase.from( 'posts' ).select( '*' ).eq( 'id', postId ).maybeSingle();
+        const { data: postRow } = await supabase
+          .from( 'posts' )
+          .select( 'id,user_id,group_id,post_type,visibility,title,content,media_url,metadata,likes_count,comments_count,is_hidden,created_at,updated_at' )
+          .eq( 'id', postId )
+          .maybeSingle();
         if ( postRow ) setPost( postRow as SocialPost );
       }
       const page = await communityRepository.getComments( postId, userId, sort, 40, offset );
@@ -330,14 +334,16 @@ export default function PostCommentsScreen() {
 
       <KeyboardAvoidingView
         style={{ flex: 1 }}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        keyboardVerticalOffset={10}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? 6 : 0}
       >
         <FlatList
           ref={flatListRef}
           data={topLevel}
           keyExtractor={( item ) => item.id}
-          contentContainerStyle={styles.listContent}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="interactive"
+          contentContainerStyle={[ styles.listContent, { paddingBottom: Spacing.xl } ]}
           ListHeaderComponent={
             <View style={{ gap: Spacing.sm, marginBottom: Spacing.sm }}>
               {post && (
@@ -415,7 +421,15 @@ export default function PostCommentsScreen() {
           </View>
         )}
 
-        <View style={[ styles.composer, { backgroundColor: colors.surface, borderTopColor: colors.borderSubtle } ]}>
+        <View
+          style={[
+            styles.composer,
+            {
+              backgroundColor: colors.surface,
+              borderTopColor: colors.borderSubtle,
+            },
+          ]}
+        >
           <TouchableOpacity onPress={() => setEmojiOpen( true )} accessibilityLabel="Insert emoji" style={styles.iconBtn}>
             <Ionicons name="happy-outline" size={22} color={colors.textSecondary} />
           </TouchableOpacity>

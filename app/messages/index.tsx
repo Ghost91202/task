@@ -193,10 +193,18 @@ export default function MessagesInboxScreen() {
           <View style={{ width: TouchTarget.minimum }} />
         </View>
         <View style={styles.center}>
+          <View style={{alignSelf:'center',marginBottom:12}}>
+            <View style={{backgroundColor:colors.accentLight,borderRadius:28,padding:24}}>
+              <Ionicons name="chatbubbles-outline" size={52} color={colors.accent}/>
+            </View>
+            <View style={{position:'absolute',right:-9,bottom:-9,borderRadius:18,backgroundColor:colors.surface,padding:7}}>
+              <Ionicons name="lock-closed" size={20} color={colors.success}/>
+            </View>
+          </View>
           <EmptyState
-            icon="💬"
+            icon=""
             title="Sign in to message study partners"
-            description="Connect with friends, study groups, and accountability partners with privacy controls."
+            description="Start a private conversation or find a study group. You can choose who can message you in Privacy & safety."
             actionLabel="Sign In / Create Account"
             onAction={() => router.push( '/(auth)/login' )}
           />

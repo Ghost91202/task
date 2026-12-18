@@ -1,6 +1,11 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
-import * as Haptics from 'expo-haptics';
+import Animated, {
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withSpring,
+} from 'react-native-reanimated';
 import { AppText as Text } from './AppText';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { Spacing, TouchTarget } from '../../theme/spacing';
@@ -24,13 +29,31 @@ export function UnderlineTabs<T extends string>( {
   onSelect,
   scrollable = false,
 }: UnderlineTabsProps<T> ) {
-  const { colors, hapticsEnabled } = useSettingsStore();
+  const { colors } = useSettingsStore();
+  const reduceMotion = useReducedMotion();
+  const [ containerWidth, setContainerWidth ] = useState( 0 );
+
+  const selectedIndex = Math.max( 0, options.findIndex( ( opt ) => opt.id === selectedId ) );
+  const indicatorWidth = !scrollable && containerWidth > 0 && options.length > 0
+    ? containerWidth / options.length
+    : 0;
+  const indicatorX = useSharedValue( indicatorWidth * selectedIndex );
+
+  useEffect( () => {
+    const target = indicatorWidth * selectedIndex;
+    if ( reduceMotion || indicatorWidth === 0 ) {
+      indicatorX.value = target;
+    } else {
+      indicatorX.value = withSpring( target, { damping: 20, stiffness: 260 } );
+    }
+  }, [ indicatorWidth, indicatorX, reduceMotion, selectedIndex ] );
+
+  const indicatorStyle = useAnimatedStyle( () => ( {
+    transform: [ { translateX: indicatorX.value } ],
+  } ) );
 
   const handleSelect = ( id: T ) => {
     if ( id === selectedId ) return;
-    if ( hapticsEnabled ) {
-      Haptics.selectionAsync().catch( () => {} );
-    }
     onSelect( id );
   };
 
@@ -47,7 +70,7 @@ export function UnderlineTabs<T extends string>( {
           styles.tab,
           isDense && styles.tabDense,
           !scrollable && styles.tabFlex,
-          active && { borderBottomColor: colors.accent },
+          scrollable && active && { borderBottomColor: colors.accent },
         ]}
       >
         <Text
@@ -80,8 +103,21 @@ export function UnderlineTabs<T extends string>( {
   }
 
   return (
-    <View style={[ styles.wrapper, styles.row, { borderBottomColor: colors.border } ]}>
+    <View
+      onLayout={( e ) => setContainerWidth( e.nativeEvent.layout.width )}
+      style={[ styles.wrapper, styles.row, { borderBottomColor: colors.border } ]}
+    >
       {items}
+      {indicatorWidth > 0 && (
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.slidingIndicator,
+            { width: indicatorWidth, backgroundColor: colors.accent },
+            indicatorStyle,
+          ]}
+        />
+      )}
     </View>
   );
 }
@@ -114,5 +150,11 @@ const styles = StyleSheet.create( {
   },
   label: {
     fontSize: Typography.fontSize.sm,
+  },
+  slidingIndicator: {
+    position: 'absolute',
+    bottom: -1,
+    left: 0,
+    height: 2,
   },
 } );

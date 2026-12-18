@@ -7,6 +7,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { AppText as Text } from '../../components/ui/AppText';
 import { Button } from '../../components/ui/Button';
 import { ListRow } from '../../components/ui/ListRow';
+import { ProgressRing } from '../../components/ui/ProgressRing';
+import { SpringPress, StaggeredEntrance } from '../../components/motion/MotionPrimitives';
 import { ExpandableGlobalSearch } from '../../components/search/ExpandableGlobalSearch';
 import { learningRepository } from '../../repositories/learningRepository';
 import { useAuthStore } from '../../stores/authStore';
@@ -24,6 +26,9 @@ export default function LearnScreen() {
 
   const [dueCardCount, setDueCardCount] = useState(0);
   const [totalCardCount, setTotalCardCount] = useState(0);
+  const [nextCardFront, setNextCardFront] = useState<string | null>(null);
+  const [dueBySubject, setDueBySubject] = useState<Record<string, number>>({});
+  const [tasksBySubject, setTasksBySubject] = useState<Record<string, number>>({});
   const [upcomingExamsCount, setUpcomingExamsCount] = useState(0);
   const [openTasksCount, setOpenTasksCount] = useState(0);
   const [notesCount, setNotesCount] = useState(0);
@@ -53,7 +58,24 @@ export default function LearnScreen() {
         learningRepository.getNotes(userId),
       ]);
       setTotalCardCount(cards.length);
-      setDueCardCount(cards.filter((c) => new Date(c.due_at).getTime() <= now).length);
+      const dueCards = cards.filter((c) => new Date(c.due_at).getTime() <= now);
+      setDueCardCount(dueCards.length);
+      setNextCardFront(dueCards[0]?.question ?? cards[0]?.question ?? null);
+
+      const cardMap: Record<string, number> = {};
+      for (const c of dueCards) {
+        if (c.subject_id) cardMap[c.subject_id] = (cardMap[c.subject_id] ?? 0) + 1;
+      }
+      setDueBySubject(cardMap);
+
+      const taskMap: Record<string, number> = {};
+      for (const t of tasks) {
+        if (!t.completed_at && t.subject_id) {
+          taskMap[t.subject_id] = (taskMap[t.subject_id] ?? 0) + 1;
+        }
+      }
+      setTasksBySubject(taskMap);
+
       setUpcomingExamsCount(
         exams.filter((e) => new Date(`${e.exam_date.slice(0, 10)}T23:59:59`).getTime() >= now).length
       );
@@ -68,7 +90,8 @@ export default function LearnScreen() {
     await Promise.all([loadSubjects(userId), loadSummary()]);
   }, [loadSubjects, loadSummary, userId]));
 
-  const activeSubjectsCount = subjects.filter((s) => !s.is_archived).length;
+  const activeSubjects = subjects.filter((s) => !s.is_archived);
+  const activeSubjectsCount = activeSubjects.length;
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['top']}>
@@ -117,20 +140,82 @@ export default function LearnScreen() {
             size="lg"
             style={{ marginTop: Spacing.md }}
           />
+          {nextCardFront && (
+            <Text
+              numberOfLines={1}
+              style={[styles.subtitle, { color: colors.textSecondary, marginTop: Spacing.xs }]}
+            >
+              Next up: {nextCardFront}
+            </Text>
+          )}
         </View>
 
-        <Text style={[styles.sectionTitle, { color: colors.text }]}>Your learning space</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: Spacing.sm }}>
+          <Text style={[styles.sectionTitle, { color: colors.text, marginBottom: 0 }]}>Subjects</Text>
+          <Button
+            size="sm"
+            variant="ghost"
+            title={`Manage (${activeSubjectsCount})`}
+            onPress={() => router.push('/subjects/manage' as never)}
+          />
+        </View>
 
-        <ListRow
-          icon="book-outline"
-          title="Subjects"
-          subtitle={
-            activeSubjectsCount === 1
-              ? '1 active subject'
-              : `${activeSubjectsCount} active subjects`
-          }
-          onPress={() => router.push('/subjects/manage' as never)}
-        />
+        {activeSubjects.length > 0 && (
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm, marginBottom: Spacing.md }}>
+            {activeSubjects.slice(0, 6).map((sub, idx) => {
+              const goalSecs = Math.max(1, (sub.goal_minutes_per_week || 120) * 60);
+              const ratio = Math.min(1, (sub.total_seconds || 0) / goalSecs);
+              const dueHere = dueBySubject[sub.id] ?? 0;
+              const openHere = tasksBySubject[sub.id] ?? 0;
+              const nextAction =
+                dueHere > 0
+                  ? `${dueHere} card${dueHere === 1 ? '' : 's'} due`
+                  : openHere > 0
+                    ? `${openHere} task${openHere === 1 ? '' : 's'} open`
+                    : `${Math.floor((sub.total_seconds || 0) / 60)}m logged`;
+              return (
+                <StaggeredEntrance key={sub.id} index={idx} style={{ width: '48.4%' }}>
+                  <SpringPress
+                    haptic
+                    onPress={() => router.push(`/subjects/editor?id=${sub.id}` as never)}
+                    accessibilityLabel={`${sub.name}, ${nextAction}`}
+                    style={{
+                      padding: Spacing.md,
+                      borderRadius: BorderRadius.lg,
+                      backgroundColor: colors.surface,
+                      borderWidth: 1,
+                      borderColor: colors.borderSubtle,
+                      gap: Spacing.xs,
+                    }}
+                  >
+                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                      <ProgressRing
+                        size={42}
+                        strokeWidth={4}
+                        progress={ratio}
+                        color={sub.color || colors.accent}
+                        backgroundColor={colors.surfaceSecondary}
+                      >
+                        <Text style={{ fontSize: 10, fontWeight: '700', color: colors.text }}>
+                          {Math.round(ratio * 100)}%
+                        </Text>
+                      </ProgressRing>
+                      <Ionicons name="chevron-forward" size={16} color={colors.textTertiary} />
+                    </View>
+                    <Text numberOfLines={1} style={{ fontSize: 14, fontWeight: '700', color: colors.text }}>
+                      {sub.name}
+                    </Text>
+                    <Text numberOfLines={1} style={{ fontSize: 12, color: colors.textSecondary }}>
+                      {nextAction}
+                    </Text>
+                  </SpringPress>
+                </StaggeredEntrance>
+              );
+            })}
+          </View>
+        )}
+
+        <Text style={[styles.sectionTitle, { color: colors.text }]}>Tools</Text>
         <ListRow
           icon="layers-outline"
           title="Flashcards"

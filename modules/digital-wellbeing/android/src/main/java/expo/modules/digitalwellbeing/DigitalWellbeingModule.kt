@@ -9,6 +9,9 @@ import android.app.usage.UsageStatsManager
 import android.content.ComponentName
 import android.content.ContentValues
 import android.content.Context
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
+import androidx.core.content.ContextCompat
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -32,8 +35,35 @@ import java.io.FileOutputStream
 import java.util.Calendar
 
 class DigitalWellbeingModule : Module() {
+  private val metadata = android.util.LruCache<String, String>(128)
+  private val packagesChanged = object : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+      if (ProtectedApplicationPolicy.reviewed(intent.data?.schemeSpecificPart ?: return)) {
+        sendEvent("appsChanged", emptyMap<String, Any>())
+      }
+    }
+  }
+
   override fun definition() = ModuleDefinition {
     Name("DigitalWellbeing")
+
+    Events("appsChanged")
+    OnStartObserving {
+      ContextCompat.registerReceiver(requireContext(), packagesChanged, IntentFilter().apply {
+        addAction(Intent.ACTION_PACKAGE_ADDED)
+        addAction(Intent.ACTION_PACKAGE_REMOVED)
+        addAction(Intent.ACTION_PACKAGE_CHANGED)
+        addDataScheme("package")
+      }, ContextCompat.RECEIVER_NOT_EXPORTED)
+    }
+    OnStopObserving { runCatching { requireContext().unregisterReceiver(packagesChanged) } }
+
+    Function("setShieldOwner") { owner: String ->
+      val prefs = Shield.prefs(requireContext())
+      if (prefs.getString("shield_owner", null) != owner || !BuildConfig.ADVANCED_SHIELD) {
+        Shield.reset(prefs, owner)
+      }
+    }
 
     Function("hasAccessibilityAccess") {
       hasAccessibilityEnabled(requireContext())
@@ -53,8 +83,14 @@ class DigitalWellbeingModule : Module() {
       val prefs = context.getSharedPreferences(preferencesName(), Context.MODE_PRIVATE)
       mapOf(
         "accessibilityEnabled" to accessibilityEnabled,
-        "accessibilityConnected" to (accessibilityEnabled && FocusRestrictionAccessibilityService.isServiceConnected),
-        "accessibilityConsent" to prefs.getBoolean("accessibility_consent", false),
+        "accessibilityConnected" to (accessibilityEnabled && Shield.connected),
+        "advancedAvailable" to BuildConfig.ADVANCED_SHIELD,
+        "accessibilityConsent" to prefs.getBoolean("shield_opt_in", false),
+        "filterCount" to Shield.filteredCount,
+        "breakUntil" to prefs.getLong("shield_break", 0L),
+        "detoxUntil" to prefs.getLong("detox_until", 0L),
+        "lastBlock" to prefs.getLong("shield_last_block", 0L),
+        "lastBlockPackage" to prefs.getString("shield_last_package", ""),
         "usageAccessEnabled" to hasUsageAccess(context),
         "notificationEnabled" to hasNotificationPermission(context),
         "ignoringBatteryOptimizations" to isIgnoringBatteryOptimizations(context),
@@ -63,11 +99,18 @@ class DigitalWellbeingModule : Module() {
     }
 
     Function("setAccessibilityConsent") { consented: Boolean ->
-      requireContext()
-        .getSharedPreferences(preferencesName(), Context.MODE_PRIVATE)
-        .edit()
-        .putBoolean("accessibility_consent", consented)
-        .apply()
+      val prefs = Shield.prefs(requireContext())
+      if (!consented) {
+        Shield.reset(prefs, prefs.getString("shield_owner", "").orEmpty())
+        Shield.disable?.invoke()
+      } else if (BuildConfig.ADVANCED_SHIELD && !prefs.getString("shield_owner", "").isNullOrEmpty()) {
+        prefs.edit().putBoolean("shield_opt_in", true).remove("shield_break").apply()
+      }
+    }
+
+    Function("pauseShield") { until: Double ->
+      val prefs = Shield.prefs(requireContext())
+      prefs.edit().putLong("shield_break", until.toLong()).apply()
     }
 
     Function("openAccessibilitySettings") {
@@ -131,23 +174,45 @@ class DigitalWellbeingModule : Module() {
       openSettingsWithFallbacks(context, intents)
     }
 
-    Function("setBlockingRules") { blockedPackages: List<String>, schedulesJson: String, dailyLimitsJson: String, temporaryBlocksJson: String ->
-      requireContext()
-        .getSharedPreferences(preferencesName(), Context.MODE_PRIVATE)
-        .edit()
-        .putStringSet("blocked_packages", blockedPackages.toSet())
-        .putString("schedules_json", schedulesJson)
-        .putString("daily_limits_json", dailyLimitsJson)
-        .putString("temporary_blocks_json", temporaryBlocksJson)
-        .apply()
+    AsyncFunction("configureShield") { owner: String, raw: String ->
+      val context = requireContext()
+      val prefs = Shield.prefs(context)
+      val config = runCatching { JSONObject(raw) }.getOrNull() ?: return@AsyncFunction emptyList<String>()
+      val rawTargets = config.optJSONObject("targets") ?: return@AsyncFunction emptyList<String>()
+      val targets = Shield.confirmed(context, rawTargets.toString())
+      val packages = targets.keys().asSequence().toSet()
+      val limits = JSONObject()
+      val previous = runCatching {
+        JSONObject(prefs.getString("temporary_blocks_json", "{}") ?: "{}")
+      }.getOrDefault(JSONObject())
+      val temporary = JSONObject()
+      val now = System.currentTimeMillis()
+      for (name in packages) {
+        val limit = config.optJSONObject("limits")?.optInt(name) ?: 0
+        if (limit in 1..1440) limits.put(name, limit)
+        val existing = previous.optLong(name)
+        val until = maxOf(existing, config.optJSONObject("temporary")?.optLong(name) ?: 0L)
+        if (until > now && until <= now + 86400000L) temporary.put(name, until)
+      }
+      val schedules = config.optJSONArray("schedules") ?: org.json.JSONArray()
+      for (index in 0 until schedules.length()) {
+        schedules.optJSONObject(index)?.put("package_names", org.json.JSONArray(packages))
+      }
+      if (owner.isBlank() || owner != prefs.getString("shield_owner", "")) return@AsyncFunction emptyList<String>()
+      if (BuildConfig.ADVANCED_SHIELD) {
+        prefs.edit().putString("shield_targets", targets.toString())
+          .putString("schedules_json", schedules.toString())
+          .putString("daily_limits_json", limits.toString())
+          .putString("temporary_blocks_json", temporary.toString())
+          .putString("subject_filter", config.optString("subject", "")).apply()
+      }
+      packages.toList()
     }
 
-    Function("setStrictFocusUntil") { untilTimestamp: Double ->
-      requireContext()
-        .getSharedPreferences(preferencesName(), Context.MODE_PRIVATE)
-        .edit()
-        .putLong("strict_focus_until", untilTimestamp.toLong())
-        .apply()
+    Function("setStrictFocusUntil") { untilTimestamp: Double, subject: String ->
+      Shield.prefs(requireContext()).edit()
+        .putString("focus_subject", subject)
+        .putLong("strict_focus_until", untilTimestamp.toLong()).apply()
     }
 
     Function("setDetoxUntil") { untilTimestamp: Double ->
@@ -159,14 +224,18 @@ class DigitalWellbeingModule : Module() {
     }
 
     Function("setTemporaryException") { packageName: String, untilTimestamp: Double ->
-      val prefs = requireContext().getSharedPreferences(preferencesName(), Context.MODE_PRIVATE)
+      val context = requireContext()
+      val prefs = context.getSharedPreferences(preferencesName(), Context.MODE_PRIVATE)
       val current = try {
         JSONObject(prefs.getString("temporary_exceptions_json", "{}") ?: "{}")
       } catch (_: Exception) {
         JSONObject()
       }
-      val until = untilTimestamp.toLong()
-      if (until > System.currentTimeMillis()) {
+      val now = System.currentTimeMillis()
+      val until = untilTimestamp.toLong().coerceAtMost(now + 86_400_000L)
+      val roles = ProtectedApplicationPolicy.roles(context)
+      if (until > now && ProtectedApplicationPolicy.reviewed(packageName) &&
+          !ProtectedApplicationPolicy.isExplicitlyProtected(packageName) && packageName !in roles) {
         current.put(packageName, until)
       } else {
         current.remove(packageName)
@@ -178,6 +247,7 @@ class DigitalWellbeingModule : Module() {
       requireContext()
         .getSharedPreferences(preferencesName(), Context.MODE_PRIVATE)
         .edit()
+        .putLong("shield_break", Long.MAX_VALUE)
         .putLong("strict_focus_until", 0L)
         .putLong("detox_until", 0L)
         .apply()
@@ -276,29 +346,62 @@ class DigitalWellbeingModule : Module() {
 
     AsyncFunction("getInstalledApps") {
       val context = requireContext()
-      val packageManager = context.packageManager
-      val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-      val iconDir = File(context.cacheDir, "app_icons").apply { if (!exists()) mkdirs() }
-
-      packageManager.queryIntentActivities(launcherIntent, 0)
-        .mapNotNull { resolveInfo ->
-          val activityInfo = resolveInfo.activityInfo ?: return@mapNotNull null
-          val packageName = activityInfo.packageName ?: return@mapNotNull null
-          if (FocusRestrictionAccessibilityService.isEssentialSystemPackage(context, packageName)) {
-            return@mapNotNull null
-          }
-          val label = resolveInfo.loadLabel(packageManager)?.toString()?.trim().orEmpty()
-          if (label.isEmpty()) return@mapNotNull null
-
-          val iconUri = getOrCacheAppIconUri(packageManager, iconDir, packageName, resolveInfo.loadIcon(packageManager))
+      val pm = context.packageManager
+      val roles = ProtectedApplicationPolicy.roles(context)
+      val prefs = Shield.prefs(context)
+      val activeTargets = if (BuildConfig.ADVANCED_SHIELD && prefs.getBoolean("shield_opt_in", false)) {
+        runCatching {
+          JSONObject(prefs.getString("shield_targets", "{}") ?: "{}").keys().asSequence().toSet()
+        }.getOrDefault(emptySet())
+      } else {
+        emptySet()
+      }
+      val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+      pm.queryIntentActivities(launcher, 0).distinctBy { it.activityInfo.packageName }
+        .mapNotNull { item ->
+          val info = item.activityInfo.applicationInfo
+          val name = info.packageName
+          if (!ProtectedApplicationPolicy.eligible(info, roles)) return@mapNotNull null
+          val pkg = runCatching { pm.getPackageInfo(name, 0) }.getOrNull() ?: return@mapNotNull null
+          val cacheKey = "$name:${pkg.lastUpdateTime}:${context.resources.configuration.locales}"
+          val label = metadata.get(cacheKey) ?: info.loadLabel(pm).toString().also { metadata.put(cacheKey, it) }
           mapOf(
-            "packageName" to packageName,
-            "label" to label,
-            "iconUri" to iconUri
+            "packageName" to name, "label" to label, "eligible" to true,
+            "restricted" to (name in activeTargets),
+            "stamp" to pkg.firstInstallTime.toString(),
+            "category" to ProtectedApplicationPolicy.category(name),
+            "androidCategory" to if (Build.VERSION.SDK_INT >= 26) info.category else -1,
+            "recommended" to ProtectedApplicationPolicy.isRecommended(name)
           )
+        }.sortedBy { it["label"].toString().lowercase() }
+    }
+
+    AsyncFunction("getAppIcon") { name: String ->
+      if (!ProtectedApplicationPolicy.reviewed(name)) return@AsyncFunction null
+      val context = requireContext()
+      val pm = context.packageManager
+      val dir = File(context.cacheDir, "app_icons").apply { mkdirs() }
+      val updated = runCatching { pm.getPackageInfo(name, 0).lastUpdateTime }.getOrNull() ?: return@AsyncFunction null
+      getOrCacheAppIconUri(pm, dir, name, updated)
+    }
+
+    AsyncFunction("todayUsage") { names: List<String> ->
+      val context = requireContext()
+      if (!hasUsageAccess(context)) return@AsyncFunction null
+      val usage = computeUsageFromEvents(context, null, startOfLocalDayMillis(0), System.currentTimeMillis())
+      val selected = names.toSet()
+      val rows = usage.filterKeys { it in selected || ProtectedApplicationPolicy.reviewed(it) }
+        .entries.sortedByDescending { it.value.foregroundMillis }
+        .filterIndexed { index, entry -> index < 4 || entry.key in selected }
+        .map { (name, stats) ->
+          val label = runCatching {
+            val pm = context.packageManager
+            pm.getApplicationLabel(pm.getApplicationInfo(name, 0)).toString()
+          }.getOrDefault(name)
+          mapOf("label" to label, "packageName" to name,
+            "foregroundMillis" to stats.foregroundMillis, "launches" to stats.launches)
         }
-        .distinctBy { it["packageName"] }
-        .sortedBy { (it["label"] as? String).orEmpty().lowercase() }
+      mapOf("total" to usage.values.sumOf { it.foregroundMillis }, "rows" to rows)
     }
 
     AsyncFunction("getDailyUsage") { packageNames: List<String> ->
@@ -332,7 +435,7 @@ class DigitalWellbeingModule : Module() {
 
       usageMap.entries
         .filter { (pkg, acc) ->
-          acc.foregroundMillis >= 60_000L && !FocusRestrictionAccessibilityService.isEssentialSystemPackage(context, pkg)
+          acc.foregroundMillis >= 60_000L && pkg != context.packageName && ProtectedApplicationPolicy.reviewed(pkg)
         }
         .sortedByDescending { it.value.foregroundMillis }
         .take(20)
@@ -433,14 +536,14 @@ class DigitalWellbeingModule : Module() {
     packageManager: android.content.pm.PackageManager,
     iconDir: File,
     packageName: String,
-    drawable: Drawable?
+    updated: Long
   ): String? {
     val safeName = packageName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
     val outFile = File(iconDir, "$safeName.png")
-    if (outFile.exists() && outFile.length() > 0L) {
+    if (outFile.exists() && outFile.length() > 0L && outFile.lastModified() >= updated) {
       return Uri.fromFile(outFile).toString()
     }
-    val d = drawable ?: try {
+    val d = try {
       packageManager.getApplicationIcon(packageName)
     } catch (_: Exception) {
       return null
@@ -472,7 +575,8 @@ class DigitalWellbeingModule : Module() {
   private fun preferencesName(): String = "${requireContext().packageName}.digital_wellbeing"
 
   private fun hasAccessibilityEnabled(context: Context): Boolean {
-    val targetComponent = ComponentName(context, FocusRestrictionAccessibilityService::class.java)
+    if (!BuildConfig.ADVANCED_SHIELD) return false
+    val targetComponent = ComponentName(context.packageName, Shield.SERVICE)
     val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
     val enabledServices = am?.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK).orEmpty()
 

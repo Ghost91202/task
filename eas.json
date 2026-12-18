@@ -6,14 +6,18 @@
     "development": {
       "developmentClient": true,
       "distribution": "internal",
-      "environment": "development"
+      "environment": "development",
+      "env": {
+        "SEVENASK_SHIELD": "standard"
+      }
     },
     "preview": {
       "distribution": "internal",
       "credentialsSource": "remote",
       "environment": "preview",
       "env": {
-        "EXPO_ANDROID_ARCHS": "arm64-v8a"
+        "EXPO_ANDROID_ARCHS": "arm64-v8a",
+        "SEVENASK_SHIELD": "standard"
       },
       "android": {
         "buildType": "apk"
@@ -25,6 +29,16 @@
       "environment": "production",
       "android": {
         "buildType": "app-bundle"
+      },
+      "env": {
+        "SEVENASK_SHIELD": "standard"
+      }
+    },
+    "shield-internal": {
+      "extends": "preview",
+      "env": {
+        "EXPO_ANDROID_ARCHS": "arm64-v8a",
+        "SEVENASK_SHIELD": "advanced"
       }
     }
   }

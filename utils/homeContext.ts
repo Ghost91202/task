@@ -6,6 +6,7 @@ export type HomeSituation =
   | 'active_focus'
   | 'offline'
   | 'before_exam'
+  | 'night'
   | 'morning'
   | 'evening'
   | 'afternoon';
@@ -120,6 +121,16 @@ export function buildHomeContextSummary( params: {
     };
   }
 
+  if (hour < 5 || hour >= 21) {
+    return {
+      situation: 'night', eyebrow: 'NIGHT NOTES',
+      headline: 'Save a thought for tomorrow',
+      subline: 'Leave a short note and let the day settle.',
+      primaryActionLabel: 'Journal', primaryRoute: '/learn/journal',
+      overdueCount, todayTasksCount, dueHabitsCount, dueCardsCount: params.dueCardsCount, nearestExam,
+    };
+  }
+
   if ( hour < 12 ) {
     return {
       situation: 'morning',
@@ -138,7 +149,7 @@ export function buildHomeContextSummary( params: {
     };
   }
 
-  if ( hour >= 18 ) {
+  if ( hour >= 17 ) {
     const remainingMins = Math.max( 0, params.dailyGoalMinutes - params.todayMinutes );
     const taskWord = openTasks.length === 1 ? 'task' : 'tasks';
     return {

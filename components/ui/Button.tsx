@@ -8,10 +8,18 @@ import {
   type TextStyle,
   type StyleProp,
 } from 'react-native';
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+} from 'react-native-reanimated';
 import * as Haptics from 'expo-haptics';
 import { useSettingsStore } from '../../stores/settingsStore';
+import { getMotionConfig } from '../../theme/motion';
 import { Typography } from '../../theme/typography';
 import { BorderRadius, Spacing } from '../../theme/spacing';
+
+const AnimatedTouchable = Animated.createAnimatedComponent(TouchableOpacity);
 
 export interface ButtonProps {
   title: string;
@@ -36,7 +44,26 @@ export const Button: React.FC<ButtonProps> = ( {
   textStyle,
   icon,
 } ) => {
-  const { colors, hapticsEnabled } = useSettingsStore();
+  const { colors, hapticsEnabled, motionProfile, reducedMotion, systemReducedMotion } = useSettingsStore();
+  const skipMotion = reducedMotion || systemReducedMotion;
+  const motionCfg = getMotionConfig( motionProfile, skipMotion );
+  const [ pressed, setPressed ] = React.useState( false );
+  const scale = useSharedValue( 1 );
+
+  React.useEffect( () => {
+    if ( skipMotion ) {
+      scale.value = 1;
+      return;
+    }
+    scale.value = withSpring( pressed && !disabled && !loading ? 0.96 : 1, {
+      damping: motionCfg.springDamping,
+      stiffness: motionCfg.springStiffness,
+    } );
+  }, [ pressed, skipMotion, disabled, loading, motionCfg.springDamping, motionCfg.springStiffness, scale ] );
+
+  const pressStyle = useAnimatedStyle( () => ( {
+    transform: [ { scale: scale.value } ],
+  } ) );
 
   const handlePress = () => {
     if ( disabled || loading ) return;
@@ -127,8 +154,10 @@ export const Button: React.FC<ButtonProps> = ( {
   };
 
   return (
-    <TouchableOpacity
-      activeOpacity={0.7}
+    <AnimatedTouchable
+      activeOpacity={0.85}
+      onPressIn={() => setPressed( true )}
+      onPressOut={() => setPressed( false )}
       onPress={handlePress}
       disabled={disabled || loading}
       accessibilityRole="button"
@@ -142,6 +171,7 @@ export const Button: React.FC<ButtonProps> = ( {
           paddingHorizontal: getPaddingHorizontal(),
           opacity: disabled ? 0.45 : 1,
         },
+        pressStyle,
         style,
       ]}
     >
@@ -165,7 +195,7 @@ export const Button: React.FC<ButtonProps> = ( {
           </Text>
         </>
       )}
-    </TouchableOpacity>
+    </AnimatedTouchable>
   );
 };
 

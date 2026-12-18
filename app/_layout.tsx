@@ -16,6 +16,7 @@ import { AppAlertHost } from '../components/ui/AppAlertHost';
 import { AppErrorBoundary } from '../components/ui/AppErrorBoundary';
 import { BlockedFeedbackModal } from '../components/wellbeing/BlockedFeedbackModal';
 import {
+  setShieldOwner,
   consumePendingBlockedFeedback,
   emergencyExitFocus,
   setTemporaryException,
@@ -302,11 +303,14 @@ export default function RootLayout() {
     return () => { active = false; remove?.(); };
   }, [ activeUserId, isLoading, router ] );
   useEffect( () => {
+    if (!isLoading && Platform.OS === 'android') void import('../repositories/shieldProfiles')
+      .then(m => m.refreshShieldReminders(activeUserId, notificationsEnabled)).catch(() => {});
     if ( !isLoading ) void import( '../components/learning/StudyReminders' )
       .then( m => m.restoreStudyReminders( activeUserId, notificationsEnabled ) ).catch( console.warn );
   }, [ activeUserId, notificationsEnabled, isLoading ] );
 
   useEffect( () => {
+    if (!isLoading) setShieldOwner(activeUserId ?? '');
     if ( !isLoading && activeUserId ) {
       void initTimer( activeUserId );
     }
@@ -423,7 +427,6 @@ export default function RootLayout() {
           }}
           onEmergencyExit={() => {
             emergencyExitFocus();
-            void useTimerStore.getState().setStrictFocusEnabled( false );
             setBlockedFeedback( null );
           }}
         />

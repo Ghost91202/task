@@ -1,5 +1,127 @@
 # Development Progress
 
+## 19 December 2026 · Creative experience and Shield verification
+
+This pass continues the in-progress redesign. The current routes and test results below supersede older navigation and build notes.
+
+- Home uses a clock-based illustrated desk in Playful and Cozy. Every completed task and each ten minutes of focus add growth up to seven extra leaves. Fifteen-minute blocks add books up to five. Professional and Minimal use a simpler hierarchy. Existing preference IDs are preserved for upgrades. The mode selector leaves age policy unchanged.
+- Profile lives at `app/profile/index.tsx`. The bottom pager keeps five main screens, uses lazy mounting and allows task and Community gestures to take priority on their own pages. Active timers take up space above the bar. They no longer float over the feed.
+- Focus and Zen share `components/timer/FocusScene.tsx`. The six vector scenes have separate palettes and artwork. Scene progress reads the existing timer. The still option lasts for the current screen instance. Screen blur, backgrounding and reduced motion stop decorative loops. No new raster or animation files were added under `assets/`.
+- Quick durations start the requested session without overwriting the saved default. The normal and expanded timers use the same end action. Completion feedback uses elapsed time and avoids assuming that XP was awarded.
+- Tasks has an inline undo action and daily progress. Learn opens the restored journal and an interactive review stack. Community keeps polls, saved posts, reactions, friends filtering and the challenge route. It loads the Following feed on first use and retains short posts. Actual account data is required for social verification.
+- Standard Shield does not include the advanced service. The wizard now describes that boundary without claiming payment compatibility or reading Play Protect state. The Samsung incident is still open.
+- See [screen comparison](docs/experience-review.html) and [verification](QA_REPORT.md). The guest flow is a local test. No credentials or user inventories are included.
+
+### Runtime fixes
+
+The Android 13 emulator showed that the launcher could not discover any of the six widget receivers. The Expo plugin now emits and repairs the provider metadata key. The APK verifier checks it for each receiver. All six appeared in the launcher after the upgrade and the placed Companion survived reboot. On short displays the timer now puts playback controls ahead of recommendations and companion text. See the latest QA entry for web and Android timing results, including the outstanding frame pacing issue.
+
+### Reproduce the local standard test APK
+
+Use the project's JDK 17 and SDK 37 setup and the existing generated Android project. The commands below intentionally skip minification and resource shrinking for local testing after the earlier R8 attempt could not read its intermediate JAR. Production settings are unchanged.
+
+```sh
+(cd android && SEVENASK_SHIELD=standard NODE_ENV=production EXPO_NO_TELEMETRY=1 ./gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a -Pandroid.enableMinifyInReleaseBuilds=false -Pandroid.enableShrinkResourcesInReleaseBuilds=false --max-workers=2)
+python3 scripts/checkStandardApk.py
+```
+
+The verifier inspects the packaged manifest, permissions, resources, six widget declarations, DEX class descriptors and APK signature. Signing verification establishes package integrity only. Use managed signing credentials and validate the minified build separately for distribution.
+
+## 19 December 2026 · Phases A–E: Animated 5-Tab Nav, Tasks Tab, Subject Grid, 3D Flashcards & Community Filter
+
+- **Phase A (Design System & Flags)**: verified WCAG AA contrast on `irisCalm` (`#FFFFFF` on `#7864E8` ≈ `4.54:1`, `#A899F5` on `#1C1E27` ≈ `7.1:1`), documented tokens in `docs/DESIGN_SYSTEM.md`, raised `AppText` `maxFontSizeMultiplier` to `2.0` (200% font scaling), and added `redesignV2*` flags to `constants/featureFlags.ts`.
+- **Phase B (Animated 5-Tab Nav & Home)**: rebuilt `app/(tabs)/_layout.tsx` with a custom Reanimated `AnimatedTabBar` (`Home`, `Focus`, `Tasks`, `Learn`, `Community`, with `Profile` hidden from tabs and accessible via the Home header avatar button), spring-driven sliding active pill, `animation: 'fade'` tab transitions (disabled when Reduce Motion is active), and automatic tab-bar hiding during active Focus sessions. Updated `app/(tabs)/index.tsx` with tappable hero `ProgressRing`, marked `NOW` timeline header, and horizontal `Deadlines` strip.
+- **Phase C (Immersive Focus & Tasks Tab)**: added unified mode purpose descriptions and 650ms press-and-hold early stop protection in `app/(tabs)/timer.tsx`; created `app/(tabs)/tasks.tsx` with collapsible `Today`, `Upcoming`, and `Done` groups, Gesture Handler swipe-to-complete / swipe-to-delete (5s Undo), inline subtasks, accessible button alternatives, and explicit `Reorder` mode.
+- **Phase D (Learn Subject Grid & 3D Flashcards)**: upgraded `app/(tabs)/subjects.tsx` to a 2-column Subject Tile Grid with per-subject `ProgressRing` and next-action labels + next-card preview; created `components/learning/FlashcardStack.tsx` (3D `rotateY` flip, Gesture Handler swipe left/right rating, peeking next card, visible rating buttons, session summary) wired into `app/learn/cards.tsx`.
+- **Phase E (Community, Profile & Settings)**: added `utils/communityModeration.ts` (`isLikelyTestJunkPost`) in `components/community/FeedView.tsx` to hide short gibberish test posts from the UI, demoted Leaderboard to a secondary `ListRow` in `app/(tabs)/community.tsx`, and added inline current-value subtitles in `app/preferences.tsx`.
+
+## 19 December 2026 · Iris Calm Visual Identity, Motion Primitives, Home Reconstruction & Query Projections
+
+- **New Default Palette (`theme/colors.ts`, `stores/settingsStore.ts`, `app/(onboarding)/index.tsx`)**: added **`irisCalm`** (`#7864E8` primary, `#B9A7F5` secondary, `#8AC6A0` success, `#F1BD91` warm accent, `#F8F7FC` light bg, `#101116` dark bg, `#1C1E27` dark surface, `#20212B` light text, `#F4F3FA` dark text) and set it as the new default palette across the entire app while preserving all 6 existing themes (Midnight Sage, Ocean Blue, Lavender Focus, Warm Minimal, Forest Retreat, AMOLED Black).
+- **Centralized Motion Primitives (`components/motion/MotionPrimitives.tsx`, `components/ui/Button.tsx`)**: added GPU-only `SpringPress`, `StaggeredEntrance` (`40ms` stagger), `ShimmerSkeleton`, and `AnimatedProgressFill` (respecting `reducedMotion || systemReducedMotion` and React Compiler rules); upgraded shared `Button` with tactile spring press (`scale 0.96`).
+- **Home Reconstruction (`app/(tabs)/index.tsx`)**: wrapped hero and quick actions in `StaggeredEntrance`, added **1-tap quick-duration chips (`15m Sprint`, `25m Focus`, `50m Deep`)** inside the Hero card, and rebuilt the quick-action strip as a **horizontal scrollable pill rail** (`Quick add`, `Cards`, `Exam plan`, `Wellbeing`, `Together`) with `SpringPress` and distinct semantic icon tints.
+- **Hot-Path Query Projections (`repositories/preferenceRepository.ts`, `subjectRepository.ts`, `sessionRepository.ts`)**: replaced `select('*')` with explicit guaranteed column lists on `user_preferences`, `subjects`, and `focus_sessions`.
+
+## 19 December 2026 · Phase 0 Audit, Clock-Synced Copy, Age Profiles, Motion Spec & Bot Desks
+
+- **Phase 0 Audit & Motion Spec**: documented measured local metrics (53 routes, `1.4M` assets with `1.2M` `assets/icon.png`, 67 SQL indexes, duplicate `focus_room_members` waterfall) in `docs/PHASE0_AUDIT.md`, and canonical `120 / 200 / 320 / 480ms` + `40ms` stagger + `HAPTIC_MAP` spec in `theme/motion.ts` and `docs/MOTION_SPEC.md`.
+- **Fixed device-clock copy bug**: removed hardcoded `"Good morning"` from `AVATAR_PERSONAS.bloom` in `utils/avatarEngine.ts`; added `getTimeOfDayPeriod()`, `getTimeOfDayGreeting()`, and `getContextualPersonaGreeting()` derived strictly from device clock, plus `computeBloomGrowthStage()` (`seed` → `sprout` → `bud` → `bloom`) rendered on `app/(tabs)/profile.tsx`.
+- **Fixed empty states & duplicate waterfall**: replaced `0d streak` with `"Day 1 starts now"` (`formatStreakCopy()` in `theme/ageProfiles.ts`) on Home and Profile; merged duplicate `focus_room_members` queries in `components/engagement/FocusRoomPanel.tsx` into one query (`select('room_id,last_read_chat_at')`), eliminating 1 full RTT; added clearly labeled silent co-study Bot desks (`utils/studyBuddyBots.ts`) when no live peer rooms exist (always badged `Bot`, zero DMs, templated safe text only).
+- **Centralized Age-Adaptive Profiles**: added `theme/ageProfiles.ts` (`junior` <13, `teen` 13–17, `adult` 18+) with DPDP / Google Play Families child-safety defaults (Junior turns Community, DMs, public leaderboards, external links, ads, and behavioral tracking OFF with parent-link flag; Teen restricts public feed, DMs, leaderboards, and external links; Comfort mode stays independent for any age). Persisted `ageProfile` in `stores/settingsStore.ts`, added selector to `components/settings/ExperienceModeSheet.tsx`, and enforced Community/DM gating in `app/(tabs)/community.tsx`.
+
+## 18 December 2026 · Adaptive Modes, Interactive Avatar Companion, 6 Native Widgets & Shield Polish
+
+This entry builds directly on top of the Selective Distraction Shield changes below, preserving all uncommitted work and existing offline/sync behavior.
+
+### Digital Wellbeing hardening and UI polish
+
+- **Protected policy defense-in-depth (`ProtectedApplicationPolicy.kt`, `utils/digitalWellbeing.ts`, `plugins/withDigitalWellbeing.js`)**: added `android.intent.category.HOME` inside `<queries>` (single consolidated `<queries>` block alongside `LAUNCHER` and `https`) so Android 11+ resolves installed launchers accurately; added explicit financial/UPI/wallet/banking/auth/password-manager/Knox/system exclusions plus `RoleManager` checks (`ROLE_HOME`, `ROLE_DIALER`, `ROLE_SMS`, `ROLE_EMERGENCY`) on API 29+.
+- **Native restriction engine hardening (`Shield.kt`, `DigitalWellbeingModule.kt`, `FocusRestrictionAccessibilityService.kt`)**: fixed unguarded double-parsing in `Shield.targets()`, added `restricted` flag in `getInstalledApps()`, clamped `setTemporaryException()` to 24h and verified roles/explicit protection, added `BuildConfig.ADVANCED_SHIELD` guards in `onServiceConnected`/`onAccessibilityEvent`, widened freshness window from `350ms` to `1500ms` to avoid dropped events on slower devices, wrapped `unregisterReceiver` safely, and guarded worker submissions with `!worker.isShutdown`.
+- **Midnight Sage UI redesign (`components/wellbeing/AppIcon.tsx`, `ShieldSetup.tsx`, `WellbeingCenterPanel.tsx`)**: added in-memory + disk cached lazy `AppIcon`, rebuilt `ShieldSetup` with Back button, step counter, Midnight Sage `FlowCard`/`Card` hierarchy, searchable/categorized picker, animated checkboxes, and accurate Samsung/Play Protect disclosures; rebuilt `WellbeingCenterPanel` with `UnderlineTabs` (`Overview`, `Apps`, `Profiles`, `Schedules`), 2-column metrics grid, profile icons/colors/subjects, weekly schedule presets, confirmation dialogs, and SQLite write deduplication for unchanged usage snapshots.
+
+### Adaptive UI Modes, High Contrast & Interactive Avatar Companion
+
+- **Adaptive Experience Mode Engine (`theme/experienceModes.ts`, `stores/settingsStore.ts`, `components/settings/ExperienceModeSheet.tsx`, `components/settings/AppearanceSheet.tsx`)**: added `Student`, `Professional`, `Comfort`, and `Minimal` modes (never forced by age, switchable anytime in onboarding and `Settings → Experience mode`), plus `highContrastMode` token booster (`applyHighContrast`) targeting WCAG 2.2 AA+ foreground/border contrast across all 6 palettes in light and dark modes.
+- **Interactive Avatar Companion (`utils/avatarEngine.ts`, `stores/avatarStore.ts`, `components/avatar/CompanionAvatar.tsx`, `components/avatar/AvatarCompanionSheet.tsx`)**: added 6 original vector-animated SVG/Reanimated personas (`Zen`, `Nova`, `Mochi`, `Atlas`, `Bloom`, `Pixel`) and a deterministic 14-state FSM (`idle`, `greeting`, `thinking`, `listening`, `studying`, `focusing`, `sleeping`, `celebrating`, `encouraging`, `reminding`, `break_time`, `loading`, `offline`, `error_recovery`) with priority handling, tap cooldowns, quiet-during-focus behavior, constructive non-guilt messages, custom naming, visibility toggle, and reduced-motion support. Zero AI API dependency.
+- **Core screen integration**: wired `ExperienceModeSheet` & `AvatarCompanionSheet` into `app/preferences.tsx`, optional Experience Mode & Companion selection into `app/(onboarding)/index.tsx`, interactive `CompanionBanner` + task-completion/offline events into `app/(tabs)/index.tsx`, live companion status pill into `app/(tabs)/timer.tsx`, and automatic timer state transitions into `stores/timerStore.ts`.
+
+### Six Native Android Home Screen Widgets
+
+- Upgraded `SevenAskWidgets.kt`, `plugins/withDigitalWellbeing.js`, and `utils/widgetSync.ts` from 4 to **6 native AppWidgets** with automatic light/dark theming via `UI_MODE_NIGHT_MASK`:
+  - `QuickFocusWidgetProvider` (now displays active/paused/break session status)
+  - `TodaysPlanWidgetProvider` (respects `hidePrivateDetails`)
+  - `FocusProgressWidgetProvider` (now includes streak days & weekly minutes)
+  - `ExamCountdownWidgetProvider` (respects `hidePrivateDetails`)
+  - `AvatarCompanionWidgetProvider` (NEW — shows avatar glyph, name, contextual state/greeting, deep link to `focus://timer`)
+  - `DigitalWellbeingWidgetProvider` (NEW — shows local screen-time estimate when available + Shield status, deep link to `focus://timer?view=wellbeing`)
+
+## 18 December 2026 · Selective Distraction Shield
+
+This entry supersedes the earlier Android blocker and cloud restriction notes. The standard build is the release path. Advanced blocking is restricted to internal compatibility testing. The Samsung payment incident remains open.
+
+### Findings and behavior
+
+- The earlier service subscribed to window changes without a package filter, treated an empty schedule list as a wildcard, rechecked the last foreground package on a timer and launched 7ask from the background. Those paths could redirect unrelated apps. The cause of the reported payment freezes still needs a controlled device comparison.
+- The default Android source set excludes the service, its XML and the shield boot receiver. The plugin removes old declarations on regeneration. Overlay and broad visibility permissions are excluded. Media playback and notifications still have their own permissions.
+- The wizard in Focus → Wellbeing and Settings → Digital wellbeing asks before discovery. Its picker queries launcher activities on an Expo async function, refreshes on request, package broadcasts and foreground return, and lazily caches icons in the app cache. Search is debounced and rows are virtualized. Every profile starts empty.
+- ProtectedApplicationPolicy uses a positive package catalog, Android package metadata and exclusions for home handlers, dialer, SMS, device administrators, current keyboard, autofill and the app itself. Unknown packages are unavailable even manually. A package ID alone cannot verify publisher identity or every feature in a mixed-purpose app. Review catalog changes before distribution. The saved installation timestamp must match when applying rules.
+- Only the selected profile supplies rules. Profiles, subjects, selected apps, limits and local recurring windows are account-scoped. Timer association uses the timer’s existing switch. Overnight schedules use the start day. Optional weekly reminders need notifications enabled. Screen time is an estimate based on Android usage events. Android may miss events or count concurrent windows.
+- Native validation intersects every rule with confirmed targets. The service starts with no events and a nonempty sentinel filter. It listens only for selected window transitions while opted in, uses cached decisions, and returns Home without starting an activity. Daily limits refresh asynchronously. A window or limit crossing while an app is already open can take effect on a subsequent transition. A Home request cannot prove the user saw the expected screen.
+- Pausing disables event collection. Turning off clears consent and requests service shutdown. Android Settings remains authoritative. Reboot or wall-clock changes pause rules. App replacement clears authorization. Unbinding revokes consent. The old rule store cannot automatically authorize an updated build. Existing SQLite records remain local for retention and require fresh selection. Existing cloud rows were left untouched. Guest transfer and the retry queue exclude app selections and schedules.
+- Accessibility is system-wide. Financial apps may refuse to run even with zero configured targets. Keep Play Protect enabled. If Android restricts setup, use standard focus. Internal testing must verify disclosure, consent, the declaration and the current Google Play requirements before considering broader distribution. [Google Play AccessibilityService policy](https://support.google.com/googleplay/android-developer/answer/10964491) · [Android package visibility](https://developer.android.com/training/package-visibility/declaring) · [AccessibilityServiceInfo](https://developer.android.com/reference/android/accessibilityservice/AccessibilityServiceInfo)
+
+### Build and inspection
+
+Use the project’s npm lockfile, JDK 17 and Android SDK 37 with the configured NDK. Run Expo prebuild in a clean checkout or preserve local native work first. EAS regenerates Android from the config plugin. Use the same signing identity for upgrade tests.
+
+```sh
+npm ci
+EXPO_NO_TELEMETRY=1 npx expo prebuild --platform android --no-install
+cd android
+SEVENASK_SHIELD=standard NODE_ENV=production ./gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a --max-workers=2
+```
+
+The local output is android/app/build/outputs/apk/release/app-release.apk. Expo's generated Gradle release configuration uses a debug signing identity locally. Use the managed signing credentials for distribution. The following EAS commands are alternatives run from the workspace root. The advanced build shares the package ID, so use a designated test device.
+
+```sh
+npx eas-cli@latest build --platform android --profile preview
+npx eas-cli@latest build --platform android --profile production
+npx eas-cli@latest build --platform android --profile shield-internal
+```
+
+Preview produces the standard APK and production produces a standard app bundle. Only shield-internal opts into the advanced source set. For local advanced verification set SEVENASK_SHIELD=advanced for the Gradle invocation. Rebuild after changing this variable. Inspect the packaged manifest and permissions with aapt and the signature with apksigner. Keep advanced builds out of distribution until the device matrix and policy review pass.
+
+### Implementation files
+
+- Build and Android integration — app.json, eas.json, .easignore, plugins/withDigitalWellbeing.js, modules/digital-wellbeing/index.ts and android/build.gradle within that module.
+- Native policy and bridge — DigitalWellbeingModule.kt, Shield.kt, ProtectedApplicationPolicy.kt and the module’s src/advanced manifest, resources, FocusBootReceiver.kt and FocusRestrictionAccessibilityService.kt.
+- User flow — app/(onboarding)/index.tsx, app/(tabs)/timer.tsx, app/_layout.tsx, app/preferences.tsx, components/timer/ZenModeOverlay.tsx, components/wellbeing/WellbeingCenterPanel.tsx, ShieldSetup.tsx and BlockedFeedbackModal.tsx. The wizard replaces RestrictedSettingsSheet.tsx.
+- Rules and persistence — stores/timerStore.ts, repositories/shieldProfiles.ts, repositories/wellbeingRepository.ts, utils/shieldProfiles.ts, utils/digitalWellbeing.ts, utils/storage.ts, database/localDb.ts, services/supabase/syncService.ts and tests/selectiveShield.test.mjs.
+
+See QA_REPORT.md for verification by environment.
+
+## Historical development entries
+
 ## Implemented in workspace
 
 ### Core architecture, local database, and synchronization

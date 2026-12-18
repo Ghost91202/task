@@ -1,4 +1,8 @@
 import { transferGuestProgress } from './guestProgress';
+import {
+  createSerializedWriteQueue,
+  runWithSqliteRetry,
+} from './sqliteQueue';
 import { openPersistentWebDatabase } from '../utils/persistentDatabase';
 import { randomUUID } from 'expo-crypto';
 import { Platform } from 'react-native';
@@ -68,6 +72,45 @@ interface LocalPreferencesRow {
 
 let dbInstance: SQLite.SQLiteDatabase | null = null;
 let dbPromise: Promise<SQLite.SQLiteDatabase> | null = null;
+const writeQueue = createSerializedWriteQueue();
+
+/**
+ * Serializes a single SQLite write or multi-statement write onto the shared
+ * FIFO queue with bounded retry on transient SQLITE_BUSY contention.
+ */
+export function runDbWrite<T>( work: ( db: SQLite.SQLiteDatabase ) => Promise<T> ): Promise<T> {
+  return writeQueue.enqueue( async () => {
+    const db = await getDb();
+    return runWithSqliteRetry( () => work( db ) );
+  } );
+}
+
+/**
+ * Serializes a short-lived exclusive SQLite transaction onto the shared FIFO
+ * queue. Never await network requests inside `work`.
+ */
+export function runDbTransaction<T>( work: ( tx: SQLite.SQLiteDatabase ) => Promise<T> ): Promise<T> {
+  return writeQueue.enqueue( async () => {
+    const db = await getDb();
+    return runWithSqliteRetry( async () => {
+      let result!: T;
+      if ( Platform.OS === 'web' ) {
+        await db.withTransactionAsync( async () => {
+          result = await work( db );
+        } );
+      } else {
+        await db.withExclusiveTransactionAsync( async ( tx ) => {
+          result = await work( tx );
+        } );
+      }
+      return result;
+    } );
+  } );
+}
+
+export function getDbWriteQueueDepth(): number {
+  return writeQueue.getPendingCount();
+}
 
 export async function getDb(): Promise<SQLite.SQLiteDatabase> {
   if ( dbInstance ) return dbInstance;
@@ -102,7 +145,11 @@ export async function getDb(): Promise<SQLite.SQLiteDatabase> {
 
 async function initTables( db: SQLite.SQLiteDatabase ): Promise<void> {
   if ( Platform.OS !== 'web' ) {
-    await db.execAsync( 'PRAGMA journal_mode = WAL;' );
+    await runWithSqliteRetry( async () => {
+      await db.execAsync( 'PRAGMA busy_timeout = 5000;' );
+      await db.execAsync( 'PRAGMA journal_mode = WAL;' );
+      await db.execAsync( 'PRAGMA foreign_keys = ON;' );
+    } );
   }
   await db.execAsync( `
     CREATE TABLE IF NOT EXISTS local_subjects (
@@ -666,43 +713,50 @@ export async function seedGuestSubjects( userId: string, starters: Subject[] ): 
 }
 
 export async function insertLocalSubject( subject: Subject, connection?: SQLite.SQLiteDatabase ): Promise<void> {
-  const db = connection ?? await getDb();
-  await db.runAsync(
-    `INSERT OR REPLACE INTO local_subjects
-     (id, user_id, name, description, color, icon, goal_minutes_per_week, total_seconds, is_archived, archived_at, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [
-      subject.id,
-      subject.user_id,
-      subject.name,
-      subject.description ?? null,
-      subject.color,
-      subject.icon ?? null,
-      subject.goal_minutes_per_week,
-      subject.total_seconds,
-      subject.is_archived ? 1 : 0,
-      subject.archived_at ?? null,
-      subject.created_at,
-      subject.updated_at,
-    ]
-  );
+  const exec = async ( db: SQLite.SQLiteDatabase ) => {
+    await db.runAsync(
+      `INSERT OR REPLACE INTO local_subjects
+       (id, user_id, name, description, color, icon, goal_minutes_per_week, total_seconds, is_archived, archived_at, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        subject.id,
+        subject.user_id,
+        subject.name,
+        subject.description ?? null,
+        subject.color,
+        subject.icon ?? null,
+        subject.goal_minutes_per_week,
+        subject.total_seconds,
+        subject.is_archived ? 1 : 0,
+        subject.archived_at ?? null,
+        subject.created_at,
+        subject.updated_at,
+      ]
+    );
+  };
+  if ( connection ) await exec( connection );
+  else await runDbWrite( exec );
 }
 
 export async function updateLocalSubjectTotalSeconds(
   userId: string,
   subjectId: string,
+  connection?: SQLite.SQLiteDatabase
 ): Promise<void> {
-  const db = await getDb();
-  const total = await db.getFirstAsync<{ total_seconds: number }>(
-    `SELECT COALESCE(SUM(duration_seconds), 0) AS total_seconds
-     FROM local_sessions
-     WHERE user_id = ? AND subject_id = ? AND status = 'completed'`,
-    [ userId, subjectId ]
-  );
-  await db.runAsync(
-    'UPDATE local_subjects SET total_seconds = ?, updated_at = ? WHERE id = ? AND user_id = ?',
-    [ total?.total_seconds ?? 0, new Date().toISOString(), subjectId, userId ]
-  );
+  const exec = async ( db: SQLite.SQLiteDatabase ) => {
+    const total = await db.getFirstAsync<{ total_seconds: number }>(
+      `SELECT COALESCE(SUM(duration_seconds), 0) AS total_seconds
+       FROM local_sessions
+       WHERE user_id = ? AND subject_id = ? AND status = 'completed'`,
+      [ userId, subjectId ]
+    );
+    await db.runAsync(
+      'UPDATE local_subjects SET total_seconds = ?, updated_at = ? WHERE id = ? AND user_id = ?',
+      [ total?.total_seconds ?? 0, new Date().toISOString(), subjectId, userId ]
+    );
+  };
+  if ( connection ) await exec( connection );
+  else await runDbWrite( exec );
 }
 
 export async function getLocalSubjectAssociations(
@@ -772,13 +826,14 @@ export async function getLocalGoals( userId: string ): Promise<StudyGoal[]> {
 }
 
 export async function insertLocalGoal( goal: StudyGoal ): Promise<void> {
-  const db = await getDb();
-  await db.runAsync(
-    `INSERT OR REPLACE INTO local_goals
-     (id, user_id, subject_id, goal_type, target_minutes, period_start, period_end, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    [ goal.id, goal.user_id, goal.subject_id ?? null, goal.goal_type, goal.target_minutes, goal.period_start ?? null, goal.period_end ?? null, goal.created_at ]
-  );
+  await runDbWrite( async ( db ) => {
+    await db.runAsync(
+      `INSERT OR REPLACE INTO local_goals
+       (id, user_id, subject_id, goal_type, target_minutes, period_start, period_end, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [ goal.id, goal.user_id, goal.subject_id ?? null, goal.goal_type, goal.target_minutes, goal.period_start ?? null, goal.period_end ?? null, goal.created_at ]
+    );
+  } );
 }
 
 export async function updateLocalGoal(
@@ -786,7 +841,6 @@ export async function updateLocalGoal(
   userId: string,
   updates: Partial<StudyGoal>
 ): Promise<void> {
-  const db = await getDb();
   const fields: string[] = [];
   const values: ( string | number | null )[] = [];
   if ( 'subject_id' in updates ) { fields.push( 'subject_id = ?' ); values.push( updates.subject_id ?? null ); }
@@ -796,15 +850,18 @@ export async function updateLocalGoal(
   if ( 'period_end' in updates ) { fields.push( 'period_end = ?' ); values.push( updates.period_end ?? null ); }
   if ( fields.length === 0 ) return;
   values.push( id, userId );
-  await db.runAsync(
-    `UPDATE local_goals SET ${ fields.join( ', ' ) } WHERE id = ? AND user_id = ?`,
-    values
-  );
+  await runDbWrite( async ( db ) => {
+    await db.runAsync(
+      `UPDATE local_goals SET ${ fields.join( ', ' ) } WHERE id = ? AND user_id = ?`,
+      values
+    );
+  } );
 }
 
 export async function deleteLocalGoal( id: string, userId: string ): Promise<void> {
-  const db = await getDb();
-  await db.runAsync( 'DELETE FROM local_goals WHERE id = ? AND user_id = ?', [ id, userId ] );
+  await runDbWrite( async ( db ) => {
+    await db.runAsync( 'DELETE FROM local_goals WHERE id = ? AND user_id = ?', [ id, userId ] );
+  } );
 }
 
 // ─── Local Sessions ──────────────────────────────────────────────────────────
@@ -830,29 +887,30 @@ export async function getLocalSessionStatus(
 }
 
 export async function pruneOrphanedInterruptionSyncItems( userId: string ): Promise<void> {
-  const db = await getDb();
-  const rows = await db.getAllAsync<{ id: string; payload: string }>(
-    `SELECT id, payload FROM sync_queue WHERE user_id = ? AND table_name = 'focus_interruptions'`,
-    [ userId ]
-  );
-  if ( rows.length === 0 ) return;
-  const sessions = await db.getAllAsync<{ id: string; status: string }>(
-    'SELECT id, status FROM local_sessions WHERE user_id = ?',
-    [ userId ]
-  );
-  const validSessionIds = new Set(
-    sessions.filter( ( s ) => s.status !== 'cancelled' ).map( ( s ) => s.id )
-  );
-  for ( const row of rows ) {
-    try {
-      const parsed = JSON.parse( row.payload ) as { session_id?: string };
-      if ( !parsed.session_id || !validSessionIds.has( parsed.session_id ) ) {
+  await runDbWrite( async ( db ) => {
+    const rows = await db.getAllAsync<{ id: string; payload: string }>(
+      `SELECT id, payload FROM sync_queue WHERE user_id = ? AND table_name = 'focus_interruptions'`,
+      [ userId ]
+    );
+    if ( rows.length === 0 ) return;
+    const sessions = await db.getAllAsync<{ id: string; status: string }>(
+      'SELECT id, status FROM local_sessions WHERE user_id = ?',
+      [ userId ]
+    );
+    const validSessionIds = new Set(
+      sessions.filter( ( s ) => s.status !== 'cancelled' ).map( ( s ) => s.id )
+    );
+    for ( const row of rows ) {
+      try {
+        const parsed = JSON.parse( row.payload ) as { session_id?: string };
+        if ( !parsed.session_id || !validSessionIds.has( parsed.session_id ) ) {
+          await db.runAsync( 'DELETE FROM sync_queue WHERE id = ?', [ row.id ] );
+        }
+      } catch {
         await db.runAsync( 'DELETE FROM sync_queue WHERE id = ?', [ row.id ] );
       }
-    } catch {
-      await db.runAsync( 'DELETE FROM sync_queue WHERE id = ?', [ row.id ] );
     }
-  }
+  } );
 }
 
 export async function getLocalSessions( userId: string ): Promise<FocusSession[]> {
@@ -872,55 +930,110 @@ export async function getUnsyncedLocalSessions( userId: string ): Promise<FocusS
   );
 }
 
-export async function insertLocalSession( session: FocusSession, synced: boolean = false ): Promise<void> {
-  const db = await getDb();
-  if ( synced ) {
-    const cached = await db.getFirstAsync<{ synced: number }>(
-      'SELECT synced FROM local_sessions WHERE id = ? AND user_id = ?',
-      [ session.id, session.user_id ]
+export async function insertLocalSession(
+  session: FocusSession,
+  synced: boolean = false,
+  connection?: SQLite.SQLiteDatabase
+): Promise<void> {
+  const exec = async ( db: SQLite.SQLiteDatabase ) => {
+    if ( synced ) {
+      const cached = await db.getFirstAsync<{ synced: number }>(
+        'SELECT synced FROM local_sessions WHERE id = ? AND user_id = ?',
+        [ session.id, session.user_id ]
+      );
+      if ( cached && !cached.synced ) return;
+    }
+    await db.runAsync(
+      `INSERT OR REPLACE INTO local_sessions
+       (id, user_id, subject_id, task_id, start_time, end_time, duration_seconds, status, session_type, focus_mode, productivity_rating, notes, accomplishment, distractions, created_at, synced)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        session.id,
+        session.user_id,
+        session.subject_id ?? null,
+        session.task_id ?? null,
+        session.start_time,
+        session.end_time ?? null,
+        session.duration_seconds ?? 0,
+        session.status,
+        session.session_type,
+        session.focus_mode,
+        session.productivity_rating ?? null,
+        session.notes ?? null,
+        session.accomplishment ?? null,
+        session.distractions ?? null,
+        session.created_at,
+        synced ? 1 : 0,
+      ]
     );
-    if ( cached && !cached.synced ) return;
-  }
-  await db.runAsync(
-    `INSERT OR REPLACE INTO local_sessions
-     (id, user_id, subject_id, task_id, start_time, end_time, duration_seconds, status, session_type, focus_mode, productivity_rating, notes, accomplishment, distractions, created_at, synced)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [
-      session.id,
-      session.user_id,
-      session.subject_id ?? null,
-      session.task_id ?? null,
-      session.start_time,
-      session.end_time ?? null,
-      session.duration_seconds ?? 0,
-      session.status,
-      session.session_type,
-      session.focus_mode,
-      session.productivity_rating ?? null,
-      session.notes ?? null,
-      session.accomplishment ?? null,
-      session.distractions ?? null,
-      session.created_at,
-      synced ? 1 : 0,
-    ]
-  );
+  };
+  if ( connection ) await exec( connection );
+  else await runDbWrite( exec );
+}
+
+/**
+ * Atomically caches a batch of remote focus sessions in one short serialized
+ * transaction while preserving any locally modified (unsynced or queued) rows.
+ */
+export async function batchCacheRemoteSessions(
+  userId: string,
+  sessions: FocusSession[],
+  pendingIds: ReadonlySet<string>
+): Promise<number> {
+  if ( sessions.length === 0 ) return 0;
+  return runDbTransaction( async ( tx ) => {
+    const unsyncedRows = await tx.getAllAsync<{ id: string }>(
+      'SELECT id FROM local_sessions WHERE user_id = ? AND synced = 0',
+      [ userId ]
+    );
+    const unsyncedIds = new Set( unsyncedRows.map( ( row ) => row.id ) );
+    let written = 0;
+    for ( const session of sessions ) {
+      if ( pendingIds.has( session.id ) || unsyncedIds.has( session.id ) ) continue;
+      await tx.runAsync(
+        `INSERT OR REPLACE INTO local_sessions
+         (id, user_id, subject_id, task_id, start_time, end_time, duration_seconds, status, session_type, focus_mode, productivity_rating, notes, accomplishment, distractions, created_at, synced)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+        [
+          session.id,
+          session.user_id,
+          session.subject_id ?? null,
+          session.task_id ?? null,
+          session.start_time,
+          session.end_time ?? null,
+          session.duration_seconds ?? 0,
+          session.status,
+          session.session_type,
+          session.focus_mode,
+          session.productivity_rating ?? null,
+          session.notes ?? null,
+          session.accomplishment ?? null,
+          session.distractions ?? null,
+          session.created_at,
+        ]
+      );
+      written++;
+    }
+    return written;
+  } );
 }
 
 export async function insertLocalInterruption( interruption: FocusInterruption ): Promise<void> {
-  const db = await getDb();
-  await db.runAsync(
-    `INSERT OR IGNORE INTO local_focus_interruptions
-      (id, user_id, session_id, interrupted_at, reason, created_at)
-     VALUES (?, ?, ?, ?, ?, ?)`,
-    [
-      interruption.id,
-      interruption.user_id,
-      interruption.session_id,
-      interruption.interrupted_at,
-      interruption.reason,
-      interruption.created_at,
-    ]
-  );
+  await runDbWrite( async ( db ) => {
+    await db.runAsync(
+      `INSERT OR IGNORE INTO local_focus_interruptions
+        (id, user_id, session_id, interrupted_at, reason, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [
+        interruption.id,
+        interruption.user_id,
+        interruption.session_id,
+        interruption.interrupted_at,
+        interruption.reason,
+        interruption.created_at,
+      ]
+    );
+  } );
 }
 
 export async function getLocalFocusInterruptions( userId: string ): Promise<FocusInterruption[]> {
@@ -964,19 +1077,22 @@ export async function updateLocalSession(
   if ( fields.length > 0 ) {
     fields.push( 'synced = 0' );
     values.push( sessionId, userId );
-    await db.runAsync(
-      `UPDATE local_sessions SET ${ fields.join( ', ' ) } WHERE id = ? AND user_id = ?`,
-      values
-    );
+    await runDbWrite( async ( db ) => {
+      await db.runAsync(
+        `UPDATE local_sessions SET ${ fields.join( ', ' ) } WHERE id = ? AND user_id = ?`,
+        values
+      );
+    } );
   }
 }
 
 export async function markLocalSessionSynced( userId: string, sessionId: string ): Promise<void> {
-  const db = await getDb();
-  await db.runAsync(
-    'UPDATE local_sessions SET synced = 1 WHERE id = ? AND user_id = ?',
-    [ sessionId, userId ]
-  );
+  await runDbWrite( async ( db ) => {
+    await db.runAsync(
+      'UPDATE local_sessions SET synced = 1 WHERE id = ? AND user_id = ?',
+      [ sessionId, userId ]
+    );
+  } );
 }
 
 
@@ -997,42 +1113,43 @@ export async function deleteLocalSession(
   sessionId: string,
   dailyGoalMinutes: number = 120
 ): Promise<FocusSession | null> {
-  const db = await getDb();
-  const session = await db.getFirstAsync<FocusSession>(
-    'SELECT * FROM local_sessions WHERE id = ? AND user_id = ?',
-    [ sessionId, userId ]
-  );
-  if ( !session ) return null;
-  await db.runAsync(
-    'DELETE FROM local_focus_interruptions WHERE user_id = ? AND session_id = ?',
-    [ userId, sessionId ]
-  );
-  await removeQueuedRecord( 'focus_sessions', userId, sessionId );
-  const interruptionRows = await db.getAllAsync<{ id: string; payload: string }>(
-    `SELECT id, payload FROM sync_queue WHERE user_id = ? AND table_name = 'focus_interruptions'`,
-    [ userId ]
-  );
-  for ( const row of interruptionRows ) {
-    try {
-      const parsed = JSON.parse( row.payload ) as { session_id?: string };
-      if ( parsed.session_id === sessionId ) {
-        await db.runAsync( 'DELETE FROM sync_queue WHERE id = ?', [ row.id ] );
-      }
-    } catch { }
-  }
-  await db.runAsync(
-    'DELETE FROM local_sessions WHERE id = ? AND user_id = ?',
-    [ sessionId, userId ]
-  );
-  if ( session.status !== 'completed' ) return session;
+  return runDbTransaction( async ( tx ) => {
+    const session = await tx.getFirstAsync<FocusSession>(
+      'SELECT * FROM local_sessions WHERE id = ? AND user_id = ?',
+      [ sessionId, userId ]
+    );
+    if ( !session ) return null;
+    await tx.runAsync(
+      'DELETE FROM local_focus_interruptions WHERE user_id = ? AND session_id = ?',
+      [ userId, sessionId ]
+    );
+    await removeQueuedRecord( 'focus_sessions', userId, sessionId, tx );
+    const interruptionRows = await tx.getAllAsync<{ id: string; payload: string }>(
+      `SELECT id, payload FROM sync_queue WHERE user_id = ? AND table_name = 'focus_interruptions'`,
+      [ userId ]
+    );
+    for ( const row of interruptionRows ) {
+      try {
+        const parsed = JSON.parse( row.payload ) as { session_id?: string };
+        if ( parsed.session_id === sessionId ) {
+          await tx.runAsync( 'DELETE FROM sync_queue WHERE id = ?', [ row.id ] );
+        }
+      } catch { }
+    }
+    await tx.runAsync(
+      'DELETE FROM local_sessions WHERE id = ? AND user_id = ?',
+      [ sessionId, userId ]
+    );
+    if ( session.status !== 'completed' ) return session;
 
-  const statDate = toLocalDateKey( session.start_time );
-  await recalculateLocalDailyStat( session.user_id, statDate, dailyGoalMinutes );
+    const statDate = toLocalDateKey( session.start_time );
+    await recalculateLocalDailyStat( session.user_id, statDate, dailyGoalMinutes, tx );
 
-  if ( session.subject_id ) {
-    await updateLocalSubjectTotalSeconds( session.user_id, session.subject_id );
-  }
-  return session;
+    if ( session.subject_id ) {
+      await updateLocalSubjectTotalSeconds( session.user_id, session.subject_id, tx );
+    }
+    return session;
+  } );
 }
 
 // ─── Local Daily Stats ───────────────────────────────────────────────────────
@@ -1053,7 +1170,9 @@ export async function recordLocalDailyStat(
   date: string,
   dailyGoalMinutes: number = 120
 ): Promise<void> {
-  await recalculateLocalDailyStat( userId, date, dailyGoalMinutes );
+  await runDbWrite( async ( db ) => {
+    await recalculateLocalDailyStat( userId, date, dailyGoalMinutes, db );
+  } );
 }
 
 async function recalculateLocalDailyStat(
@@ -1128,23 +1247,24 @@ export async function getLocalPreferences( userId: string ): Promise<UserPrefere
 }
 
 export async function saveLocalPreferences( pref: UserPreferences ): Promise<void> {
-  const db = await getDb();
-  await db.runAsync(
-    `INSERT OR REPLACE INTO local_preferences
-     (user_id, theme, haptics_enabled, notifications_enabled, keep_screen_awake, sound_enabled, selected_sound, sound_volume, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [
-      pref.user_id,
-      pref.theme,
-      pref.haptics_enabled ? 1 : 0,
-      pref.notifications_enabled ? 1 : 0,
-      pref.keep_screen_awake ? 1 : 0,
-      pref.sound_enabled ? 1 : 0,
-      pref.selected_sound,
-      pref.sound_volume,
-      pref.updated_at,
-    ]
-  );
+  await runDbWrite( async ( db ) => {
+    await db.runAsync(
+      `INSERT OR REPLACE INTO local_preferences
+       (user_id, theme, haptics_enabled, notifications_enabled, keep_screen_awake, sound_enabled, selected_sound, sound_volume, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        pref.user_id,
+        pref.theme,
+        pref.haptics_enabled ? 1 : 0,
+        pref.notifications_enabled ? 1 : 0,
+        pref.keep_screen_awake ? 1 : 0,
+        pref.sound_enabled ? 1 : 0,
+        pref.selected_sound,
+        pref.sound_volume,
+        pref.updated_at,
+      ]
+    );
+  } );
 }
 
 // ─── Sync Queue ──────────────────────────────────────────────────────────────
@@ -1154,7 +1274,7 @@ export async function enqueueSync(
   payload: unknown,
   connection?: SQLite.SQLiteDatabase
 ): Promise<void> {
-  const db = connection ?? await getDb();
+  const exec = async ( db: SQLite.SQLiteDatabase ) => {
   const record = typeof payload === 'object' && payload !== null && !Array.isArray( payload )
     ? payload as Record<string, unknown>
     : {};
@@ -1235,18 +1355,25 @@ export async function enqueueSync(
       action,
     ]
   );
+  };
+  if ( connection ) await exec( connection );
+  else await runDbWrite( exec );
 }
 
 export async function removeQueuedRecord(
   tableName: string,
   userId: string,
-  recordId: string
+  recordId: string,
+  connection?: SQLite.SQLiteDatabase
 ): Promise<void> {
-  const db = await getDb();
-  await db.runAsync(
-    'DELETE FROM sync_queue WHERE table_name = ? AND user_id = ? AND record_id = ?',
-    [ tableName, userId, recordId ]
-  );
+  const exec = async ( db: SQLite.SQLiteDatabase ) => {
+    await db.runAsync(
+      'DELETE FROM sync_queue WHERE table_name = ? AND user_id = ? AND record_id = ?',
+      [ tableName, userId, recordId ]
+    );
+  };
+  if ( connection ) await exec( connection );
+  else await runDbWrite( exec );
 }
 
 export async function getQueuedRecordActions(
@@ -1289,6 +1416,7 @@ export async function getPendingSyncQueue(
   const rows = await db.getAllAsync<Omit<PendingCloudChange, 'payload'> & { payload: string }>(
     `SELECT * FROM sync_queue
      WHERE user_id = ? AND sync_status = 'pending'
+       AND table_name NOT IN ('app_restrictions','restriction_schedules')
        AND (next_attempt_at <= ? OR ? = 1)
      ORDER BY created_at ASC, rowid ASC`,
     [ userId, Date.now(), includeDelayed ? 1 : 0 ]
@@ -1305,8 +1433,9 @@ export async function getPendingSyncQueue(
 }
 
 export async function removeSyncQueueItem( id: string ): Promise<void> {
-  const db = await getDb();
-  await db.runAsync( 'DELETE FROM sync_queue WHERE id = ?', [ id ] );
+  await runDbWrite( async ( db ) => {
+    await db.runAsync( 'DELETE FROM sync_queue WHERE id = ?', [ id ] );
+  } );
 }
 
 export async function recordSyncFailure(
@@ -1314,35 +1443,37 @@ export async function recordSyncFailure(
   message: string,
   isTransient: boolean
 ): Promise<void> {
-  const db = await getDb();
-  const change = await db.getFirstAsync<{ retry_count: number }>(
-    'SELECT retry_count FROM sync_queue WHERE id = ?',
-    [ id ]
-  );
-  const retryCount = ( change?.retry_count ?? 0 ) + 1;
-  const delayMs = Math.min( 6 * 60 * 60 * 1000, 1000 * 2 ** Math.min( retryCount, 14 ) );
-  await db.runAsync(
-    `UPDATE sync_queue
-     SET retry_count = ?, last_error = ?, sync_status = ?, next_attempt_at = ?
-     WHERE id = ?`,
-    [
-      retryCount,
-      message.slice( 0, 1000 ),
-      isTransient ? 'pending' : 'blocked',
-      isTransient ? Date.now() + delayMs : 0,
-      id,
-    ]
-  );
+  await runDbWrite( async ( db ) => {
+    const change = await db.getFirstAsync<{ retry_count: number }>(
+      'SELECT retry_count FROM sync_queue WHERE id = ?',
+      [ id ]
+    );
+    const retryCount = ( change?.retry_count ?? 0 ) + 1;
+    const delayMs = Math.min( 6 * 60 * 60 * 1000, 1000 * 2 ** Math.min( retryCount, 14 ) );
+    await db.runAsync(
+      `UPDATE sync_queue
+       SET retry_count = ?, last_error = ?, sync_status = ?, next_attempt_at = ?
+       WHERE id = ?`,
+      [
+        retryCount,
+        message.slice( 0, 1000 ),
+        isTransient ? 'pending' : 'blocked',
+        isTransient ? Date.now() + delayMs : 0,
+        id,
+      ]
+    );
+  } );
 }
 
 export async function retryBlockedSyncChanges( userId: string ): Promise<void> {
-  const db = await getDb();
-  await db.runAsync(
-    `UPDATE sync_queue
-     SET sync_status = 'pending', next_attempt_at = 0, last_error = NULL
-     WHERE user_id = ? AND sync_status = 'blocked'`,
-    [ userId ]
-  );
+  await runDbWrite( async ( db ) => {
+    await db.runAsync(
+      `UPDATE sync_queue
+       SET sync_status = 'pending', next_attempt_at = 0, last_error = NULL
+       WHERE user_id = ? AND sync_status = 'blocked'`,
+      [ userId ]
+    );
+  } );
 }
 
 export async function getSyncQueueStatus( userId: string ): Promise<SyncQueueStatus> {
@@ -1357,7 +1488,7 @@ export async function getSyncQueueStatus( userId: string ): Promise<SyncQueueSta
        COALESCE(SUM(CASE WHEN sync_status = 'blocked' THEN 1 ELSE 0 END), 0) AS blocked,
        MIN(CASE WHEN sync_status = 'pending' THEN next_attempt_at END) AS next_retry_at
      FROM sync_queue
-     WHERE user_id = ?`,
+     WHERE user_id = ? AND table_name NOT IN ('app_restrictions','restriction_schedules')`,
     [ userId ]
   );
   return {
@@ -1390,43 +1521,46 @@ export async function getLocalExamQuestions( examId: string ): Promise<ExamQuest
 }
 
 export async function saveLocalExamQuestion( question: ExamQuestion ): Promise<void> {
-  const db = await getDb();
-  await db.runAsync(
-    'INSERT OR REPLACE INTO local_exam_questions (id, exam_id, question_text, question_type, options, correct_answers, explanation, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-    [
-      question.id,
-      question.exam_id,
-      question.question_text,
-      question.question_type,
-      question.options ? JSON.stringify( question.options ) : null,
-      JSON.stringify( question.correct_answers ),
-      question.explanation || null,
-      question.sort_order || 0,
-    ]
-  );
+  await runDbWrite( async ( db ) => {
+    await db.runAsync(
+      'INSERT OR REPLACE INTO local_exam_questions (id, exam_id, question_text, question_type, options, correct_answers, explanation, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      [
+        question.id,
+        question.exam_id,
+        question.question_text,
+        question.question_type,
+        question.options ? JSON.stringify( question.options ) : null,
+        JSON.stringify( question.correct_answers ),
+        question.explanation || null,
+        question.sort_order || 0,
+      ]
+    );
+  } );
 }
 
 export async function deleteLocalExamQuestion( questionId: string ): Promise<void> {
-  const db = await getDb();
-  await db.runAsync( 'DELETE FROM local_exam_questions WHERE id = ?', [ questionId ] );
+  await runDbWrite( async ( db ) => {
+    await db.runAsync( 'DELETE FROM local_exam_questions WHERE id = ?', [ questionId ] );
+  } );
 }
 
 export async function saveLocalExamAttempt( attempt: ExamAttempt ): Promise<void> {
-  const db = await getDb();
-  await db.runAsync(
-    'INSERT OR REPLACE INTO local_exam_attempts (id, exam_id, user_id, score_percentage, total_questions, correct_answers_count, passed, time_spent_seconds, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-    [
-      attempt.id,
-      attempt.exam_id,
-      attempt.user_id,
-      attempt.score_percentage,
-      attempt.total_questions,
-      attempt.correct_answers_count,
-      attempt.passed ? 1 : 0,
-      attempt.time_spent_seconds,
-      attempt.created_at,
-    ]
-  );
+  await runDbWrite( async ( db ) => {
+    await db.runAsync(
+      'INSERT OR REPLACE INTO local_exam_attempts (id, exam_id, user_id, score_percentage, total_questions, correct_answers_count, passed, time_spent_seconds, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [
+        attempt.id,
+        attempt.exam_id,
+        attempt.user_id,
+        attempt.score_percentage,
+        attempt.total_questions,
+        attempt.correct_answers_count,
+        attempt.passed ? 1 : 0,
+        attempt.time_spent_seconds,
+        attempt.created_at,
+      ]
+    );
+  } );
 }
 
 export async function getLocalExamAttempts( userId: string, examId?: string ): Promise<ExamAttempt[]> {
@@ -1452,16 +1586,8 @@ export async function getLocalExamAttempts( userId: string, examId?: string ): P
   } ) );
 }
 
-let txQueue: Promise<void> = Promise.resolve();
-
 export function accountTransaction( work: ( tx: SQLite.SQLiteDatabase ) => Promise<void> ): Promise<void> {
-  const run = txQueue.catch( () => { } ).then( async () => {
-    const db = await getDb();
-    if ( Platform.OS === 'web' ) await db.withTransactionAsync( () => work( db ) );
-    else await db.withExclusiveTransactionAsync( work );
-  } );
-  txQueue = run.catch( () => { } );
-  return run;
+  return runDbTransaction( work );
 }
 
 export async function hasGuestData(): Promise<boolean> {
@@ -1623,12 +1749,6 @@ export async function importGuestHistory( userId: string, dailyGoalMinutes: numb
       );
       if ( !existing ) {
         await tx.runAsync( 'UPDATE local_blocked_apps SET user_id = ? WHERE id = ?', userId, String( row.id ) );
-        await enqueueSync( 'insert', 'app_restrictions', {
-          ...row,
-          user_id: userId,
-          is_active: Boolean( row.is_active ),
-          is_deleted: Boolean( row.is_deleted ),
-        }, tx );
       } else {
         await tx.runAsync( 'DELETE FROM local_blocked_apps WHERE id = ?', String( row.id ) );
       }
@@ -1639,14 +1759,6 @@ export async function importGuestHistory( userId: string, dailyGoalMinutes: numb
     );
     for ( const row of guestSchedules ) {
       await tx.runAsync( 'UPDATE local_restriction_schedules SET user_id = ? WHERE id = ?', userId, String( row.id ) );
-      await enqueueSync( 'insert', 'restriction_schedules', {
-        ...row,
-        user_id: userId,
-        days: typeof row.days === 'string' ? JSON.parse( row.days ) : row.days,
-        package_names: typeof row.package_names === 'string' ? JSON.parse( row.package_names ) : row.package_names,
-        enabled: Boolean( row.enabled ),
-        is_deleted: Boolean( row.is_deleted ),
-      }, tx );
     }
 
     await tx.runAsync( "DELETE FROM local_subjects WHERE user_id = 'guest_user'" );

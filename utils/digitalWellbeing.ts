@@ -21,15 +21,6 @@ export interface UsageLimitStatus {
 	reached: boolean;
 }
 
-export const DEFAULT_APP_SUGGESTIONS = [
-	{ label: 'Instagram', packageName: 'com.instagram.android' },
-	{ label: 'TikTok', packageName: 'com.zhiliaoapp.musically' },
-	{ label: 'YouTube', packageName: 'com.google.android.youtube' },
-	{ label: 'Netflix', packageName: 'com.netflix.mediaclient' },
-	{ label: 'Steam', packageName: 'com.valvesoftware.android.steam.community' },
-	{ label: 'Discord', packageName: 'com.discord' },
-];
-
 export function detectAppCategory( packageName: string ): AppCategory {
 	const normalized = packageName.toLowerCase();
 	if ( /(instagram|facebook|twitter|x\.com|reddit|discord|telegram|whatsapp|snapchat|tiktok|linkedin)/.test( normalized ) ) return 'social';
@@ -88,7 +79,7 @@ export function isRestrictionActiveAt(
 	packageName?: string,
 ): boolean {
 	if ( !schedule.enabled ) return false;
-	if ( packageName && schedule.package_names?.length && !schedule.package_names.includes( packageName ) ) return false;
+	if ( packageName && !schedule.package_names?.includes( packageName ) ) return false;
 
 	const scheduleTimeZone = 'timezone' in schedule && typeof schedule.timezone === 'string'
 		? schedule.timezone
@@ -131,20 +122,6 @@ export function getUsageLimitStatus(
 
 export function getTemporaryBlockExpiry( durationMinutes: number ): number {
 	return Date.now() + Math.max( 0, durationMinutes ) * 60_000;
-}
-
-export async function getInstalledApps(): Promise<{ label: string; packageName: string; iconUri?: string | null }[]> {
-	try {
-		const { getInstalledApps: getNativeInstalledApps } = await import( '../modules/digital-wellbeing' );
-		const installed = await getNativeInstalledApps();
-		return installed.map( ( app ) => ( {
-			label: app.label,
-			packageName: app.packageName,
-			iconUri: app.iconUri ?? null,
-		} ) );
-	} catch {
-		return [];
-	}
 }
 
 export type PermissionItemStatus =
@@ -195,6 +172,36 @@ export interface NativeRuleEvaluationInput {
 }
 
 const ESSENTIAL_EXCLUSIONS = new Set( [
+	// UPI, Payments, Wallets & Banking
+	'com.google.android.apps.nbu.paisa.user',
+	'com.phonepe.app',
+	'net.one97.paytm',
+	'in.org.npci.upiapp',
+	'com.google.android.apps.walletnfcrel',
+	'com.samsung.android.spay',
+	'com.samsung.android.spaymini',
+	'com.dreamplug.androidapp',
+	'com.mobikwik_new',
+	'com.freecharge.android',
+	'com.sbi.lotusintouch',
+	'com.sbi.SBIFreedomPlus',
+	'com.snapwork.hdfc',
+	'com.csam.icici.bank.imobile',
+	'com.axis.mobile',
+	'com.msf.kbank.mobile',
+	'com.paypal.android.p2pmobile',
+	'com.whatsapp',
+	'com.whatsapp.w4b',
+	// Authentication & Password Managers
+	'com.google.android.apps.authenticator2',
+	'com.azure.authenticator',
+	'com.authy.authy',
+	'com.x8bit.bitwarden',
+	'com.onepassword.android',
+	'com.lastpass.lpandroid',
+	'com.dashlane',
+	'com.kunzisoft.keepass.free',
+	// System, Calling, Emergency, Settings, Security & Launchers
 	'android',
 	'com.android.systemui',
 	'com.android.phone',
@@ -211,6 +218,9 @@ const ESSENTIAL_EXCLUSIONS = new Set( [
 	'com.android.packageinstaller',
 	'com.google.android.packageinstaller',
 	'com.samsung.android.packageinstaller',
+	'com.google.android.gms',
+	'com.android.vending',
+	'com.samsung.android.lool',
 	'com.sec.android.app.launcher',
 	'com.samsung.android.app.launcher',
 	'com.google.android.apps.nexuslauncher',
@@ -224,13 +234,16 @@ export function isEssentialPackageName( packageName: string, ownPackageName?: st
 	if ( packageName.startsWith( 'com.google.android.inputmethod' ) ) return true;
 	if ( packageName.startsWith( 'com.android.inputmethod' ) ) return true;
 	if ( packageName.startsWith( 'com.samsung.android.honeyboard' ) ) return true;
+	if ( packageName.startsWith( 'com.samsung.android.knox' ) ) return true;
+	if ( packageName.startsWith( 'com.samsung.android.settings' ) ) return true;
+	if ( packageName.startsWith( 'com.android.settings' ) ) return true;
 	return false;
 }
 
 export function evaluateNativeBlockingRule(
 	input: NativeRuleEvaluationInput,
 ): { blocked: boolean; reason?: string; ruleLabel?: string } {
-	if ( !input.accessibilityConsent ) return { blocked: false };
+	if ( !input.accessibilityConsent || !input.blockedPackages.includes(input.packageName) ) return { blocked: false };
 	if ( isEssentialPackageName( input.packageName, input.ownPackageName ) ) return { blocked: false };
 
 	const exceptionUntil = input.temporaryExceptions[ input.packageName ] ?? 0;

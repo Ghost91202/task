@@ -6,9 +6,20 @@ plugins {
 group = 'expo.modules.digitalwellbeing'
 version = '1.0.0'
 
+// Only an explicit internal build includes the service bytecode and manifest.
+def advancedShield = providers.environmentVariable('SEVENASK_SHIELD').orNull == 'advanced'
 android {
+  buildFeatures { buildConfig = true }
+  if (advancedShield) {
+    sourceSets.main {
+      java.srcDir 'src/advanced/java'
+      res.srcDir 'src/advanced/res'
+      manifest.srcFile 'src/advanced/AndroidManifest.xml'
+    }
+  }
   namespace "expo.modules.digitalwellbeing"
   defaultConfig {
+    buildConfigField "boolean", "ADVANCED_SHIELD", advancedShield.toString()
     versionCode 1
     versionName "1.0.0"
   }

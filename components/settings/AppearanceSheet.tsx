@@ -58,6 +58,7 @@ export const AppearanceSheet: React.FC<AppearanceSheetProps> = ( {
     textSize,
     motionProfile,
     reducedMotion,
+    highContrastMode,
     hapticsEnabled,
     timerAppearance,
     focusBackground,
@@ -76,6 +77,7 @@ export const AppearanceSheet: React.FC<AppearanceSheetProps> = ( {
     setTextSize,
     setMotionProfile,
     toggleReducedMotion,
+    setHighContrastMode,
     toggleHaptics,
     setTimerAppearance,
     setFocusBackground,
@@ -338,6 +340,20 @@ export const AppearanceSheet: React.FC<AppearanceSheetProps> = ( {
             value={reducedMotion}
             onValueChange={() => void toggleReducedMotion( userId )}
             trackColor={{ false: colors.border, true: colors.accent }}
+          />
+        </View>
+        <View style={styles.toggleRow}>
+          <View style={{ flex: 1 }}>
+            <Text style={[ styles.toggleTitle, { color: colors.text } ]}>High Contrast</Text>
+            <Text style={[ styles.toggleDesc, { color: colors.textSecondary } ]}>
+              Boosts text & border contrast (WCAG 2.2 AA+)
+            </Text>
+          </View>
+          <Switch
+            value={highContrastMode}
+            onValueChange={( value ) => void setHighContrastMode( value, userId )}
+            trackColor={{ false: colors.border, true: colors.accent }}
+            accessibilityLabel="High contrast mode"
           />
         </View>
         <View style={styles.toggleRow}>

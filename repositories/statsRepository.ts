@@ -8,6 +8,7 @@ import {
   getLocalDailyStats,
   getQueuedRecordActions,
   getUnsyncedLocalSessions,
+  runDbWrite,
 } from '../database/localDb';
 import { isSupabaseConfigured, supabase } from '../services/supabase/client';
 import { isUuid } from '../utils/idUtils';
@@ -47,7 +48,9 @@ interface LocalXpRow {
 async function computeLocalEngagementRewards( userId: string ): Promise<EngagementRewards> {
   const db = await getDb();
 
-  await db.runAsync( backfillRewardSql, { $owner: userId, $minimum: MIN_SESSION_SECONDS } );
+  await runDbWrite( async ( writeDb ) => {
+    await writeDb.runAsync( backfillRewardSql, { $owner: userId, $minimum: MIN_SESSION_SECONDS } );
+  } );
   // Allow for timezone offsets in older stored timestamps. Bucket by local day below.
   const earliest = new Date( Date.now() - 9 * 86400000 ).toISOString().slice( 0, 10 );
   const [ sessions, total, localXpRows ] = await Promise.all( [
@@ -122,12 +125,13 @@ export const statsRepository = {
     amount: number,
     reason: string
   ): Promise<void> {
-    const db = await getDb();
-    await db.runAsync(
-      `INSERT OR IGNORE INTO local_xp_events (id, user_id, source_key, amount, reason, created_at)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-      [ Crypto.randomUUID(), userId, sourceKey, Math.max( 0, Math.round( amount ) ), reason, new Date().toISOString() ]
-    );
+    await runDbWrite( async ( db ) => {
+      await db.runAsync(
+        `INSERT OR IGNORE INTO local_xp_events (id, user_id, source_key, amount, reason, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [ Crypto.randomUUID(), userId, sourceKey, Math.max( 0, Math.round( amount ) ), reason, new Date().toISOString() ]
+      );
+    } );
   },
 
   async getEngagementRewards( userId: string, onLocal?: ( rewards: EngagementRewards ) => void ): Promise<EngagementRewards> {

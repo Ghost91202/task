@@ -29,7 +29,7 @@ export const preferenceRepository = {
     if ( isSupabaseConfigured && isUuid( userId ) && !isPublicSchemaMissing() ) {
       const { data, error } = await supabase
         .from( 'user_preferences' )
-        .select( '*' )
+        .select( 'user_id,theme,haptics_enabled,notifications_enabled,keep_screen_awake,sound_enabled,selected_sound,sound_volume,updated_at' )
         .eq( 'user_id', userId )
         .maybeSingle();
 

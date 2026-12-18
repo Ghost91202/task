@@ -1,0 +1,47 @@
+package expo.modules.digitalwellbeing
+
+import android.content.Context
+import android.content.SharedPreferences
+import org.json.JSONObject
+
+internal object Shield {
+  const val SERVICE = "expo.modules.digitalwellbeing.FocusRestrictionAccessibilityService"
+  @Volatile var connected = false
+  @Volatile var filteredCount = 0
+  @Volatile var disable: (() -> Unit)? = null
+  fun prefs(context: Context) = context.getSharedPreferences(
+    "${context.packageName}.digital_wellbeing", Context.MODE_PRIVATE)
+
+  fun reset(prefs: SharedPreferences, owner: String) {
+    prefs.edit().putString("shield_owner", owner).putBoolean("shield_opt_in", false)
+      .remove("accessibility_consent").remove("blocked_packages").remove("shield_targets")
+      .remove("schedules_json").remove("daily_limits_json").remove("temporary_blocks_json")
+      .remove("temporary_exceptions_json").remove("pending_blocked_package")
+      .remove("shield_last_block").remove("shield_last_package").remove("blocked_attempts_date").remove("subject_filter").remove("focus_subject").remove("shield_break")
+      .remove("strict_focus_until").remove("detox_until").apply()
+  }
+
+  fun confirmed(context: Context, json: String): JSONObject {
+    val input = JSONObject(json)
+    val roles = runCatching { ProtectedApplicationPolicy.roles(context) }.getOrNull() ?: return JSONObject()
+    val accepted = JSONObject()
+    for (name in input.keys()) {
+      val stamp = ProtectedApplicationPolicy.stamp(context, name, roles) ?: continue
+      if (input.optString(name) == stamp) accepted.put(name, stamp)
+    }
+    return accepted
+  }
+
+  fun targets(context: Context): Set<String> {
+    val prefs = prefs(context)
+    if (!BuildConfig.ADVANCED_SHIELD || !prefs.getBoolean("shield_opt_in", false) ||
+        prefs.getString("shield_owner", "").isNullOrEmpty()) return emptySet()
+    val stored = prefs.getString("shield_targets", null) ?: return emptySet()
+    val storedJson = runCatching { JSONObject(stored) }.getOrNull() ?: return emptySet()
+    val valid = runCatching { confirmed(context, stored) }.getOrNull() ?: return emptySet()
+    if (valid.length() != storedJson.length()) {
+      prefs.edit().putString("shield_targets", valid.toString()).apply()
+    }
+    return valid.keys().asSequence().toSet()
+  }
+}

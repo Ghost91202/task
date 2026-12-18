@@ -5,6 +5,10 @@ export interface FeatureFlags {
   aiStudyCoach: boolean;
   experimentalMotion: boolean;
   studyBuddyDiscovery: boolean;
+  redesignV2NavAndHome: boolean;
+  redesignV2TasksAndFocus: boolean;
+  redesignV2LearnAndFlashcards: boolean;
+  redesignV2CommunityAndSettings: boolean;
 }
 
 function readEnvFlag( envKey: string, defaultValue: boolean ): boolean {
@@ -19,6 +23,10 @@ export const FEATURE_FLAGS: FeatureFlags = {
   aiStudyCoach: readEnvFlag( 'EXPO_PUBLIC_FLAG_AI_COACH', true ),
   experimentalMotion: readEnvFlag( 'EXPO_PUBLIC_FLAG_EXPERIMENTAL_MOTION', true ),
   studyBuddyDiscovery: readEnvFlag( 'EXPO_PUBLIC_FLAG_STUDY_BUDDY', true ),
+  redesignV2NavAndHome: readEnvFlag( 'EXPO_PUBLIC_FLAG_REDESIGN_V2_NAV_HOME', true ),
+  redesignV2TasksAndFocus: readEnvFlag( 'EXPO_PUBLIC_FLAG_REDESIGN_V2_TASKS_FOCUS', true ),
+  redesignV2LearnAndFlashcards: readEnvFlag( 'EXPO_PUBLIC_FLAG_REDESIGN_V2_LEARN', true ),
+  redesignV2CommunityAndSettings: readEnvFlag( 'EXPO_PUBLIC_FLAG_REDESIGN_V2_COMMUNITY', true ),
 };
 
 export function isFeatureEnabled( flag: keyof FeatureFlags ): boolean {

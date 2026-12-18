@@ -14,7 +14,13 @@ import { useSettingsStore } from '../../stores/settingsStore';
 import { BorderRadius, Spacing } from '../../theme/spacing';
 import type { StudyStoryRecord } from '../../types/messaging';
 
-export function StoriesStrip({ refreshSignal = 0 }: { refreshSignal?: number }) {
+export function StoriesStrip({
+  refreshSignal = 0,
+  hideCreateTile = false,
+}: {
+  refreshSignal?: number;
+  hideCreateTile?: boolean;
+}) {
   const router = useRouter();
   const { user, isGuest } = useAuthStore();
   const { colors } = useSettingsStore();
@@ -48,7 +54,7 @@ export function StoriesStrip({ refreshSignal = 0 }: { refreshSignal?: number }) 
     return undefined;
   }, [loadStories, refreshSignal]);
 
-  if (isGuest) return null;
+  if (isGuest || (hideCreateTile && stories.length === 0)) return null;
 
   const handleDelete = async (story: StudyStoryRecord) => {
     setActiveStory(null);
@@ -85,19 +91,21 @@ export function StoriesStrip({ refreshSignal = 0 }: { refreshSignal?: number }) 
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={styles.strip}
       >
-        <TouchableOpacity
-          onPress={() => router.push('/community/story-editor' as never)}
-          accessibilityRole="button"
-          accessibilityLabel="Post 24h study update"
-          style={[styles.storyTile, { backgroundColor: colors.surface, borderColor: colors.borderSubtle }]}
-        >
-          <View style={[styles.addCircle, { backgroundColor: colors.accentLight }]}>
-            <Ionicons name="add" size={18} color={colors.accent} />
-          </View>
-          <Text style={[styles.nameLabel, { color: colors.text }]} numberOfLines={1}>
-            Share update
-          </Text>
-        </TouchableOpacity>
+        {!hideCreateTile && (
+          <TouchableOpacity
+            onPress={() => router.push('/community/story-editor' as never)}
+            accessibilityRole="button"
+            accessibilityLabel="Post 24h study update"
+            style={[styles.storyTile, { backgroundColor: colors.surface, borderColor: colors.borderSubtle }]}
+          >
+            <View style={[styles.addCircle, { backgroundColor: colors.accentLight }]}>
+              <Ionicons name="add" size={18} color={colors.accent} />
+            </View>
+            <Text style={[styles.nameLabel, { color: colors.text }]} numberOfLines={1}>
+              Share update
+            </Text>
+          </TouchableOpacity>
+        )}
 
         {stories.map((story) => {
           const authorName = story.author_display_name || (story.author_username ? `@${story.author_username}` : 'Student');

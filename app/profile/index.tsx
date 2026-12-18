@@ -1,3 +1,4 @@
+import { CompanionAvatar } from '../../components/avatar/CompanionAvatar';
 import React, { useCallback, useState } from 'react';
 import {
   Image,
@@ -35,6 +36,8 @@ import { useSettingsStore } from '../../stores/settingsStore';
 import { useStudyStore } from '../../stores/studyStore';
 import { fetchWithCache, invalidateCachePrefix } from '../../utils/queryCache';
 import { formatMinutes, stripMarkdownPreview, toWholeFocusMinutes } from '../../utils/timeUtils';
+import { computeBloomGrowthStage } from '../../utils/avatarEngine';
+import { formatStreakCopy } from '../../theme/ageProfiles';
 import { BorderRadius, Spacing, TouchTarget } from '../../theme/spacing';
 import { Typography } from '../../theme/typography';
 import type { LearningNote, StudyPlan } from '../../types';
@@ -54,7 +57,7 @@ const PROFILE_TABS: { id: ProfileSection; label: string }[] = [
 export default function ProfileScreen() {
   const router = useRouter();
   const { user, isGuest } = useAuthStore();
-  const { colors } = useSettingsStore();
+  const { colors, avatarEnabled, avatarId } = useSettingsStore();
   const currentStreak = useStudyStore(s => s.currentStreak);
   const { unreadCount, refresh: refreshNotifications } = useNotificationStore();
 
@@ -170,7 +173,18 @@ export default function ProfileScreen() {
     <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['top']}>
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
         <View style={styles.topBar}>
-          <Text style={[styles.headerTitle, { color: colors.text }]}>Profile</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: Spacing.xs }}>
+            <TouchableOpacity
+              onPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)' as never))}
+              accessibilityRole="button"
+              accessibilityLabel="Back"
+              hitSlop={8}
+              style={styles.iconBtn}
+            >
+              <Ionicons name="chevron-back" size={22} color={colors.text} />
+            </TouchableOpacity>
+            <Text style={[styles.headerTitle, { color: colors.text }]}>Profile</Text>
+          </View>
           <View style={styles.headerActions}>
             <ExpandableGlobalSearch defaultCategory="users" placeholder="Find friends, posts, or tasks…" />
             <TouchableOpacity
@@ -204,6 +218,8 @@ export default function ProfileScreen() {
           <View style={styles.identityRow}>
             {avatarUrl && avatarUrl.startsWith('https://') ? (
               <Image source={{ uri: avatarUrl }} style={styles.avatarImage} />
+            ) : avatarEnabled ? (
+              <CompanionAvatar personaId={avatarId} state="greeting" size={72} />
             ) : (
               <View style={[styles.avatarFallback, { backgroundColor: colors.accentLight }]}>
                 <Text style={[styles.avatarInitial, { color: colors.accent }]}>
@@ -331,7 +347,7 @@ export default function ProfileScreen() {
               <View style={[styles.gridCell, { backgroundColor: colors.surface, borderColor: colors.borderSubtle }]}>
                 <Text style={[styles.gridLabel, { color: colors.textSecondary }]}>Streak</Text>
                 <Text style={[styles.gridValue, { color: colors.text }]}>
-                  {currentStreak} {currentStreak === 1 ? 'day' : 'days'}
+                  {currentStreak > 0 ? `${currentStreak} ${currentStreak === 1 ? 'day' : 'days'}` : formatStreakCopy(0)}
                 </Text>
               </View>
               <View style={[styles.gridCell, { backgroundColor: colors.surface, borderColor: colors.borderSubtle }]}>
@@ -339,6 +355,25 @@ export default function ProfileScreen() {
                 <Text style={[styles.gridValue, { color: colors.accent }]}>{totalXp}</Text>
               </View>
             </View>
+
+            {(() => {
+              const growth = computeBloomGrowthStage(currentStreak, totalFocusMinutes);
+              return (
+                <View style={[styles.levelStrip, { backgroundColor: colors.surface, borderColor: colors.borderSubtle }]}>
+                  <View style={styles.rowBetween}>
+                    <Text style={[styles.levelTitle, { color: colors.text }]}>
+                      {growth.glyph} Bloom · {growth.label}
+                    </Text>
+                    <Text style={[styles.caption, { color: colors.textSecondary }]}>
+                      {growth.nextMilestone}
+                    </Text>
+                  </View>
+                  <View style={{ marginTop: Spacing.xs }}>
+                    <ProgressBar progress={growth.progress} height={6} />
+                  </View>
+                </View>
+              );
+            })()}
 
             <View style={[styles.levelStrip, { backgroundColor: colors.surface, borderColor: colors.borderSubtle }]}>
               <View style={styles.rowBetween}>

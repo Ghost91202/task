@@ -8,6 +8,7 @@ import {
   getLocalSessions,
   getUnsyncedLocalSessions,
   getQueuedRecordActions,
+  batchCacheRemoteSessions,
   insertLocalSession,
   insertLocalInterruption,
   updateLocalSession,
@@ -18,7 +19,32 @@ import {
   enqueueSync,
   removeQueuedRecord,
 } from '../database/localDb';
+import { classifyDataError, isSqliteBusyError } from '../database/sqliteQueue';
 import type { FocusInterruption, FocusSession } from '../types';
+
+const pendingCacheRetryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function scheduleDeferredSessionCacheWrite( userId: string, sessions: FocusSession[], attempt: number = 1 ): void {
+  if ( attempt > 3 || pendingCacheRetryTimers.has( userId ) ) return;
+  const delayMs = 250 * 2 ** ( attempt - 1 );
+  const timer = setTimeout( () => {
+    pendingCacheRetryTimers.delete( userId );
+    void ( async () => {
+      try {
+        const pending = new Set( ( await getQueuedRecordActions( 'focus_sessions', userId ) ).map( q => q.recordId ) );
+        await batchCacheRemoteSessions( userId, sessions, pending );
+      } catch ( error ) {
+        const classified = classifyDataError( 'local_write', error );
+        if ( classified.kind === 'sqlite_busy' && attempt < 3 ) {
+          scheduleDeferredSessionCacheWrite( userId, sessions, attempt + 1 );
+        } else {
+          console.error( `[Sessions] Deferred local cache write failed (${ classified.kind }):`, classified.message );
+        }
+      }
+    } )();
+  }, delayMs );
+  pendingCacheRetryTimers.set( userId, timer );
+}
 
 export const sessionRepository = {
   async getAll( userId: string, forceCloudSync: boolean = false ): Promise<FocusSession[]> {
@@ -58,39 +84,51 @@ export const sessionRepository = {
   },
 
   async fetchAndCacheRemote( userId: string ): Promise<FocusSession[] | null> {
+    const sessions: FocusSession[] = [];
+    // Stage 1: Remote Supabase fetch (never inside a SQLite transaction)
     try {
-      const sessions: FocusSession[] = [];
       const pageSize = 500;
       for ( let offset = 0; ; offset += pageSize ) {
         const { data, error } = await supabase
           .from( 'focus_sessions' )
-          .select( '*' )
+          .select( 'id,user_id,subject_id,start_time,end_time,duration_seconds,status,session_type,focus_mode,productivity_rating,notes,accomplishment,distractions,created_at' )
           .eq( 'user_id', userId )
           .order( 'start_time', { ascending: false } )
           .range( offset, offset + pageSize - 1 );
 
         if ( error || !data ) {
+          const classified = classifyDataError( 'remote', error ?? new Error( 'No data returned' ) );
           if ( !reportPublicSchemaError( error ) ) {
-            console.error( '[Sessions] Could not fetch cloud sessions:', error?.message ?? 'No data returned' );
+            console.error( `[Sessions] Remote fetch failed (${ classified.kind }):`, classified.message );
           }
           return null;
         }
         sessions.push( ...( data as FocusSession[] ) );
         if ( data.length < pageSize ) break;
       }
-
-      const pending = new Set( ( await getQueuedRecordActions( 'focus_sessions', userId ) ).map( q => q.recordId ) );
-      for ( const row of sessions ) {
-        if ( pending.has( row.id ) ) continue;
-        await insertLocalSession( row as FocusSession, true );
-      }
-      return sessions;
     } catch ( error ) {
+      const classified = classifyDataError( 'remote', error );
       if ( !reportPublicSchemaError( error ) ) {
-        console.error( '[Sessions] Cloud session request failed:', error );
+        console.error( `[Sessions] Remote fetch exception (${ classified.kind }):`, classified.message );
       }
       return null;
     }
+
+    // Stage 2: Local SQLite batch cache write (serialized + retryable on SQLITE_BUSY).
+    // Valid remote sessions are preserved and returned even if caching is temporarily busy.
+    try {
+      const pending = new Set( ( await getQueuedRecordActions( 'focus_sessions', userId ) ).map( q => q.recordId ) );
+      await batchCacheRemoteSessions( userId, sessions, pending );
+    } catch ( error ) {
+      const classified = classifyDataError( 'local_write', error );
+      if ( isSqliteBusyError( error ) ) {
+        console.warn( '[Sessions] Local SQLite cache temporarily busy (SQLITE_BUSY); preserving remote data and scheduling retry:', classified.message );
+        scheduleDeferredSessionCacheWrite( userId, sessions, 1 );
+      } else {
+        console.error( `[Sessions] Local cache write failed (${ classified.kind }):`, classified.message );
+      }
+    }
+    return sessions;
   },
 
   async createActiveSession( session: FocusSession ): Promise<void> {

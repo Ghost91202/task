@@ -43,7 +43,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ( {
       onRequestClose={onClose}
     >
       <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={styles.flex}
       >
         <View style={[ styles.backdrop, { backgroundColor: colors.overlay } ]}>

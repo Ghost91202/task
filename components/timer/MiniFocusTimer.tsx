@@ -11,7 +11,7 @@ import { BorderRadius, Spacing, TouchTarget } from '../../theme/spacing';
 import { Typography } from '../../theme/typography';
 import { formatSeconds } from '../../utils/timeUtils';
 
-export const MiniFocusTimer: React.FC<{ bottomOffset?: number }> = ( { bottomOffset = 84 } ) => {
+export const MiniFocusTimer: React.FC = () => {
   const router = useRouter();
   const segments = useSegments();
   const { colors } = useSettingsStore();
@@ -56,7 +56,7 @@ export const MiniFocusTimer: React.FC<{ bottomOffset?: number }> = ( { bottomOff
       : subject?.name ?? 'Focus session';
 
   return (
-    <View style={[ styles.container, { bottom: bottomOffset } ]} pointerEvents="box-none">
+    <View style={styles.container} pointerEvents="box-none">
       <View
         style={[
           styles.bar,
@@ -69,7 +69,7 @@ export const MiniFocusTimer: React.FC<{ bottomOffset?: number }> = ( { bottomOff
         ]}
       >
         <TouchableOpacity
-          onPress={() => router.push( '/(tabs)/timer' as never )}
+          onPress={() => router.push({ pathname: '/(tabs)/timer', params: {view:'timer'} })}
           activeOpacity={0.85}
           accessibilityRole="button"
           accessibilityLabel={`Open active focus timer, ${ displayTime } ${ stateLabel }`}
@@ -104,7 +104,7 @@ export const MiniFocusTimer: React.FC<{ bottomOffset?: number }> = ( { bottomOff
           </TouchableOpacity>
         ) : (
           <TouchableOpacity
-            onPress={() => router.push( '/(tabs)/timer' as never )}
+            onPress={() => router.push({ pathname: '/(tabs)/timer', params: {view:'timer'} })}
             accessibilityRole="button"
             accessibilityLabel="View break timer"
             style={[ styles.controlBtn, { backgroundColor: colors.accentLight } ]}
@@ -119,10 +119,7 @@ export const MiniFocusTimer: React.FC<{ bottomOffset?: number }> = ( { bottomOff
 
 const styles = StyleSheet.create( {
   container: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    zIndex: 50,
+    paddingVertical: 4,
     paddingHorizontal: Spacing.md,
   },
   bar: {

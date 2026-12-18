@@ -1,4 +1,4 @@
-import { enqueueSync, getDb, getQueuedRecordActions } from '../database/localDb';
+import { getDb, runDbWrite } from '../database/localDb';
 import type {
 	AppBlockEntry,
 	AppCategory,
@@ -8,187 +8,12 @@ import type {
 	WellbeingSummary,
 } from '../types';
 import { detectAppCategory, isRestrictionActiveAt } from '../utils/digitalWellbeing';
-import { isSupabaseConfigured, supabase } from '../services/supabase/client';
-import { isUuid } from '../utils/idUtils';
-import { isPublicSchemaMissing, markPublicSchemaAvailable, reportPublicSchemaError } from '../services/supabase/schemaStatus';
-
 const nowIso = () => new Date().toISOString();
 const localDateKey = ( date: Date ) => [
 	date.getFullYear(),
 	String( date.getMonth() + 1 ).padStart( 2, '0' ),
 	String( date.getDate() ).padStart( 2, '0' ),
 ].join( '-' );
-
-function isNewer( candidate: string, previous: string ): boolean {
-	const candidateTime = Date.parse( candidate );
-	const previousTime = Date.parse( previous );
-	return Number.isFinite( candidateTime ) && Number.isFinite( previousTime )
-		? candidateTime > previousTime
-		: candidate > previous;
-}
-
-function cloudBlockedApp( app: AppBlockEntry ) {
-	return { ...app, is_active: Boolean( app.is_active ), is_deleted: Boolean( app.is_deleted ) };
-}
-
-function cloudSchedule( schedule: AppRestrictionSchedule ) {
-	return { ...schedule, enabled: Boolean( schedule.enabled ), is_deleted: Boolean( schedule.is_deleted ) };
-}
-
-async function queueCloudRecord(
-	action: 'insert' | 'update',
-	tableName: 'app_restrictions' | 'restriction_schedules',
-	userId: string,
-	payload: AppBlockEntry | AppRestrictionSchedule,
-): Promise<void> {
-	if ( !isSupabaseConfigured || !isUuid( userId ) ) return;
-	await enqueueSync( action, tableName, tableName === 'app_restrictions'
-		? cloudBlockedApp( payload as AppBlockEntry )
-		: cloudSchedule( payload as AppRestrictionSchedule ) );
-	try {
-		const { syncPendingChanges } = await import( '../services/supabase/syncService' );
-		await syncPendingChanges( userId );
-	} catch ( error ) {
-		console.warn( '[Wellbeing] Cloud write queued for retry; local setting is retained:', error );
-	}
-}
-
-async function syncBlockedAppsFromCloud(
-	userId: string,
-	localRows: AppBlockEntry[],
-): Promise<AppBlockEntry[]> {
-	if ( !isSupabaseConfigured || !isUuid( userId ) || isPublicSchemaMissing() ) {
-		return localRows.filter( ( app ) => !app.is_deleted );
-	}
-
-	try {
-		const pendingIds = new Set(
-			( await getQueuedRecordActions( 'app_restrictions', userId ) ).map( ( action ) => action.recordId ),
-		);
-		const { data, error } = await supabase.from( 'app_restrictions' ).select( '*' ).eq( 'user_id', userId );
-		if ( error ) {
-			if ( !reportPublicSchemaError( error ) ) console.warn( '[Wellbeing] Could not fetch cloud restrictions:', error.message );
-			return localRows.filter( ( app ) => !app.is_deleted );
-		}
-		markPublicSchemaAvailable();
-
-		const remoteRows = data ?? [];
-		const remoteIds = new Set( remoteRows.map( ( app ) => app.id as string ) );
-		const db = await getDb();
-		for ( const remote of remoteRows ) {
-			const local = localRows.find( ( app ) => app.id === remote.id );
-			if ( pendingIds.has( remote.id ) ) continue;
-			if ( local && isNewer( local.updated_at, remote.updated_at ) ) {
-				await enqueueSync( 'update', 'app_restrictions', cloudBlockedApp( local ) );
-				continue;
-			}
-			await db.runAsync(
-				`INSERT OR REPLACE INTO local_blocked_apps
-				 (id, user_id, package_name, label, category, is_active, daily_limit_minutes, temporary_until, is_deleted, created_at, updated_at)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				[
-					remote.id,
-					userId,
-					remote.package_name,
-					remote.label,
-					remote.category,
-					remote.is_active ? 1 : 0,
-					remote.daily_limit_minutes,
-					remote.temporary_until,
-					remote.is_deleted ? 1 : 0,
-					remote.created_at,
-					remote.updated_at,
-				],
-			);
-		}
-
-		for ( const local of localRows ) {
-			if ( pendingIds.has( local.id ) ) continue;
-			if ( !remoteIds.has( local.id ) ) await enqueueSync( 'insert', 'app_restrictions', cloudBlockedApp( local ) );
-		}
-		const { syncPendingChanges } = await import( '../services/supabase/syncService' );
-		await syncPendingChanges( userId );
-		return ( await db.getAllAsync<AppBlockEntry>(
-			'SELECT * FROM local_blocked_apps WHERE user_id = ? AND is_deleted = 0 ORDER BY updated_at DESC',
-			[ userId ],
-		) ).map( cloudBlockedApp );
-	} catch ( error ) {
-		console.warn( '[Wellbeing] Cloud restriction sync deferred; local settings are retained:', error );
-		return localRows.filter( ( app ) => !app.is_deleted );
-	}
-}
-
-async function syncSchedulesFromCloud(
-	userId: string,
-	localRows: AppRestrictionSchedule[],
-): Promise<AppRestrictionSchedule[]> {
-	if ( !isSupabaseConfigured || !isUuid( userId ) || isPublicSchemaMissing() ) {
-		return localRows.filter( ( schedule ) => !schedule.is_deleted );
-	}
-
-	try {
-		const pendingIds = new Set(
-			( await getQueuedRecordActions( 'restriction_schedules', userId ) ).map( ( action ) => action.recordId ),
-		);
-		const { data, error } = await supabase.from( 'restriction_schedules' ).select( '*' ).eq( 'user_id', userId );
-		if ( error ) {
-			if ( !reportPublicSchemaError( error ) ) console.warn( '[Wellbeing] Could not fetch cloud schedules:', error.message );
-			return localRows.filter( ( schedule ) => !schedule.is_deleted );
-		}
-		markPublicSchemaAvailable();
-
-		const remoteRows = data ?? [];
-		const remoteIds = new Set( remoteRows.map( ( schedule ) => schedule.id as string ) );
-		const db = await getDb();
-		for ( const remote of remoteRows ) {
-			const local = localRows.find( ( schedule ) => schedule.id === remote.id );
-			if ( pendingIds.has( remote.id ) ) continue;
-			if ( local && isNewer( local.updated_at, remote.updated_at ) ) {
-				await enqueueSync( 'update', 'restriction_schedules', cloudSchedule( local ) );
-				continue;
-			}
-			await db.runAsync(
-				`INSERT OR REPLACE INTO local_restriction_schedules
-				 (id, user_id, name, start_time, end_time, days, package_names, enabled, is_deleted, timezone, created_at, updated_at)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				[
-					remote.id,
-					userId,
-					remote.name,
-					remote.start_time,
-					remote.end_time,
-					JSON.stringify( remote.days ),
-					JSON.stringify( remote.package_names ),
-					remote.enabled ? 1 : 0,
-					remote.is_deleted ? 1 : 0,
-					remote.timezone,
-					remote.created_at,
-					remote.updated_at,
-				],
-			);
-		}
-
-		for ( const local of localRows ) {
-			if ( pendingIds.has( local.id ) ) continue;
-			if ( !remoteIds.has( local.id ) ) await enqueueSync( 'insert', 'restriction_schedules', cloudSchedule( local ) );
-		}
-		const { syncPendingChanges } = await import( '../services/supabase/syncService' );
-		await syncPendingChanges( userId );
-		return ( await db.getAllAsync<AppRestrictionSchedule>(
-			'SELECT * FROM local_restriction_schedules WHERE user_id = ? AND is_deleted = 0 ORDER BY created_at DESC',
-			[ userId ],
-		) ).map( ( schedule ) => ( {
-			...schedule,
-			days: typeof schedule.days === 'string' ? JSON.parse( schedule.days ) as number[] : schedule.days,
-			package_names: typeof schedule.package_names === 'string' ? JSON.parse( schedule.package_names ) as string[] : schedule.package_names,
-			enabled: Boolean( schedule.enabled ),
-			is_deleted: Boolean( schedule.is_deleted ),
-		} ) );
-	} catch ( error ) {
-		console.warn( '[Wellbeing] Cloud schedule sync deferred; local settings are retained:', error );
-		return localRows.filter( ( schedule ) => !schedule.is_deleted );
-	}
-}
 
 export const wellbeingRepository = {
 	async getBlockedApps( userId: string ): Promise<AppBlockEntry[]> {
@@ -197,7 +22,7 @@ export const wellbeingRepository = {
 			'SELECT * FROM local_blocked_apps WHERE user_id = ? ORDER BY updated_at DESC',
 			[ userId ],
 		);
-		return syncBlockedAppsFromCloud( userId, localRows.map( cloudBlockedApp ) );
+		return localRows.filter(row => !row.is_deleted).map(row => ({ ...row, is_active: Boolean(row.is_active) }));
 	},
 
 	async saveBlockedApp(
@@ -251,10 +76,11 @@ export const wellbeingRepository = {
 			updated_at: timestamp,
 		};
 
-		await db.runAsync(
-			`INSERT INTO local_blocked_apps
-			 (id, user_id, package_name, label, category, is_active, daily_limit_minutes, temporary_until, is_deleted, created_at, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		await runDbWrite( async ( writeDb ) => {
+			await writeDb.runAsync(
+				`INSERT INTO local_blocked_apps
+				 (id, user_id, package_name, label, category, is_active, daily_limit_minutes, temporary_until, is_deleted, created_at, updated_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
          package_name = excluded.package_name,
          label = excluded.label,
@@ -264,21 +90,21 @@ export const wellbeingRepository = {
 			   temporary_until = excluded.temporary_until,
 		   is_deleted = excluded.is_deleted,
          updated_at = excluded.updated_at`,
-			[
-				app.id,
-				app.user_id,
-				app.package_name,
-				app.label,
-				app.category,
-				app.is_active ? 1 : 0,
-				(app.daily_limit_minutes ?? null),
-				app.temporary_until,
-				0,
-				app.created_at,
-				app.updated_at,
-			],
-		);
-		await queueCloudRecord( existing ? 'update' : 'insert', 'app_restrictions', userId, app );
+				[
+					app.id,
+					app.user_id,
+					app.package_name,
+					app.label,
+					app.category,
+					app.is_active ? 1 : 0,
+					(app.daily_limit_minutes ?? null),
+					app.temporary_until,
+					0,
+					app.created_at,
+					app.updated_at,
+				],
+			);
+		} );
 
 		return app;
 	},
@@ -291,11 +117,12 @@ export const wellbeingRepository = {
 		);
 		if ( !existing ) return;
 		const deleted = { ...existing, is_deleted: true, updated_at: nowIso() };
-		await db.runAsync(
-			'UPDATE local_blocked_apps SET is_deleted = 1, updated_at = ? WHERE user_id = ? AND package_name = ?',
-			[ deleted.updated_at, userId, packageName ],
-		);
-		await queueCloudRecord( 'update', 'app_restrictions', userId, deleted );
+		await runDbWrite( async ( writeDb ) => {
+			await writeDb.runAsync(
+				'UPDATE local_blocked_apps SET is_deleted = 1, updated_at = ? WHERE user_id = ? AND package_name = ?',
+				[ deleted.updated_at, userId, packageName ],
+			);
+		} );
 	},
 
 	async getSchedules( userId: string ): Promise<AppRestrictionSchedule[]> {
@@ -339,7 +166,7 @@ export const wellbeingRepository = {
 					? row.package_names.filter( ( value ) => typeof value === 'string' )
 					: [],
 		} ) );
-		return syncSchedulesFromCloud( userId, localRows );
+		return localRows.filter(row => !row.is_deleted);
 	},
 
 	async saveSchedule(
@@ -378,8 +205,9 @@ export const wellbeingRepository = {
 			updated_at: timestamp,
 		};
 
-		await db.runAsync(
-			`INSERT INTO local_restriction_schedules
+		await runDbWrite( async ( writeDb ) => {
+			await writeDb.runAsync(
+				`INSERT INTO local_restriction_schedules
 	(id, user_id, name, start_time, end_time, days, package_names, enabled, is_deleted, timezone, created_at, updated_at)
 	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
@@ -392,22 +220,22 @@ export const wellbeingRepository = {
 		 is_deleted = excluded.is_deleted,
          timezone = excluded.timezone,
          updated_at = excluded.updated_at`,
-			[
-				schedule.id,
-				schedule.user_id,
-				schedule.name,
-				schedule.start_time,
-				schedule.end_time,
-				JSON.stringify( schedule.days ),
-				JSON.stringify( schedule.package_names ),
-				schedule.enabled ? 1 : 0,
-				0,
-				schedule.timezone,
-				schedule.created_at,
-				schedule.updated_at,
-			],
-		);
-		await queueCloudRecord( existing ? 'update' : 'insert', 'restriction_schedules', userId, schedule );
+				[
+					schedule.id,
+					schedule.user_id,
+					schedule.name,
+					schedule.start_time,
+					schedule.end_time,
+					JSON.stringify( schedule.days ),
+					JSON.stringify( schedule.package_names ),
+					schedule.enabled ? 1 : 0,
+					0,
+					schedule.timezone,
+					schedule.created_at,
+					schedule.updated_at,
+				],
+			);
+		} );
 
 		return schedule;
 	},
@@ -434,11 +262,12 @@ export const wellbeingRepository = {
 				: existing.package_names,
 			enabled: Boolean( existing.enabled ),
 		};
-		await db.runAsync(
-			'UPDATE local_restriction_schedules SET is_deleted = 1, updated_at = ? WHERE user_id = ? AND id = ?',
-			[ deleted.updated_at, userId, scheduleId ],
-		);
-		await queueCloudRecord( 'update', 'restriction_schedules', userId, deleted );
+		await runDbWrite( async ( writeDb ) => {
+			await writeDb.runAsync(
+				'UPDATE local_restriction_schedules SET is_deleted = 1, updated_at = ? WHERE user_id = ? AND id = ?',
+				[ deleted.updated_at, userId, scheduleId ],
+			);
+		} );
 	},
 
 	async getUsageLogs( userId: string, date: string ): Promise<AppUsageLog[]> {
@@ -474,27 +303,29 @@ export const wellbeingRepository = {
 			updated_at: timestamp,
 		};
 
-		await db.runAsync(
-			`INSERT INTO local_app_usage_logs
+		await runDbWrite( async ( writeDb ) => {
+			await writeDb.runAsync(
+				`INSERT INTO local_app_usage_logs
        (id, user_id, package_name, label, category, usage_minutes, launches, usage_date, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
          usage_minutes = excluded.usage_minutes,
          launches = excluded.launches,
          updated_at = excluded.updated_at`,
-			[
-				appUsage.id,
-				appUsage.user_id,
-				appUsage.package_name,
-				appUsage.label,
-				appUsage.category,
-				appUsage.usage_minutes,
-				appUsage.launches,
-				appUsage.usage_date,
-				appUsage.created_at,
-				appUsage.updated_at,
-			],
-		);
+				[
+					appUsage.id,
+					appUsage.user_id,
+					appUsage.package_name,
+					appUsage.label,
+					appUsage.category,
+					appUsage.usage_minutes,
+					appUsage.launches,
+					appUsage.usage_date,
+					appUsage.created_at,
+					appUsage.updated_at,
+				],
+			);
+		} );
 
 		return appUsage;
 	},
@@ -506,10 +337,10 @@ export const wellbeingRepository = {
 		const timestamp = nowIso();
 		const usageDate = input.usage_date ?? timestamp.slice( 0, 10 );
 		const id = `usage_${ Date.now() }_${ Math.random().toString( 36 ).slice( 2, 8 ) }`;
-		const db = await getDb();
 
-		await db.runAsync(
-			`INSERT INTO local_app_usage_logs
+		await runDbWrite( async ( writeDb ) => {
+			await writeDb.runAsync(
+				`INSERT INTO local_app_usage_logs
        (id, user_id, package_name, label, category, usage_minutes, launches, usage_date, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(user_id, package_name, usage_date) DO UPDATE SET
@@ -518,19 +349,20 @@ export const wellbeingRepository = {
          usage_minutes = excluded.usage_minutes,
          launches = excluded.launches,
          updated_at = excluded.updated_at`,
-			[
-				id,
-				userId,
-				input.package_name,
-				input.label,
-				input.category,
-				Math.max( 0, input.usage_minutes ),
-				Math.max( 0, input.launches ),
-				usageDate,
-				timestamp,
-				timestamp,
-			],
-		);
+				[
+					id,
+					userId,
+					input.package_name,
+					input.label,
+					input.category,
+					Math.max( 0, input.usage_minutes ),
+					Math.max( 0, input.launches ),
+					usageDate,
+					timestamp,
+					timestamp,
+				],
+			);
+		} );
 	},
 
 	async getDetoxSessions( userId: string ): Promise<DetoxSession[]> {
@@ -558,8 +390,9 @@ export const wellbeingRepository = {
 			updated_at: timestamp,
 		};
 
-		await db.runAsync(
-			`INSERT INTO local_detox_sessions
+		await runDbWrite( async ( writeDb ) => {
+			await writeDb.runAsync(
+				`INSERT INTO local_detox_sessions
        (id, user_id, duration_minutes, completed, started_at, ended_at, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
@@ -568,17 +401,18 @@ export const wellbeingRepository = {
          started_at = excluded.started_at,
          ended_at = excluded.ended_at,
          updated_at = excluded.updated_at`,
-			[
-				session.id,
-				session.user_id,
-				session.duration_minutes,
-				session.completed ? 1 : 0,
-				session.started_at,
-				session.ended_at,
-				(session.created_at ?? timestamp),
-				(session.updated_at ?? timestamp),
-			],
-		);
+				[
+					session.id,
+					session.user_id,
+					session.duration_minutes,
+					session.completed ? 1 : 0,
+					session.started_at,
+					session.ended_at,
+					(session.created_at ?? timestamp),
+					(session.updated_at ?? timestamp),
+				],
+			);
+		} );
 
 		return session;
 	},

@@ -16,16 +16,17 @@ import { useAuthStore } from '../../stores/authStore';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { Button } from '../../components/ui/Button';
 import { THEME_PALETTES, type ThemePalette } from '../../theme/colors';
+import { EXPERIENCE_MODE_LIST } from '../../theme/experienceModes';
+import { AVATAR_LIST } from '../../utils/avatarEngine';
+import { Chip } from '../../components/ui/Chip';
 import { Typography } from '../../theme/typography';
 import { BorderRadius, Spacing } from '../../theme/spacing';
 import { storage } from '../../utils/storage';
 import {
   getPermissionHealth,
   isDigitalWellbeingModuleAvailable,
-  openAccessibilitySettings,
   openBatteryOptimizationSettings,
   openUsageAccessSettings,
-  setAccessibilityConsent,
   type AndroidPermissionHealth,
 } from '../../modules/digital-wellbeing';
 import {
@@ -65,7 +66,7 @@ const CADENCES = [
   { focus: 15, shortBreak: 3, longBreak: 10, label: 'Quick Sprint', desc: '15m focus · 3m break · 10m long break' },
 ];
 
-const ONBOARDING_THEMES: ThemePalette[] = [ 'midnightSage', 'oceanBlue', 'lavenderFocus', 'warmMinimal', 'forestRetreat', 'amoledBlack' ];
+const ONBOARDING_THEMES: ThemePalette[] = [ 'irisCalm', 'midnightSage', 'oceanBlue', 'lavenderFocus', 'warmMinimal', 'forestRetreat', 'amoledBlack' ];
 
 export default function OnboardingScreen() {
   const router = useRouter();
@@ -77,8 +78,12 @@ export default function OnboardingScreen() {
     colors,
     themePalette,
     appearanceMode,
+    experienceMode,
+    avatarId,
     setThemePalette,
     setAppearanceMode,
+    setExperienceMode,
+    setAvatarPreferences,
     updateTimerDefaults,
     toggleNotifications,
     notificationsEnabled,
@@ -489,6 +494,34 @@ export default function OnboardingScreen() {
               } )}
             </View>
 
+            <Text style={[ styles.optionDesc, { color: colors.textSecondary, alignSelf: 'flex-start', marginTop: Spacing.md, fontWeight: '700' } ]}>
+              EXPERIENCE MODE (OPTIONAL)
+            </Text>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.xs + 2, alignSelf: 'flex-start', marginTop: Spacing.xs }}>
+              {EXPERIENCE_MODE_LIST.map( ( modeItem ) => (
+                <Chip
+                  key={modeItem.id}
+                  label={modeItem.name.replace( ' Mode', '' )}
+                  selected={experienceMode === modeItem.id}
+                  onPress={() => void setExperienceMode( modeItem.id, activeUserId, true )}
+                />
+              ) )}
+            </View>
+
+            <Text style={[ styles.optionDesc, { color: colors.textSecondary, alignSelf: 'flex-start', marginTop: Spacing.md, fontWeight: '700' } ]}>
+              STUDY COMPANION
+            </Text>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.xs + 2, alignSelf: 'flex-start', marginTop: Spacing.xs }}>
+              {AVATAR_LIST.map( ( persona ) => (
+                <Chip
+                  key={persona.id}
+                  label={`${ persona.badgeGlyph } ${ persona.defaultName }`}
+                  selected={avatarId === persona.id}
+                  onPress={() => void setAvatarPreferences( { avatarId: persona.id }, activeUserId )}
+                />
+              ) )}
+            </View>
+
             <TouchableOpacity
               onPress={() => setEnableAlerts( ( prev ) => !prev )}
               accessibilityRole="checkbox"
@@ -582,7 +615,7 @@ export default function OnboardingScreen() {
               {Platform.OS === 'android' && isDigitalWellbeingModuleAvailable && (
                 <>
                   <View style={[ styles.permissionGroup, { borderBottomColor: colors.borderSubtle } ]}>
-                    <Text style={[ styles.optionLabel, { color: colors.text } ]}>Step 1 — Screen-Time Access</Text>
+                    <Text style={[ styles.optionLabel, { color: colors.text } ]}>Screen time (optional)</Text>
                     <Text style={[ styles.optionDesc, { color: colors.textSecondary } ]}>
                       Usage Access measures real foreground app usage and supports daily app limits.
                     </Text>
@@ -600,40 +633,14 @@ export default function OnboardingScreen() {
                   </View>
 
                   <View style={[ styles.permissionGroup, { borderBottomColor: colors.borderSubtle } ]}>
-                    <Text style={[ styles.optionLabel, { color: colors.text } ]}>Step 2 — Distraction Shield</Text>
-                    <Text style={[ styles.optionDesc, { color: colors.textSecondary } ]}>
-                      7ask needs Accessibility access only to identify the foreground app and enforce rules you configure. It does not read screen text, passwords, messages, or private content.
+                    <Text style={[ styles.optionLabel, { color: colors.text } ]}>Distraction Shield</Text>
+                    <Text style={[styles.optionDesc, { color: colors.textSecondary }]}>
+                      Standard focus works offline without Accessibility. You can choose distractions later in Focus → Wellbeing. Keep Play Protect enabled.
                     </Text>
-                    <View style={styles.permissionActionRow}>
-                      <Text style={[ styles.permissionStatus, { color: permissionHealth.accessibilityEnabled ? colors.success : colors.textSecondary } ]}>
-                        {permissionHealth.accessibilityEnabled
-                          ? permissionHealth.accessibilityConnected ? 'Enabled' : 'Enabled, not connected'
-                          : 'Setup required (optional)'}
-                      </Text>
-                      <Button
-                        title={permissionHealth.accessibilityEnabled ? 'Manage' : 'Agree & Enable'}
-                        onPress={() => {
-                          setAccessibilityConsent( true );
-                          openAccessibilitySettings();
-                        }}
-                        variant="outline"
-                        size="sm"
-                      />
-                    </View>
-                    {!permissionHealth.accessibilityEnabled && (
-                      <Button
-                        title="Restricted settings? Open App Info"
-                        onPress={() => {
-                          import( '../../modules/digital-wellbeing' ).then( ( m ) => m.openAppInfoSettings() );
-                        }}
-                        variant="ghost"
-                        size="sm"
-                      />
-                    )}
                   </View>
 
                   <View style={[ styles.permissionGroup, { borderBottomColor: colors.borderSubtle } ]}>
-                    <Text style={[ styles.optionLabel, { color: colors.text } ]}>Step 3 — Background Reliability</Text>
+                    <Text style={[ styles.optionLabel, { color: colors.text } ]}>Battery settings (optional)</Text>
                     <Text style={[ styles.optionDesc, { color: colors.textSecondary } ]}>
                       Allow unrestricted battery use to help timers and wellbeing limits run reliably in the background.
                     </Text>
@@ -650,18 +657,12 @@ export default function OnboardingScreen() {
                     </View>
                   </View>
 
-                  <View style={[ styles.permissionGroup, { borderBottomColor: colors.borderSubtle } ]}>
-                    <Text style={[ styles.optionLabel, { color: colors.text } ]}>Step 4 — Test Protection</Text>
-                    <Text style={[ styles.optionDesc, { color: colors.textSecondary } ]}>
-                      Once Distraction Shield is enabled, open Focus → Wellbeing → Apps to select a nonessential app and run a short voluntary test restriction.
-                    </Text>
-                  </View>
                 </>
               )}
 
               {Platform.OS === 'android' && !isDigitalWellbeingModuleAvailable && (
                 <Text style={[ styles.optionDesc, { color: colors.textSecondary } ]}>
-                  App blocking and screen-time access are available in the Android install build.
+                  Use the Android build for optional screen time and distraction profiles.
                 </Text>
               )}
 

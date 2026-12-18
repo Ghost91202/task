@@ -9,6 +9,9 @@ import {
   type TextSizePreference,
   type ThemeColors,
 } from '../theme/colors';
+import { applyHighContrast, EXPERIENCE_MODES, type ExperienceMode } from '../theme/experienceModes';
+import type { AgeProfileId } from '../theme/ageProfiles';
+import type { AvatarId } from '../utils/avatarEngine';
 import type { MotionProfile } from '../theme/motion';
 import { getContrastTextColor, hexToRgba, lightenColor } from '../utils/colorUtils';
 import { preferenceRepository } from '../repositories/preferenceRepository';
@@ -50,6 +53,12 @@ interface DisplayPreferencesPayload {
   textSize: TextSizePreference;
   reducedMotion: boolean;
   motionProfile: MotionProfile;
+  experienceMode: ExperienceMode;
+  ageProfile: AgeProfileId;
+  highContrastMode: boolean;
+  avatarId: AvatarId;
+  avatarName: string;
+  avatarEnabled: boolean;
   timerAppearance: TimerAppearance;
   focusBackground: FocusBackgroundStyle;
   dashboardWidgets: Array<{ id: DashboardWidgetId; label: string; visible: boolean }>;
@@ -107,11 +116,17 @@ interface DisplayPreferencesPayload {
 }
 
 const defaultDisplay: DisplayPreferencesPayload = {
-  themePalette: 'midnightSage',
+  themePalette: 'irisCalm',
   customAccentColor: null,
   textSize: 'normal',
   reducedMotion: false,
   motionProfile: 'balanced',
+  experienceMode: 'student',
+  ageProfile: 'adult',
+  highContrastMode: false,
+  avatarId: 'zen',
+  avatarName: '',
+  avatarEnabled: true,
   timerAppearance: 'circular',
   focusBackground: 'none',
   dashboardWidgets: DEFAULT_DASHBOARD_WIDGETS,
@@ -191,6 +206,13 @@ interface SettingsState extends DisplayPreferencesPayload {
   setTextSize: ( size: TextSizePreference, userId: string ) => Promise<void>;
   toggleReducedMotion: ( userId: string ) => Promise<void>;
   setMotionProfile: ( profile: MotionProfile, userId: string ) => Promise<void>;
+  setExperienceMode: ( mode: ExperienceMode, userId: string, applyDefaults?: boolean ) => Promise<void>;
+  setAgeProfile: ( profile: AgeProfileId, userId: string ) => Promise<void>;
+  setHighContrastMode: ( enabled: boolean, userId: string ) => Promise<void>;
+  setAvatarPreferences: (
+    updates: Partial<Pick<DisplayPreferencesPayload, 'avatarId' | 'avatarName' | 'avatarEnabled'>>,
+    userId: string
+  ) => Promise<void>;
   setTimerAppearance: ( appearance: TimerAppearance, userId: string ) => Promise<void>;
   setFocusBackground: ( bg: FocusBackgroundStyle, userId: string ) => Promise<void>;
   setDashboardWidgets: ( widgets: DisplayPreferencesPayload['dashboardWidgets'], userId: string ) => Promise<void>;
@@ -263,6 +285,12 @@ function extractDisplayPayload( state: SettingsState ): DisplayPreferencesPayloa
     textSize: state.textSize,
     reducedMotion: state.reducedMotion,
     motionProfile: state.motionProfile,
+    experienceMode: state.experienceMode,
+    ageProfile: state.ageProfile,
+    highContrastMode: state.highContrastMode,
+    avatarId: state.avatarId,
+    avatarName: state.avatarName,
+    avatarEnabled: state.avatarEnabled,
     timerAppearance: state.timerAppearance,
     focusBackground: state.focusBackground,
     dashboardWidgets: state.dashboardWidgets,
@@ -316,15 +344,16 @@ let webAudioFadeOut: ( () => Promise<void> ) | null = null;
 let previewStopTimer: ReturnType<typeof setTimeout> | null = null;
 
 function resolveEffectiveColors(
-  palette: ThemePalette = 'midnightSage',
+  palette: ThemePalette = 'irisCalm',
   appearance: AppearanceMode = 'system',
-  customAccent: string | null = null
+  customAccent: string | null = null,
+  highContrast = false
 ): { resolved: 'light' | 'dark'; colors: ThemeColors } {
   const isDark =
     appearance === 'dark' || ( appearance === 'system' && Appearance.getColorScheme() === 'dark' );
   const modeKey: 'light' | 'dark' = isDark ? 'dark' : 'light';
   const paletteConfig = THEME_PALETTES[ palette ] || THEME_PALETTES.midnightSage;
-  const baseColors = { ...paletteConfig[ modeKey ] };
+  let baseColors = { ...paletteConfig[ modeKey ] };
 
   if ( customAccent ) {
     baseColors.accent = customAccent;
@@ -334,6 +363,10 @@ function resolveEffectiveColors(
     baseColors.timerRing = customAccent;
     baseColors.timerRingBg = hexToRgba( customAccent, isDark ? 0.24 : 0.16 );
     baseColors.tabBarActivePill = hexToRgba( customAccent, isDark ? 0.18 : 0.14 );
+  }
+
+  if ( highContrast ) {
+    baseColors = applyHighContrast( baseColors, isDark );
   }
 
   return {
@@ -347,7 +380,7 @@ async function persistPreferences( preferences: UserPreferences ): Promise<void>
 }
 
 export const useSettingsStore = create<SettingsState>( ( set, get ) => {
-  const initial = resolveEffectiveColors( 'midnightSage', 'system', null );
+  const initial = resolveEffectiveColors( 'irisCalm', 'system', null );
 
   return {
     ...defaultDisplay,
@@ -356,7 +389,7 @@ export const useSettingsStore = create<SettingsState>( ( set, get ) => {
     systemReducedMotion: false,
     resolvedTheme: initial.resolved,
     colors: initial.colors,
-    hapticsEnabled: true,
+    hapticsEnabled: false,
     notificationsEnabled: true,
     keepScreenAwake: true,
     soundEnabled: false,
@@ -386,7 +419,7 @@ export const useSettingsStore = create<SettingsState>( ( set, get ) => {
           },
         };
         const appearance: AppearanceMode = ( pref.theme as AppearanceMode ) || 'system';
-        const { resolved, colors } = resolveEffectiveColors( display.themePalette, appearance, display.customAccentColor );
+        const { resolved, colors } = resolveEffectiveColors( display.themePalette, appearance, display.customAccentColor, display.highContrastMode );
 
         set( {
           ...display,
@@ -415,7 +448,7 @@ export const useSettingsStore = create<SettingsState>( ( set, get ) => {
           appearanceMode: 'system',
           resolvedTheme: resolved,
           colors,
-          hapticsEnabled: true,
+          hapticsEnabled: false,
           notificationsEnabled: true,
           keepScreenAwake: true,
           soundEnabled: false,
@@ -427,7 +460,7 @@ export const useSettingsStore = create<SettingsState>( ( set, get ) => {
 
     setTheme: async ( theme: ThemePreference, userId: string ) => {
       const appearance: AppearanceMode = theme as AppearanceMode;
-      const { resolved, colors } = resolveEffectiveColors( get().themePalette, appearance, get().customAccentColor );
+      const { resolved, colors } = resolveEffectiveColors( get().themePalette, appearance, get().customAccentColor, get().highContrastMode );
       set( { theme, appearanceMode: appearance, resolvedTheme: resolved, colors } );
 
       const current = get();
@@ -445,13 +478,13 @@ export const useSettingsStore = create<SettingsState>( ( set, get ) => {
     },
 
     setThemePalette: async ( palette: ThemePalette, userId: string ) => {
-      const { resolved, colors } = resolveEffectiveColors( palette, get().appearanceMode, get().customAccentColor );
+      const { resolved, colors } = resolveEffectiveColors( palette, get().appearanceMode, get().customAccentColor, get().highContrastMode );
       set( { themePalette: palette, resolvedTheme: resolved, colors } );
       await saveDisplay( userId, get() );
     },
 
     setAppearanceMode: async ( mode: AppearanceMode, userId: string ) => {
-      const { resolved, colors } = resolveEffectiveColors( get().themePalette, mode, get().customAccentColor );
+      const { resolved, colors } = resolveEffectiveColors( get().themePalette, mode, get().customAccentColor, get().highContrastMode );
       set( { appearanceMode: mode, theme: mode, resolvedTheme: resolved, colors } );
 
       const current = get();
@@ -469,7 +502,7 @@ export const useSettingsStore = create<SettingsState>( ( set, get ) => {
     },
 
     setCustomAccentColor: async ( accent: string | null, userId: string ) => {
-      const { resolved, colors } = resolveEffectiveColors( get().themePalette, get().appearanceMode, accent );
+      const { resolved, colors } = resolveEffectiveColors( get().themePalette, get().appearanceMode, accent, get().highContrastMode );
       set( { customAccentColor: accent, resolvedTheme: resolved, colors } );
       await saveDisplay( userId, get() );
     },
@@ -486,6 +519,60 @@ export const useSettingsStore = create<SettingsState>( ( set, get ) => {
 
     setMotionProfile: async ( profile: MotionProfile, userId: string ) => {
       set( { motionProfile: profile } );
+      await saveDisplay( userId, get() );
+    },
+
+    setExperienceMode: async ( experienceMode: ExperienceMode, userId: string, applyDefaults = true ) => {
+      const cfg = EXPERIENCE_MODES[ experienceMode ];
+      if ( !applyDefaults ) {
+        set( { experienceMode } );
+        await saveDisplay( userId, get() );
+        return;
+      }
+      const nextWidgets = DEFAULT_DASHBOARD_WIDGETS.map( ( widget ) => ( {
+        ...widget,
+        visible: cfg.visibleHomeWidgets.includes( widget.id ),
+      } ) );
+      const { resolved, colors } = resolveEffectiveColors(
+        get().themePalette,
+        get().appearanceMode,
+        get().customAccentColor,
+        cfg.defaultHighContrast
+      );
+      set( {
+        experienceMode,
+        contentDensity: cfg.defaultDensity,
+        textSize: cfg.defaultTextSize,
+        motionProfile: cfg.defaultMotionProfile,
+        reducedMotion: cfg.defaultReducedMotion,
+        highContrastMode: cfg.defaultHighContrast,
+        avatarEnabled: cfg.defaultAvatarEnabled,
+        preferredHomeStat: cfg.defaultPreferredStat,
+        dashboardWidgets: nextWidgets,
+        resolvedTheme: resolved,
+        colors,
+      } );
+      await saveDisplay( userId, get() );
+    },
+
+    setHighContrastMode: async ( highContrastMode: boolean, userId: string ) => {
+      const { resolved, colors } = resolveEffectiveColors(
+        get().themePalette,
+        get().appearanceMode,
+        get().customAccentColor,
+        highContrastMode
+      );
+      set( { highContrastMode, resolvedTheme: resolved, colors } );
+      await saveDisplay( userId, get() );
+    },
+
+    setAgeProfile: async ( ageProfile: AgeProfileId, userId: string ) => {
+      set( { ageProfile } );
+      await saveDisplay( userId, get() );
+    },
+
+    setAvatarPreferences: async ( updates, userId ) => {
+      set( updates );
       await saveDisplay( userId, get() );
     },
 
@@ -573,7 +660,7 @@ export const useSettingsStore = create<SettingsState>( ( set, get ) => {
         nextAppearance = 'dark';
       }
 
-      const { resolved, colors } = resolveEffectiveColors( nextPalette, nextAppearance, get().customAccentColor );
+      const { resolved, colors } = resolveEffectiveColors( nextPalette, nextAppearance, get().customAccentColor, get().highContrastMode );
       set( {
         appearanceAutomation,
         lightModeStartHour,
@@ -645,14 +732,14 @@ export const useSettingsStore = create<SettingsState>( ( set, get ) => {
     },
 
     resetToDefault: async ( userId: string ) => {
-      const { resolved, colors } = resolveEffectiveColors( 'midnightSage', 'system', null );
+      const { resolved, colors } = resolveEffectiveColors( 'irisCalm', 'system', null );
       set( {
         ...defaultDisplay,
         theme: 'system',
         appearanceMode: 'system',
         resolvedTheme: resolved,
         colors,
-        hapticsEnabled: true,
+        hapticsEnabled: false,
         notificationsEnabled: true,
         keepScreenAwake: true,
         soundEnabled: false,

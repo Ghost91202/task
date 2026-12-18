@@ -1,4 +1,5 @@
 import { AppText as Text } from '../ui/AppText';
+import { CompanionAvatar } from '../avatar/CompanionAvatar';
 import React, { useState } from 'react';
 import {
   Modal,
@@ -46,14 +47,14 @@ export const ReflectionModal: React.FC<ReflectionModalProps> = ( {
   onOpenPlanner,
   recommendedBreakMinutes = 5,
 } ) => {
-  const reducedMotion = useSettingsStore( ( state ) => state.reducedMotion );
-  const { colors } = useSettingsStore();
+  const reducedMotion = useSettingsStore( ( state ) => state.reducedMotion || state.systemReducedMotion );
+  const { colors, avatarEnabled, avatarId } = useSettingsStore();
   const [ rating, setRating ] = useState<number>( 5 );
   const [ accomplishment, setAccomplishment ] = useState( '' );
   const [ distractions, setDistractions ] = useState( '' );
 
   const durationMinutes = Math.max( 1, Math.round( sessionDurationSeconds / 60 ) );
-  const xpEarned = sessionDurationSeconds >= 60 ? 10 : 0;
+
 
   const handleSubmit = () => {
     onSubmit( rating, accomplishment, distractions );
@@ -83,12 +84,12 @@ export const ReflectionModal: React.FC<ReflectionModalProps> = ( {
         <View style={[ styles.container, { backgroundColor: colors.surface, borderColor: colors.border } ]}>
           <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
             <View style={styles.header}>
-              <Text style={styles.icon}>🎯</Text>
+              {visible && avatarEnabled ? <CompanionAvatar personaId={avatarId} state="celebrating" size={78}/> : null}
               <Text style={[ styles.title, { color: colors.text } ]}>
                 Session Complete
               </Text>
               <Text style={[ styles.subtitle, { color: colors.textSecondary } ]}>
-                Focused {durationMinutes} min{subjectName ? ` on ${ subjectName }` : ''}{xpEarned > 0 ? ` · +${ xpEarned } XP` : ''}
+                Focused {sessionDurationSeconds < 60 ? `${sessionDurationSeconds} sec` : `${durationMinutes} min`}{subjectName ? ` on ${ subjectName }` : ''}
               </Text>
               {taskTitle ? (
                 <Text style={[ styles.taskTag, { color: colors.accent } ]} numberOfLines={2}>

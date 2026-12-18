@@ -17,7 +17,12 @@ import { AppText as Text } from '../components/ui/AppText';
 import { Alert } from '../utils/appAlert';
 import { StudyReminders, removeReminderChoices } from '../components/learning/StudyReminders';
 import { AppearanceSheet } from '../components/settings/AppearanceSheet';
+import { ExperienceModeSheet } from '../components/settings/ExperienceModeSheet';
+import { AvatarCompanionSheet } from '../components/avatar/AvatarCompanionSheet';
 import { NotificationSettingsSheet } from '../components/settings/NotificationSettingsSheet';
+import { THEME_PALETTES } from '../theme/colors';
+import { EXPERIENCE_MODES } from '../theme/experienceModes';
+import { AVATAR_PERSONAS } from '../utils/avatarEngine';
 import { SubscriptionSheet } from '../components/settings/SubscriptionSheet';
 import { WellbeingCenterPanel } from '../components/wellbeing/WellbeingCenterPanel';
 import { ListRow } from '../components/ui/ListRow';
@@ -39,8 +44,7 @@ import { BorderRadius, Spacing, TouchTarget } from '../theme/spacing';
 import { sessionRepository } from '../repositories/sessionRepository';
 import { statsRepository } from '../repositories/statsRepository';
 import { subjectRepository } from '../repositories/subjectRepository';
-import { wellbeingRepository } from '../repositories/wellbeingRepository';
-import { setBlockingRules } from '../modules/digital-wellbeing';
+import { loadShield, clearShield } from '../repositories/shieldProfiles';
 import { escapeCsvCell } from '../utils/reportExport';
 import { clearAccountRecords, getSyncQueueStatus, importGuestHistory, type SyncQueueStatus } from '../database/localDb';
 import { syncPendingChanges } from '../services/supabase/syncService';
@@ -59,6 +63,12 @@ export default function SettingsScreen() {
   const {
     reducedMotion,
     colors,
+    experienceMode,
+    themePalette,
+    resolvedTheme,
+    avatarId,
+    avatarName,
+    avatarEnabled,
     keepScreenAwake,
     selectedSound,
     isPlayingSound,
@@ -89,6 +99,8 @@ export default function SettingsScreen() {
   const [ notificationsSheetVisible, setNotificationsSheetVisible ] = useState( false );
   const [ subscriptionSheetVisible, setSubscriptionSheetVisible ] = useState( false );
   const [ wellbeingSheetVisible, setWellbeingSheetVisible ] = useState( false );
+  const [ experienceSheetVisible, setExperienceSheetVisible ] = useState( false );
+  const [ avatarSheetVisible, setAvatarSheetVisible ] = useState( false );
   const [ focusLockModalVisible, setFocusLockModalVisible ] = useState( false );
   const [ privacyModalVisible, setPrivacyModalVisible ] = useState( false );
   const [ termsModalVisible, setTermsModalVisible ] = useState( false );
@@ -108,8 +120,6 @@ export default function SettingsScreen() {
   const [ wellbeingSummary, setWellbeingSummary ] = useState( {
     blockedApps: 0,
     activeSchedules: 0,
-    trackedMinutes: 0,
-    completedDetox: 0,
   } );
   const [ syncStatus, setSyncStatus ] = useState<SyncQueueStatus>( {
     pending: 0,
@@ -130,8 +140,12 @@ export default function SettingsScreen() {
 
   const refreshWellbeingSummary = useCallback( async () => {
     try {
-      const summary = await wellbeingRepository.getWellbeingSummary( userId );
-      setWellbeingSummary( summary );
+      const { active, profiles } = await loadShield(userId);
+      const profile = profiles.find(row => row.id === active);
+      setWellbeingSummary({
+        blockedApps: profile?.apps.length ?? 0,
+        activeSchedules: profile?.schedules.filter(row => row.enabled).length ?? 0,
+      });
     } catch ( error ) {
       console.error( '[Wellbeing] Could not load wellbeing summary:', error );
     }
@@ -327,7 +341,7 @@ export default function SettingsScreen() {
       await clearAccountRecords( user.id );
       await removeReminderChoices( user.id );
       await clearDisplayPreferences( user.id );
-      setBlockingRules( [], [] );
+      await clearShield(user.id);
       if ( Platform.OS !== 'web' ) {
         await ( await import( 'expo-notifications' ) ).cancelAllScheduledNotificationsAsync();
       }
@@ -398,17 +412,35 @@ export default function SettingsScreen() {
       onPress: () => router.push( '/privacy' as never ),
     },
     {
+      id: 'experience',
+      title: 'Experience mode',
+      subtitle: EXPERIENCE_MODES[ experienceMode ].name,
+      icon: 'options-outline',
+      keywords: [ 'mode', 'student', 'playful', 'cozy', 'professional', 'comfort', 'minimal', 'adaptive', 'contrast' ],
+      onPress: () => setExperienceSheetVisible( true ),
+    },
+    {
+      id: 'avatar',
+      title: 'Avatar companion',
+      subtitle: avatarEnabled
+        ? `${ avatarName.trim() || AVATAR_PERSONAS[ avatarId ].defaultName } · ${ AVATAR_PERSONAS[ avatarId ].title }`
+        : 'Hidden',
+      icon: 'sparkles-outline',
+      keywords: [ 'avatar', 'companion', 'zen', 'nova', 'mochi', 'atlas', 'bloom', 'pixel', 'pet' ],
+      onPress: () => setAvatarSheetVisible( true ),
+    },
+    {
       id: 'appearance',
       title: 'Appearance & motion',
-      subtitle: 'Themes, display, accessibility',
+      subtitle: `${ THEME_PALETTES[ themePalette ].name } · ${ resolvedTheme === 'dark' ? 'Dark' : 'Light' }`,
       icon: 'sunny-outline',
-      keywords: [ 'appearance', 'theme', 'dark', 'light', 'color', 'motion', 'font', 'midnight' ],
+      keywords: [ 'appearance', 'theme', 'dark', 'light', 'color', 'motion', 'font', 'midnight', 'iris' ],
       onPress: () => setAppearanceSheetVisible( true ),
     },
     {
       id: 'focus',
       title: 'Focus preferences',
-      subtitle: 'Timer, breaks, sounds',
+      subtitle: `${ defaultFocusMinutes }m focus · ${ defaultShortBreakMinutes }m break`,
       icon: 'timer-outline',
       keywords: [ 'focus', 'timer', 'pomodoro', 'break', 'sound', 'ambient', 'awake', 'duration' ],
       onPress: () => setActiveSheet( 'focus' ),
@@ -417,7 +449,7 @@ export default function SettingsScreen() {
       id: 'wellbeing',
       title: 'Digital wellbeing',
       subtitle: wellbeingSummary.blockedApps > 0
-        ? `${ wellbeingSummary.blockedApps } rules · ${ wellbeingSummary.activeSchedules } schedules`
+        ? `${ wellbeingSummary.blockedApps } selected · ${ wellbeingSummary.activeSchedules } schedules`
         : 'Limits, restrictions, permissions',
       icon: 'phone-portrait-outline',
       keywords: [ 'wellbeing', 'block', 'detox', 'accessibility', 'usage', 'permission', 'lock' ],
@@ -463,7 +495,7 @@ export default function SettingsScreen() {
     <SafeAreaView style={[ styles.container, { backgroundColor: colors.background } ]} edges={[ 'top', 'bottom' ]}>
       <View style={styles.topHeader}>
         <TouchableOpacity
-          onPress={() => ( router.canGoBack() ? router.back() : router.replace( '/(tabs)/profile' ) )}
+          onPress={() => ( router.canGoBack() ? router.back() : router.replace( '/profile' ) )}
           accessibilityRole="button"
           accessibilityLabel="Back to profile"
           style={styles.headerIconBtn}
@@ -520,7 +552,13 @@ export default function SettingsScreen() {
         </TouchableOpacity>
 
         <View style={{ marginTop: Spacing.xs }}>
-          {visibleCategories.map( ( row, index ) => (
+          {!settingsSearch.trim() && <TouchableOpacity accessibilityRole="button" onPress={() => setExperienceSheetVisible(true)}
+            style={{padding:18,backgroundColor:colors.accentLight,borderRadius:20,marginVertical:12,gap:6}}>
+            <Text style={{color:colors.accent,fontSize:12,fontWeight:'700'}}>EXPERIENCE MODE   ›</Text>
+            <Text style={{color:colors.text,fontSize:23,fontWeight:'700'}}>{EXPERIENCE_MODES[experienceMode].name}</Text>
+            <Text style={{color:colors.textSecondary}}>{EXPERIENCE_MODES[experienceMode].tagline}</Text>
+          </TouchableOpacity>}
+          {visibleCategories.filter(row => settingsSearch.trim() || row.id !== 'experience').map( ( row, index ) => (
             <ListRow
               key={row.id}
               icon={row.icon}
@@ -867,6 +905,16 @@ export default function SettingsScreen() {
         onClose={() => setAppearanceSheetVisible( false )}
         userId={userId}
       />
+      <ExperienceModeSheet
+        visible={experienceSheetVisible}
+        onClose={() => setExperienceSheetVisible( false )}
+        userId={userId}
+      />
+      <AvatarCompanionSheet
+        visible={avatarSheetVisible}
+        onClose={() => setAvatarSheetVisible( false )}
+        userId={userId}
+      />
       <NotificationSettingsSheet
         visible={notificationsSheetVisible}
         onClose={() => setNotificationsSheetVisible( false )}
@@ -1010,13 +1058,9 @@ export default function SettingsScreen() {
             <Text style={[ styles.modalTitle, { color: colors.text } ]}>Focus Lock & Android Permissions</Text>
             <ScrollView style={{ maxHeight: 300 }}>
               <Text style={[ styles.modalBodyText, { color: colors.textSecondary } ]}>
-                Strict Focus Lock and scheduled app restrictions require an Android development build or production APK with Accessibility and Usage Access explicitly granted in Android system settings.
+                Standard focus needs no Accessibility access. App choices and screen time stay on this device.
                 {'\n\n'}
-                • Accessibility Service only inspects foreground package transitions to display the Focus shield on distraction apps you chose.
-                {'\n\n'}
-                • App usage logs remain on your device unless you enable cloud sync.
-                {'\n\n'}
-                • You can pause rules temporarily or revoke permissions at any time.
+                Advanced internal builds can return Home when a selected app opens during a rule. Some payment apps may refuse to run whenever Accessibility is enabled. Turn the 7ask service off in Android Settings if you experience a conflict.
               </Text>
             </ScrollView>
             <Button

@@ -1,3 +1,4 @@
+import { AnimatedProgressFill } from '../motion/MotionPrimitives';
 import { AppText as Text } from '../ui/AppText';
 import { Alert } from '../../utils/appAlert';
 import React, { useCallback, useMemo, useState } from 'react';
@@ -21,7 +22,6 @@ import { Badge } from '../ui/Badge';
 import { EmptyState } from '../ui/EmptyState';
 import { ProgressBar } from '../ui/ProgressBar';
 import { SegmentedControl } from '../ui/SegmentedControl';
-import { GuideBanner } from '../ui/GuideBanner';
 import { clearDraft, loadDraft, saveDraft } from '../../utils/draftStorage';
 import { learningRepository } from '../../repositories/learningRepository';
 import { plannerRepository } from '../../repositories/plannerRepository';
@@ -77,6 +77,7 @@ interface LearnHubProps {
   onCloseExternalFilter?: () => void;
   externalCardFormOpen?: boolean;
   onCloseExternalCardForm?: () => void;
+  onStartCardReview?: ( cards: Flashcard[] ) => void;
   userId: string;
   subjects: Subject[];
   onManageSubjects?: () => void;
@@ -174,6 +175,7 @@ export function LearnHub( {
   onCloseExternalFilter,
   externalCardFormOpen = false,
   onCloseExternalCardForm,
+  onStartCardReview,
 }: LearnHubProps ) {
   const router = useRouter();
   const { colors, reducedMotion, systemReducedMotion, journalLockPin } = useSettingsStore();
@@ -1446,68 +1448,82 @@ export function LearnHub( {
 
       {section === 'cards' && (
         <View>
-          <GuideBanner
-            guideKey="flashcards_sm2_intro"
-            userId={userId}
-            icon="albums-outline"
-            title="Spaced repetition review"
-            description="Tap a card to reveal its answer, then rate Again, Hard, Good, or Easy. 7ask schedules the next review interval automatically."
-          />
-          <FlowCard variant="aurora" radius="standard" accentColor="#8B5CF6" style={{ marginBottom: Spacing.md }}>
-            <View style={styles.headingRow}>
-              <View style={styles.flex}>
-                <Text style={[ styles.sectionTitle, { color: colors.text } ]}>Revision center</Text>
-                <Text style={[ styles.body, { color: colors.textSecondary } ]}>
-                  {deckStats.due} due · {deckStats.total} cards · {deckStats.mastery}% mastery
-                </Text>
+          {cards.length > 0 && (
+            <>
+              <View style={[ styles.reviewHero, { backgroundColor: colors.surface, borderColor: colors.border } ]}>
+                <View style={styles.reviewHeroTop}>
+                  <View style={styles.flex}>
+                    <Text style={[ styles.reviewEyebrow, { color: colors.accent } ]}>DAILY REVIEW</Text>
+                    <View style={styles.reviewCountRow}>
+                      <Text style={[ styles.reviewCount, { color: colors.text } ]}>{deckStats.due}</Text>
+                      <Text style={[ styles.reviewDueLabel, { color: colors.textSecondary } ]}>
+                        {deckStats.due === 1 ? 'card due' : 'cards due'}
+                      </Text>
+                    </View>
+                    <Text style={[ styles.body, { color: colors.textSecondary } ]}>
+                      {deckStats.due > 0 ? 'Ready for a quick recall session.' : 'Your review queue is clear.'}
+                    </Text>
+                  </View>
+                  <View style={[ styles.reviewIconWrap, { backgroundColor: colors.accentLight } ]}>
+                    <Ionicons name="albums-outline" size={24} color={colors.accent} />
+                  </View>
+                </View>
+                <View style={[ styles.reviewMetrics, { borderTopColor: colors.borderSubtle } ]}>
+                  <Text style={[ styles.reviewMetric, { color: colors.textSecondary } ]}>{deckStats.total} cards</Text>
+                  <Text style={[ styles.reviewMetric, { color: colors.textSecondary } ]}>{deckStats.mastery}% mastery</Text>
+                  <Button
+                    title={deckStats.due > 0 ? 'Review due cards' : 'Practice cards'}
+                    onPress={() => onStartCardReview?.( reviewQueue.length > 0 ? reviewQueue : filteredCards )}
+                    disabled={!filteredCards.length}
+                    icon={<Ionicons name="arrow-forward" size={18} color={colors.onAccent} />}
+                    style={styles.reviewAction}
+                  />
+                </View>
               </View>
-              <View style={{ flexDirection: 'row', gap: Spacing.xs }}>
-                <Button title="Import/Export" onPress={() => setImportModalOpen( true )} variant="ghost" size="sm" />
-                {cards.length > 0 && (
-                  <Button title="Add card" onPress={() => openForm( 'card' )} variant="outline" size="sm" />
-                )}
-              </View>
-            </View>
-          </FlowCard>
 
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
-            <Chip label={`All (${ cards.length })`} selected={!selectedDeckId} onPress={() => setSelectedDeckId( null )} />
-            {decks.map( ( deck ) => (
-              <Chip
-                key={deck.id}
-                label={deck.title}
-                selected={selectedDeckId === deck.id}
-                onPress={() => setSelectedDeckId( selectedDeckId === deck.id ? null : deck.id )}
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
+                <Chip label={`All (${ cards.length })`} selected={!selectedDeckId} onPress={() => setSelectedDeckId( null )} />
+                {decks.map( ( deck ) => (
+                  <Chip
+                    key={deck.id}
+                    label={deck.title}
+                    selected={selectedDeckId === deck.id}
+                    onPress={() => setSelectedDeckId( selectedDeckId === deck.id ? null : deck.id )}
+                  />
+                ) )}
+                <Chip label="+ New Deck" onPress={() => openForm( 'deck' )} />
+              </ScrollView>
+
+              <TextInput
+                value={cardSearch}
+                onChangeText={setCardSearch}
+                placeholder="Search flashcards..."
+                placeholderTextColor={colors.textTertiary}
+                style={inputStyle}
               />
-            ) )}
-            <Chip label="+ New Deck" onPress={() => openForm( 'deck' )} />
-          </ScrollView>
-
-          <TextInput
-            value={cardSearch}
-            onChangeText={setCardSearch}
-            placeholder="Search flashcards..."
-            placeholderTextColor={colors.textTertiary}
-            style={inputStyle}
-          />
+            </>
+          )}
 
           {cards.length === 0 ? (
             <EmptyState
               icon="🧠"
               title="No cards yet"
               description="Create your first flashcard to begin spaced repetition."
-              actionLabel="Create flashcard"
-              onAction={() => openForm( 'card' )}
+              actionLabel={onStartCardReview ? undefined : 'Create flashcard'}
+              onAction={onStartCardReview ? undefined : () => openForm( 'card' )}
             />
-          ) : reviewQueue.length === 0 ? (
+          ) : filteredCards.length === 0 ? (
             <EmptyState
-              icon="🧠"
-              title="You’re up to date"
-              description={filteredCards.length ? `Next review: ${ formatHumanDate( new Date( Math.min( ...filteredCards.map( ( c ) => Date.parse( c.due_at ) ) ) ) ) }.` : 'No matching cards match this search or deck.'}
-              actionLabel="Create flashcard"
-              onAction={() => openForm( 'card' )}
+              icon="🔎"
+              title="No matching cards"
+              description="Try another search or clear the selected deck."
+              actionLabel="Clear filters"
+              onAction={() => {
+                setCardSearch( '' );
+                setSelectedDeckId( null );
+              }}
             />
-          ) : reviewQueue.slice( 0, 1 ).map( ( card ) => {
+          ) : !onStartCardReview && reviewQueue.length > 0 ? reviewQueue.slice( 0, 1 ).map( ( card ) => {
             const baseInput = {
               repetitions: card.repetitions ?? ( card.is_difficult ? 0 : card.correct_count ),
               intervalDays: card.interval_days || 1,
@@ -1567,10 +1583,19 @@ export function LearnHub( {
                 )}
               </Card>
             );
-          } )}
+          } ) : null}
 
           {filteredCards.length > 0 && (
-            <Text style={[ styles.sectionTitle, { color: colors.text, marginTop: Spacing.md } ]}>Manage flashcards ({filteredCards.length})</Text>
+            <View style={[ styles.headingRow, { marginTop: Spacing.md } ]}>
+              <Text style={[ styles.sectionTitle, { color: colors.text } ]}>Your cards ({filteredCards.length})</Text>
+              <Button
+                title="Import / export"
+                onPress={() => setImportModalOpen( true )}
+                variant="ghost"
+                size="sm"
+                icon={<Ionicons name="swap-vertical-outline" size={18} color={colors.accent} />}
+              />
+            </View>
           )}
           {filteredCards.map( ( card ) => (
             <Card key={`manage-${ card.id }`} variant="outlined" style={styles.itemCard}>
@@ -1654,7 +1679,7 @@ export function LearnHub( {
                     backgroundColor={colors.accentLight}
                   />
                 </View>
-                <ProgressBar progress={syllabusRatio} height={6} />
+                <AnimatedProgressFill progress={syllabusRatio} height={7} />
                 <Text style={[ styles.caption, { color: colors.textSecondary, marginTop: Spacing.xs } ]}>
                   Syllabus completion reflects checked topics, not predicted score.
                 </Text>
@@ -1662,7 +1687,8 @@ export function LearnHub( {
                   <TouchableOpacity
                     key={topic.id}
                     onPress={() => void runStudyAction( 'Update topic', () => learningRepository.toggleExamTopic( userId, topic.id, !topic.is_completed ) )}
-                    style={styles.topicRow}
+                    accessibilityRole="checkbox" accessibilityState={{checked:!!topic.is_completed}}
+                    style={[styles.topicRow, {borderLeftWidth:3,borderColor:topic.is_completed ? colors.success : colors.border, paddingLeft:12, minHeight:44}]}
                   >
                     <Text style={{ color: topic.is_completed ? colors.textTertiary : colors.text }}>
                       {topic.is_completed ? '✓' : '○'} {topic.title}
@@ -1767,7 +1793,7 @@ export function LearnHub( {
               {filteredNotes.length === 0 ? (
                 <EmptyState icon="✍️" title="Capture what you learn" description="Record reflections, tough concepts, mood, and tomorrow's priorities." actionLabel="Write note" onAction={() => router.push( '/journal/editor' as never )} />
               ) : filteredNotes.map( ( note ) => (
-                <Card key={note.id} variant="outlined" style={styles.itemCard}>
+                <Card key={note.id} variant="outlined" style={[styles.itemCard, {borderLeftWidth:4,borderLeftColor:colors.accent}]}>
                   <TouchableOpacity
                     onPress={() => router.push( `/journal/editor?id=${ note.id }` as never )}
                   >
@@ -2241,6 +2267,16 @@ const styles = StyleSheet.create( {
     marginBottom: Spacing.sm,
   },
   sectionTitle: { fontSize: Typography.fontSize.lg, fontWeight: '700', marginBottom: Spacing.xs },
+  reviewHero: { borderWidth: 1, borderRadius: BorderRadius.lg, padding: Spacing.md, marginBottom: Spacing.sm },
+  reviewHeroTop: { flexDirection: 'row', alignItems: 'flex-start', gap: Spacing.md },
+  reviewEyebrow: { fontSize: Typography.fontSize.xs, fontWeight: '700' },
+  reviewCountRow: { flexDirection: 'row', alignItems: 'baseline', gap: Spacing.xs, marginTop: Spacing.xs },
+  reviewCount: { fontSize: Typography.fontSize[ '2xl' ], fontWeight: '700' },
+  reviewDueLabel: { fontSize: Typography.fontSize.base, fontWeight: '600' },
+  reviewIconWrap: { width: 48, height: 48, borderRadius: BorderRadius.md, alignItems: 'center', justifyContent: 'center' },
+  reviewMetrics: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: Spacing.md, borderTopWidth: StyleSheet.hairlineWidth, paddingTop: Spacing.sm },
+  reviewMetric: { fontSize: Typography.fontSize.xs, fontWeight: '600' },
+  reviewAction: { flexGrow: 1 },
   body: { fontSize: Typography.fontSize.sm, lineHeight: 20, marginBottom: Spacing.sm },
   caption: { fontSize: Typography.fontSize.xs, marginTop: Spacing.xs },
   inputFieldLabel: {

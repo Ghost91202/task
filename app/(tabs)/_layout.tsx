@@ -1,158 +1,237 @@
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import React, { useEffect } from 'react';
-import { View, StyleSheet, Platform, useWindowDimensions } from 'react-native';
-import { Tabs } from 'expo-router';
+import {
+  Animated,
+  Platform,
+  StyleSheet,
+  TouchableOpacity,
+  View,
+  useWindowDimensions,
+} from 'react-native';
+import { TopTabs, type MaterialTopTabBarProps } from 'expo-router/js-top-tabs';
 import { Ionicons } from '@expo/vector-icons';
 import { AppText as Text } from '../../components/ui/AppText';
 import { useAuthStore } from '../../stores/authStore';
 import { useMessagingStore } from '../../stores/messagingStore';
 import { useSettingsStore } from '../../stores/settingsStore';
+import { useTimerStore } from '../../stores/timerStore';
 import { MiniFocusTimer } from '../../components/timer/MiniFocusTimer';
+import { AGE_PROFILES } from '../../theme/ageProfiles';
 import { BorderRadius } from '../../theme/spacing';
 
-export default function TabLayout() {
+const TAB_ICONS: Record<string, { active: keyof typeof Ionicons.glyphMap; inactive: keyof typeof Ionicons.glyphMap; label: string }> = {
+  index: { active: 'home', inactive: 'home-outline', label: 'Home' },
+  timer: { active: 'timer', inactive: 'timer-outline', label: 'Focus' },
+  tasks: { active: 'checkbox', inactive: 'checkbox-outline', label: 'Tasks' },
+  subjects: { active: 'book', inactive: 'book-outline', label: 'Learn' },
+  community: { active: 'people', inactive: 'people-outline', label: 'Community' },
+};
+
+function AnimatedTabBar({ state, descriptors, emitter, navigateToTab, position }: MaterialTopTabBarProps) {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const { colors } = useSettingsStore();
-  const { user, isGuest } = useAuthStore();
-  const totalUnreadMessages = useMessagingStore( ( s ) => s.totalUnreadMessages );
-  const loadInbox = useMessagingStore( ( s ) => s.loadInbox );
-  const bottomPad = Math.max( insets.bottom, 8 );
+  const totalUnreadMessages = useMessagingStore((s) => s.totalUnreadMessages);
+  const timerStatus = useTimerStore((s) => s.status);
 
-  useEffect( () => {
-    if ( !isGuest && user?.id ) {
-      void loadInbox( user.id, 'all', undefined, false );
-    }
-  }, [ isGuest, loadInbox, user?.id ] );
+  const tabCount = Math.max(1, state.routes.length);
+  const tabWidth = width / tabCount;
+  const pillWidth = Math.min(54, Math.max(40, tabWidth - 18));
+  const pillX = position.interpolate({
+    inputRange: state.routes.map((_, index) => index),
+    outputRange: state.routes.map((_, index) => index * tabWidth + (tabWidth - pillWidth) / 2),
+    extrapolate: 'clamp',
+  });
 
-  const tabHeight = Platform.OS === 'web' ? 76 : 68 + bottomPad;
-  const labelFontSize = width < 360 ? 9 : 10;
+  const isFocusSessionActive =
+    timerStatus === 'running' || timerStatus === 'paused' || timerStatus === 'break';
+
+  const bottomPad = Math.max(insets.bottom, 8);
+  const tabHeight = Platform.OS === 'web' ? 74 : 66 + bottomPad;
+  const labelFontSize = width < 360 ? 9.5 : 10.5;
 
   return (
-    <View style={{ flex: 1 }}>
-      <Tabs
-        backBehavior="history"
-        screenOptions={{
-          headerShown: false,
-          tabBarStyle: {
-            backgroundColor: colors.tabBar,
-            borderTopColor: colors.tabBarBorder,
-            borderTopWidth: 1,
-            height: tabHeight,
-          paddingBottom: Platform.OS === 'web' ? 12 : bottomPad,
-          paddingTop: 6,
-          elevation: 8,
-          shadowColor: colors.shadow,
-          shadowOffset: { width: 0, height: -2 },
-          shadowOpacity: 0.08,
-          shadowRadius: 8,
+    <View
+      style={[
+        styles.bar,
+        {
+          height: tabHeight,
+          paddingBottom: Platform.OS === 'web' ? 10 : bottomPad,
+          backgroundColor: colors.tabBar,
+          borderTopColor: colors.tabBarBorder,
         },
-        tabBarActiveTintColor: colors.accent,
-        tabBarInactiveTintColor: colors.textTertiary,
-        tabBarLabelPosition: 'below-icon',
-        tabBarAllowFontScaling: false,
-        tabBarLabelStyle: {
-          fontSize: labelFontSize,
-          lineHeight: 13,
-          fontWeight: '600',
-          marginTop: 2,
-          marginBottom: 0,
-        },
-        tabBarItemStyle: {
-          paddingVertical: 2,
-          paddingHorizontal: 0,
-          minHeight: 56,
-          justifyContent: 'center',
-        },
-        tabBarHideOnKeyboard: true,
-      }}
+      ]}
     >
-      <Tabs.Screen
-        name="index"
-        options={{
-          title: 'Home',
-          tabBarAccessibilityLabel: 'Home dashboard',
-          tabBarIcon: ( { color, focused } ) => (
-            <View style={[ styles.iconWrapper, focused && { backgroundColor: colors.tabBarActivePill } ]}>
-              <Ionicons name={focused ? 'home' : 'home-outline'} size={20} color={color as string} />
-            </View>
-          ),
-        }}
-      />
-      <Tabs.Screen
-        name="timer"
-        options={{
-          title: 'Focus',
-          tabBarAccessibilityLabel: 'Focus timer',
-          tabBarIcon: ( { color, focused } ) => (
-            <View style={[ styles.iconWrapper, focused && { backgroundColor: colors.tabBarActivePill } ]}>
-              <Ionicons name={focused ? 'timer' : 'timer-outline'} size={20} color={color as string} />
-            </View>
-          ),
-        }}
-      />
-      <Tabs.Screen
-        name="subjects"
-        options={{
-          title: 'Learn',
-          tabBarAccessibilityLabel: 'Learning center',
-          tabBarIcon: ( { color, focused } ) => (
-            <View style={[ styles.iconWrapper, focused && { backgroundColor: colors.tabBarActivePill } ]}>
-              <Ionicons name={focused ? 'book' : 'book-outline'} size={20} color={color as string} />
-            </View>
-          ),
-        }}
-      />
-      <Tabs.Screen
-        name="community"
-        options={{
-          title: 'Community',
-          tabBarAccessibilityLabel: 'Community and study rooms',
-          tabBarIcon: ( { color, focused } ) => (
-            <View style={[ styles.iconWrapper, focused && { backgroundColor: colors.tabBarActivePill } ]}>
-              <Ionicons name={focused ? 'people' : 'people-outline'} size={20} color={color as string} />
-              {totalUnreadMessages > 0 && (
-                <View style={[ styles.tabBadge, { backgroundColor: colors.danger } ]}>
+      {state.routes.length > 0 && (
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.slidingPill,
+            {
+              width: pillWidth,
+              backgroundColor: colors.tabBarActivePill,
+            },
+            { transform: [{ translateX: pillX }] },
+          ]}
+        />
+      )}
+
+      {state.routes.map((route) => {
+        const { options } = descriptors[route.key];
+        const isFocused = state.routes[state.index]?.key === route.key;
+        const meta = TAB_ICONS[route.name] ?? {
+          active: 'ellipse',
+          inactive: 'ellipse-outline',
+          label: options.title || route.name,
+        };
+
+        const onPress = () => {
+          const event = emitter.emit({
+            type: 'tabPress',
+            target: route.key,
+            canPreventDefault: true,
+          });
+          if (!isFocused && !event.defaultPrevented) {
+            navigateToTab(route.key);
+          }
+        };
+
+        return (
+          <TouchableOpacity
+            key={route.key}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: isFocused }}
+            accessibilityLabel={options.tabBarAccessibilityLabel || meta.label}
+            onPress={onPress}
+            style={styles.tabItem}
+          >
+            <View style={styles.iconBox}>
+              <Ionicons
+                name={isFocused ? meta.active : meta.inactive}
+                size={21}
+                color={isFocused ? colors.accent : colors.textTertiary}
+              />
+              {route.name === 'timer' && isFocusSessionActive && (
+                <View
+                  style={{
+                    position: 'absolute',
+                    top: 2,
+                    right: 8,
+                    width: 8,
+                    height: 8,
+                    borderRadius: 4,
+                    backgroundColor: colors.success,
+                  }}
+                />
+              )}
+              {route.name === 'community' && totalUnreadMessages > 0 && (
+                <View style={[styles.tabBadge, { backgroundColor: colors.danger }]}>
                   <Text style={styles.tabBadgeText}>
                     {totalUnreadMessages > 99 ? '99+' : totalUnreadMessages}
                   </Text>
                 </View>
               )}
             </View>
-          ),
-        }}
-      />
-      <Tabs.Screen
-        name="profile"
-        options={{
-          title: 'Profile',
-          tabBarAccessibilityLabel: 'Profile and account',
-          tabBarIcon: ( { color, focused } ) => (
-            <View style={[ styles.iconWrapper, focused && { backgroundColor: colors.tabBarActivePill } ]}>
-              <Ionicons name={focused ? 'person' : 'person-outline'} size={20} color={color as string} />
-            </View>
-          ),
-        }}
-      />
-      </Tabs>
-      <MiniFocusTimer bottomOffset={tabHeight + 8} />
+            <Text
+              numberOfLines={1}
+              style={[
+                styles.tabLabel,
+                {
+                  fontSize: labelFontSize,
+                  color: isFocused ? colors.accent : colors.textTertiary,
+                  fontWeight: isFocused ? '700' : '500',
+                },
+              ]}
+            >
+              {meta.label}
+            </Text>
+          </TouchableOpacity>
+        );
+      })}
     </View>
   );
 }
 
-const styles = StyleSheet.create( {
-  iconWrapper: {
-    width: 44,
-    height: 24,
+export default function TabLayout() {
+  const { user, isGuest } = useAuthStore();
+  const { colors, reducedMotion, systemReducedMotion, ageProfile } = useSettingsStore();
+  const loadInbox = useMessagingStore((s) => s.loadInbox);
+  const skipMotion = reducedMotion || systemReducedMotion;
+  const agePolicy = AGE_PROFILES[ageProfile] || AGE_PROFILES.adult;
+
+  useEffect(() => {
+    if (!isGuest && user?.id) {
+      void loadInbox(user.id, 'all', undefined, false);
+    }
+  }, [isGuest, loadInbox, user?.id]);
+
+  return (
+    <View style={{ flex: 1, backgroundColor: colors.background }}>
+      <TopTabs
+        backBehavior="history"
+        tabBarPosition="bottom"
+        tabBar={(props) => <View><MiniFocusTimer /><AnimatedTabBar {...props} /></View>}
+        screenOptions={{
+          animationEnabled: !skipMotion,
+          swipeEnabled: !skipMotion,
+          lazy: true,
+          sceneStyle: { backgroundColor: colors.background },
+        }}
+      >
+        <TopTabs.Screen name="index" options={{ title: 'Home', tabBarAccessibilityLabel: 'Home dashboard' }} />
+        <TopTabs.Screen name="timer" options={{ title: 'Focus', tabBarAccessibilityLabel: 'Focus timer' }} />
+        <TopTabs.Screen name="tasks" options={{ swipeEnabled: false, title: 'Tasks', tabBarAccessibilityLabel: 'Tasks and timeline' }} />
+        <TopTabs.Screen name="subjects" options={{ title: 'Learn', tabBarAccessibilityLabel: 'Learning center' }} />
+        <TopTabs.Screen
+          name="community"
+          options={{
+            swipeEnabled: false,
+            title: 'Community',
+            tabBarAccessibilityLabel: 'Community and study rooms',
+            hidden: !agePolicy.communityEnabled,
+          }}
+        />
+      </TopTabs>
+
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  bar: {
+    flexDirection: 'row',
+    borderTopWidth: 1,
+    paddingTop: 7,
+    position: 'relative',
+  },
+  slidingPill: {
+    position: 'absolute',
+    top: 7,
+    left: 0,
+    height: 30,
     borderRadius: BorderRadius.full,
+  },
+  tabItem: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 48,
+    gap: 2,
+  },
+  iconBox: {
+    width: 48,
+    height: 30,
     alignItems: 'center',
     justifyContent: 'center',
     position: 'relative',
   },
+  tabLabel: {
+    lineHeight: 13,
+  },
   tabBadge: {
     position: 'absolute',
-    top: -3,
-    right: 2,
+    top: 0,
+    right: 4,
     minWidth: 16,
     height: 16,
     borderRadius: 8,
@@ -165,4 +244,4 @@ const styles = StyleSheet.create( {
     fontSize: 9,
     fontWeight: '800',
   },
-} );
+});

@@ -32,6 +32,9 @@ function sanitizeImageUrl( url?: string | null ): string | null {
   }
 }
 
+const POST_COLUMNS =
+  'id,user_id,group_id,post_type,visibility,title,content,media_url,metadata,likes_count,comments_count,is_hidden,created_at,updated_at';
+
 export const communityRepository = {
   async getFeed( params: {
     userId: string;
@@ -72,7 +75,7 @@ export const communityRepository = {
 
     let query = supabase
       .from( 'posts' )
-      .select( '*' )
+      .select( POST_COLUMNS )
       .eq( 'is_hidden', false )
       .order( 'created_at', { ascending: false } )
       .order( 'id', { ascending: true } )

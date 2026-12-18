@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>7ask · Screen review</title>
+<style>
+*{box-sizing:border-box}
+body{margin:auto;max-width:930px;background:#f4f3fa;color:#20212b;font:16px/1.5 system-ui;padding:28px 18px}
+h1{font-size:clamp(26px,5vw,44px);line-height:1.1;letter-spacing:-.05em;margin:10px 0}
+small{font-weight:700;color:#5841bb;letter-spacing:.1em}
+p{max-width:72ch;color:#545367}
+nav{display:flex;flex-wrap:wrap;gap:8px;margin:24px 0}
+button{padding:12px 16px;cursor:pointer;border-radius:16px;border:1px solid #d4d0e8;background:#fff;color:#363248;font:600 14px system-ui}
+button[aria-pressed=true]{color:white;background:#5d46c4;border-color:#5d46c4}
+section{display:grid;grid-template-columns:1fr 1fr;gap:clamp(10px,4vw,40px)}
+figure{margin:0}
+figcaption{font-weight:600;margin-bottom:12px}
+img{width:100%;height:auto;border-radius:16px;box-shadow:0 8px 30px #29104712}
+</style>
+<small>7ASK  /  DECEMBER 2026</small>
+<h1>Screen review</h1>
+<p>Guest sessions in Chrome at 412 × 900. Select a screen to compare it with revision 14e51b3. Open either image for its full resolution.</p>
+<p><a href="after/guest-walkthrough.webm">Watch the guest walkthrough</a></p>
+<nav aria-label="Screens"></nav>
+<p id="caption" aria-live="polite"></p>
+<section>
+<figure><figcaption>Before</figcaption><a><img alt="Before"></a></figure>
+<figure><figcaption>After</figcaption><a><img alt="After"></a></figure>
+</section>
+<p><a href="after/AndroidFocus.png">Final Android Focus layout</a> · <a href="after/AndroidWidgets.png">Launcher widgets</a> · <a href="after/AndroidDiscovery.png">Shield discovery</a></p>
+<p>The browser run preceded the final compact timer adjustment. The baseline browser could not load the SQLite worker. Compare the interface only. The two captures do not establish identical database state.</p>
+<script>
+const pages={
+Home:'The companion shares a desk with the daily plant. Focus time adds books and completed tasks grow leaves.',
+Focus:'Tap the landscape to select an environment. The timer and navigation stay usable in the standard view.',
+Tasks:'Planner was the previous task entry point. The new Tasks tab groups open work and completed items.',
+Learn:'The revision action and a two-column subject grid put study tools in reach.',
+Community:'The guest view shows For You, Following and Groups. Voting and authenticated posts require accounts.',
+Profile:'Profile now opens from the Home avatar and returns through the navigation stack.',
+Chat:'This comparison shows the guest Messages screen. Private conversations were unavailable.',
+Settings:'The current experience mode is visible before opening its selector.'
+};
+const nav=document.querySelector('nav');
+function show(name){
+ if(!Object.hasOwn(pages,name))name='Home';
+ for(const b of nav.children)b.setAttribute('aria-pressed',String(b.textContent===name));
+ document.querySelector('#caption').textContent=pages[name];
+ document.querySelectorAll('img').forEach((img,i)=>{
+ const folder=i?'after':'before';
+ img.src=folder+'/'+name+'.png';img.alt=name+' '+folder;img.parentNode.href=img.src;
+ });
+}
+for(const name of Object.keys(pages)){
+ const b=document.createElement('button');b.textContent=name;b.onclick=()=>{location.hash=name};nav.append(b)
+}
+window.onhashchange=()=>show(location.hash.slice(1));window.onhashchange()
+</script>
+</html>

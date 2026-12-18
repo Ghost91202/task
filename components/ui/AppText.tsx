@@ -20,7 +20,7 @@ export function AppText( { style, tabularNums, ...props }: AppTextProps ) {
 
   return (
     <Text
-      maxFontSizeMultiplier={1.45}
+      maxFontSizeMultiplier={2.0}
       {...props}
       style={[ style, scaledStyle, tabularStyle ]}
     />

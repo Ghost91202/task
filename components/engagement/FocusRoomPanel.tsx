@@ -23,6 +23,7 @@ import { useSettingsStore } from '../../stores/settingsStore';
 import { isUuid } from '../../utils/idUtils';
 import { invalidateCachePrefix } from '../../utils/queryCache';
 import { normalizeCountryName } from '../../utils/worldGlobeMath';
+import { STUDY_BUDDY_BOTS, getBotDeskSubtitle } from '../../utils/studyBuddyBots';
 import type { RoomRealtimeStatus } from '../../services/supabase/roomRealtimeManager';
 import { roomRealtimeManager } from '../../services/supabase/roomRealtimeManagerInstance';
 import { Alert } from '../../utils/appAlert';
@@ -195,12 +196,13 @@ export function FocusRoomPanel( { userId }: FocusRoomPanelProps ) {
     }
     setLoading( true );
     try {
+      // Single merged query (eliminated duplicate focus_room_members RTT found in Phase 0 audit)
       const { data: memberships, error: memErr } = await supabase
         .from( 'focus_room_members' )
-        .select( 'room_id' )
+        .select( 'room_id,last_read_chat_at' )
         .eq( 'user_id', userId );
       if ( memErr ) throw memErr;
-      const ownMem = ( memberships ?? [] ) as { room_id: string }[];
+      const ownMem = ( memberships ?? [] ) as { room_id: string; last_read_chat_at?: string | null }[];
       if ( ownMem.length === 0 ) {
         setMyRooms( [] );
         setError( null );
@@ -209,15 +211,9 @@ export function FocusRoomPanel( { userId }: FocusRoomPanelProps ) {
 
       const roomIds = ownMem.map( ( m ) => m.room_id );
       const lastReadMap = new Map<string, string | null>();
-      try {
-        const { data: readRows } = await supabase
-          .from( 'focus_room_members' )
-          .select( 'room_id,last_read_chat_at' )
-          .eq( 'user_id', userId );
-        for ( const rr of ( readRows ?? [] ) as { room_id: string; last_read_chat_at?: string | null }[] ) {
-          lastReadMap.set( rr.room_id, rr.last_read_chat_at ?? null );
-        }
-      } catch { }
+      for ( const rr of ownMem ) {
+        lastReadMap.set( rr.room_id, rr.last_read_chat_at ?? null );
+      }
       const [ { data: roomRows, error: roomErr }, { data: allMembers } ] = await Promise.all( [
         supabase
           .from( 'focus_rooms' )
@@ -643,13 +639,54 @@ export function FocusRoomPanel( { userId }: FocusRoomPanelProps ) {
           </View>
 
           {liveOrOpenRooms.length === 0 ? (
-            <EmptyState
-              icon="🌿"
-              title="No active rooms yet"
-              description="Create a room or join with an invite code to study alongside peers."
-              actionLabel="Create room"
-              onAction={() => router.push( '/rooms/create' as never )}
-            />
+            <View style={styles.sectionStack}>
+              <Card variant="outlined" style={{ gap: Spacing.sm }}>
+                <View style={styles.sectionHeaderRow}>
+                  <Text style={[ styles.sectionLabel, { color: colors.text } ]}>Silent co-study desks</Text>
+                  <Badge label="Bot companions" />
+                </View>
+                <Text style={[ styles.roomMeta, { color: colors.textSecondary } ]}>
+                  No live peer rooms right now. Study quietly alongside clearly labeled Bot desks, or start your own room.
+                </Text>
+                {STUDY_BUDDY_BOTS.map( ( bot ) => (
+                  <View
+                    key={bot.id}
+                    style={[ styles.friendRow, { backgroundColor: colors.surfaceSecondary, borderColor: colors.borderSubtle } ]}
+                  >
+                    <View
+                      style={[
+                        styles.friendDot,
+                        { width: 32, height: 32, borderRadius: 16, backgroundColor: bot.color, alignItems: 'center', justifyContent: 'center' },
+                      ]}
+                    >
+                      <Text style={{ fontSize: 15 }}>{bot.badgeGlyph}</Text>
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        <Text style={[ styles.roomTitle, { color: colors.text } ]}>{bot.name}</Text>
+                        <View style={{ paddingHorizontal: 6, paddingVertical: 1, borderRadius: 6, borderWidth: 1, borderColor: colors.border }}>
+                          <Text style={{ fontSize: 10, fontWeight: '700', color: colors.textSecondary }}>Bot</Text>
+                        </View>
+                      </View>
+                      <Text style={[ styles.roomMeta, { color: colors.textSecondary } ]}>
+                        {getBotDeskSubtitle( bot, new Date().getHours() )}
+                      </Text>
+                    </View>
+                    <Button
+                      title="Study"
+                      size="sm"
+                      variant="outline"
+                      onPress={() => router.push( { pathname: '/(tabs)/timer', params: { view: 'timer' } } )}
+                    />
+                  </View>
+                ) )}
+                <Button
+                  title="+ Create a live room"
+                  size="sm"
+                  onPress={() => router.push( '/rooms/create' as never )}
+                />
+              </Card>
+            </View>
           ) : (
             liveOrOpenRooms.map( renderDiscoverCard )
           )}

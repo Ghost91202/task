@@ -85,7 +85,7 @@ export const BlockedFeedbackModal: React.FC<BlockedFeedbackModalProps> = ( {
               size="sm"
             />
             <Button
-              title="End active Focus / Detox"
+              title="Pause Distraction Shield"
               onPress={onEmergencyExit}
               variant="ghost"
               size="sm"

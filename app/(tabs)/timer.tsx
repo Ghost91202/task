@@ -12,21 +12,27 @@ import {
   TextInput,
   Modal,
   Switch,
+  useWindowDimensions,
   Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useShallow } from 'zustand/react/shallow';
+import { useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '../../stores/authStore';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { useSubjectStore } from '../../stores/subjectStore';
 import { useTimerStore } from '../../stores/timerStore';
 import { CircularTimer } from '../../components/timer/CircularTimer';
+import { CompanionAvatar } from '../../components/avatar/CompanionAvatar';
+import { useAvatarStore } from '../../stores/avatarStore';
 import { ReflectionModal } from '../../components/timer/ReflectionModal';
+import { FocusScene, scenes } from '../../components/timer/FocusScene';
 import { ZenModeOverlay, type ZenThemeId } from '../../components/timer/ZenModeOverlay';
 import { FocusRoomPanel } from '../../components/engagement/FocusRoomPanel';
 import { WellbeingCenterPanel } from '../../components/wellbeing/WellbeingCenterPanel';
 import { BottomSheet } from '../../components/ui/BottomSheet';
+import { SubjectSelectorSheet } from '../../components/ui/SubjectSelectorSheet';
 import { Card } from '../../components/ui/Card';
 import { Chip } from '../../components/ui/Chip';
 import { ListRow } from '../../components/ui/ListRow';
@@ -40,10 +46,7 @@ import type { FocusMode, StudyTask } from '../../types';
 import { Typography } from '../../theme/typography';
 import { BorderRadius, Spacing, TouchTarget } from '../../theme/spacing';
 import {
-  getPermissionHealth,
   isDigitalWellbeingModuleAvailable,
-  openAccessibilitySettings,
-  setAccessibilityConsent,
 } from '../../modules/digital-wellbeing';
 import { isSupabaseConfigured, supabase } from '../../services/supabase/client';
 import { isUuid } from '../../utils/idUtils';
@@ -53,6 +56,9 @@ type FocusTabView = 'timer' | 'wellbeing' | 'rooms';
 export default function FocusTimerScreen() {
   const { view } = useLocalSearchParams<{ view?: string }>();
   const router = useRouter();
+  const focused = useIsFocused();
+  const {height} = useWindowDimensions();
+  const compact = height < 850;
   const activeView: FocusTabView = view === 'rooms' ? 'rooms' : view === 'wellbeing' ? 'wellbeing' : 'timer';
   const { user } = useAuthStore();
   const {
@@ -72,7 +78,12 @@ export default function FocusTimerScreen() {
     setSoundVolume,
     previewSound,
     toggleAudioPlayback,
+    avatarId,
+    avatarEnabled,
+    experienceMode,
   } = useSettingsStore();
+  const avatarState = useAvatarStore( ( s ) => s.state );
+  const avatarMessage = useAvatarStore( ( s ) => s.message );
   const { subjects } = useSubjectStore();
   const {
     status,
@@ -106,7 +117,9 @@ export default function FocusTimerScreen() {
     skipBreak,
     dismissReflectionModal,
     submitReflection,
-  } = useTimerStore();
+  } = useTimerStore(useShallow(state => focused ? state : {
+    ...state, remainingSeconds: 0, elapsedSeconds: 0,
+  }));
 
   const [ modeSheetVisible, setModeSheetVisible ] = useState( false );
   const [ settingsSheetVisible, setSettingsSheetVisible ] = useState( false );
@@ -119,7 +132,11 @@ export default function FocusTimerScreen() {
   const [ customDurationModalVisible, setCustomDurationModalVisible ] = useState( false );
   const [ customInput, setCustomInput ] = useState( '45' );
   const [ zenVisible, setZenVisible ] = useState( false );
-  const [ zenTheme, setZenTheme ] = useState<ZenThemeId>( 'midnight' );
+  const [ zenTheme, setZenTheme ] = useState<ZenThemeId>( experienceMode === 'minimal' || experienceMode === 'professional' ? 'minimal' : experienceMode === 'comfort' ? 'library' : 'forest' );
+  const [still, setStill] = useState(false);
+  useEffect(() => useTimerStore.subscribe((current, previous) => {
+    if (current.status === 'idle' && previous.status !== 'idle') setZenVisible(false);
+  }), []);
   const [ completedTaskMarked, setCompletedTaskMarked ] = useState( false );
   const [ recommendationText, setRecommendationText ] = useState<string | null>( null );
   const [ recommendationSpec, setRecommendationSpec ] = useState<{ mode: FocusMode; subjectId: string | null } | null>( null );
@@ -130,40 +147,6 @@ export default function FocusTimerScreen() {
   const selectedTask = studyTasks.find( ( task ) => task.id === selectedTaskId );
   const isFullscreenImmersive = timerAppearance === 'fullscreen' && ( status === 'running' || status === 'break' );
 
-  const handleStrictFocusToggle = async ( enabled: boolean ) => {
-    if ( !enabled ) {
-      await setStrictFocusEnabled( false );
-      return;
-    }
-
-    if ( Platform.OS === 'android' ) {
-      try {
-        const health = await getPermissionHealth();
-        if ( !health.accessibilityEnabled ) {
-          Alert.alert(
-            'Accessibility access required',
-            'To block selected apps during focus, enable 7ask under Accessibility settings. If Android restricts this sideloaded app, open 7ask App info, allow restricted settings, then enable the service.',
-            [
-              { text: 'Not now', style: 'cancel' },
-              {
-                text: 'Open settings',
-                onPress: () => {
-                  setAccessibilityConsent( true );
-                  openAccessibilitySettings();
-                },
-              },
-            ]
-          );
-          return;
-        }
-      } catch {
-        Alert.alert( 'Could not check permissions', 'Open Digital Wellbeing in Settings and refresh the permission status.' );
-        return;
-      }
-    }
-
-    await setStrictFocusEnabled( true );
-  };
   const isStopwatch = mode === 'stopwatch' && !isBreak;
 
   useEffect( () => {
@@ -262,6 +245,7 @@ export default function FocusTimerScreen() {
 
   const handleEndEarlyPrompt = () => {
     if ( isStopwatch ) {
+      setZenVisible(false);
       void endSessionEarly( userId );
       return;
     }
@@ -273,7 +257,7 @@ export default function FocusTimerScreen() {
         {
           text: 'End Session',
           style: 'destructive',
-          onPress: () => void endSessionEarly( userId ),
+          onPress: () => { setZenVisible(false); void endSessionEarly( userId ); },
         },
       ]
     );
@@ -330,6 +314,11 @@ export default function FocusTimerScreen() {
                   router.setParams( { view: next } );
                 }}
               />
+              {activeView !== 'timer' && <Text style={{ color: colors.textSecondary, fontSize: Typography.fontSize.xs, textAlign: 'center', marginTop: 6 }}>
+                {activeView === 'rooms'
+                    ? 'Study quietly alongside friends or labeled Bot co-study desks.'
+                    : 'Choose distraction limits, schedules and breaks.'}
+              </Text>}
             </View>
           </>
         )}
@@ -340,7 +329,7 @@ export default function FocusTimerScreen() {
               <View style={styles.modeStatusRow}>
                 <View style={[ styles.statusPill, { backgroundColor: colors.accentLight } ]}>
                   <Text style={[ styles.statusPillText, { color: colors.accent } ]}>
-                    {strictFocusEnabled ? 'Strict protection' : 'Offline ready'}
+                    {strictFocusEnabled ? 'Profile selected' : 'Offline ready'}
                   </Text>
                 </View>
                 <TouchableOpacity
@@ -356,23 +345,12 @@ export default function FocusTimerScreen() {
               </View>
             )}
 
-            {status === 'idle' && recommendationText && recommendationSpec && (
-              <TouchableOpacity
-                onPress={() => {
-                  selectMode( recommendationSpec.mode );
-                  if ( recommendationSpec.subjectId ) selectSubject( recommendationSpec.subjectId );
-                }}
-                accessibilityRole="button"
-                style={[ styles.recommendPill, { backgroundColor: colors.surface, borderColor: colors.borderSubtle } ]}
-              >
-                <Ionicons name="sparkles-outline" size={14} color={colors.accent} />
-                <Text style={{ color: colors.textSecondary, fontSize: Typography.fontSize.xs, flex: 1 }} numberOfLines={2}>
-                  {recommendationText}
-                </Text>
-                <Text style={{ color: colors.accent, fontSize: Typography.fontSize.xs, fontWeight: '700' }}>Apply</Text>
-              </TouchableOpacity>
-            )}
-
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel="Choose focus environment" onPress={() => setZenVisible(true)} style={{width:'100%',marginBottom:8}}>
+              <FocusScene scene={zenTheme} height={zenTheme === 'minimal' ? 46 : compact ? 68 : 94} still={still || zenVisible || status === 'paused'} progress={isStopwatch ? elapsedSeconds / (elapsedSeconds + 1500) : durationSeconds > 0 ? 1 - remainingSeconds/durationSeconds : 0}/>
+              <View style={{position:'absolute',left:10,bottom:8,borderRadius:14,backgroundColor:'#0b1029cc',paddingHorizontal:12,paddingVertical:6}}>
+                <Text style={{color:'#fff',fontWeight:'600'}}>{scenes[zenTheme][0]}  ›</Text>
+              </View>
+            </TouchableOpacity>
             <CircularTimer
               remainingSeconds={remainingSeconds}
               totalDurationSeconds={durationSeconds}
@@ -385,7 +363,7 @@ export default function FocusTimerScreen() {
             />
 
             {/* Primary Centered Play/Pause + Secondary Running Controls */}
-            <View style={styles.controlsRow}>
+            {!isBreak && <View style={styles.controlsRow}>
               {status !== 'idle' && (
                 <TouchableOpacity
                   onPress={() => void resetTimer()}
@@ -424,12 +402,12 @@ export default function FocusTimerScreen() {
                   <Ionicons name={isStopwatch ? 'checkmark' : 'stop'} size={20} color={colors.danger} />
                 </TouchableOpacity>
               )}
-            </View>
+            </View>}
             <Text style={[ styles.playHint, { color: colors.textSecondary } ]}>
               {status === 'running'
-                ? 'Pause session'
+                ? 'Pause or tap stop to end session'
                 : status === 'paused'
-                  ? 'Resume session'
+                  ? 'Resume or tap stop to end session'
                   : isBreak
                     ? 'On break'
                     : 'Begin session'}
@@ -444,8 +422,52 @@ export default function FocusTimerScreen() {
 
             {isBreak && (
               <View style={{ marginTop: Spacing.md, width: '100%' }}>
-                <Button title="Skip Break & Focus" onPress={() => void skipBreak()} variant="outline" size="md" />
+                <Button title="End break" onPress={() => void skipBreak()} variant="outline" size="md" />
               </View>
+            )}
+
+            {avatarEnabled && experienceMode !== 'minimal' && !isFullscreenImmersive && (
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: Spacing.sm,
+                  paddingHorizontal: Spacing.md,
+                  paddingVertical: Spacing.xs + 2,
+                  borderRadius: BorderRadius.full,
+                  backgroundColor: colors.surface,
+                  borderWidth: 1,
+                  borderColor: colors.borderSubtle,
+                  marginTop: Spacing.xs,
+                  marginBottom: Spacing.sm,
+                }}
+              >
+                <CompanionAvatar
+                  personaId={avatarId}
+                  state={isBreak ? 'break_time' : status === 'running' ? 'studying' : avatarState}
+                  size={28}
+                />
+                <Text style={{ color: colors.textSecondary, fontSize: Typography.fontSize.xs, fontWeight: '600' }}>
+                  {isBreak ? 'Take a calm break' : status === 'running' ? 'Quietly focusing with you' : avatarMessage}
+                </Text>
+              </View>
+            )}
+
+            {status === 'idle' && recommendationText && recommendationSpec && (
+              <TouchableOpacity
+                onPress={() => {
+                  selectMode( recommendationSpec.mode );
+                  if ( recommendationSpec.subjectId ) selectSubject( recommendationSpec.subjectId );
+                }}
+                accessibilityRole="button"
+                style={[ styles.recommendPill, { backgroundColor: colors.surface, borderColor: colors.borderSubtle } ]}
+              >
+                <Ionicons name="sparkles-outline" size={14} color={colors.accent} />
+                <Text style={{ color: colors.textSecondary, fontSize: Typography.fontSize.xs, flex: 1 }} numberOfLines={2}>
+                  {recommendationText}
+                </Text>
+                <Text style={{ color: colors.accent, fontSize: Typography.fontSize.xs, fontWeight: '700' }}>Apply</Text>
+              </TouchableOpacity>
             )}
 
             {/* Quiet Quick Tool Trio */}
@@ -665,19 +687,19 @@ export default function FocusTimerScreen() {
           {Platform.OS === 'android' && (
             <View style={[ styles.strictFocusRow, { borderColor: colors.border } ]}>
               <View style={{ flex: 1 }}>
-                <Text style={[ styles.strictFocusTitle, { color: colors.text } ]}>Strict protection</Text>
+                <Text style={[ styles.strictFocusTitle, { color: colors.text } ]}>Use focus profile</Text>
                 <Text style={[ styles.strictFocusDescription, { color: colors.textSecondary } ]}>
                   {isDigitalWellbeingModuleAvailable
-                    ? 'Block chosen distracting apps automatically during active focus.'
+                    ? 'Use your current Shield profile during focus. Blocking requires active advanced protection.'
                     : 'Available in Android builds with distraction shield enabled.'}
                 </Text>
               </View>
               <Switch
                 value={strictFocusEnabled}
-                onValueChange={( enabled ) => { void handleStrictFocusToggle( enabled ); }}
+                onValueChange={( enabled ) => { void setStrictFocusEnabled( enabled, userId ); }}
                 disabled={status !== 'idle' || !isDigitalWellbeingModuleAvailable}
                 trackColor={{ false: colors.surfaceSecondary, true: colors.accent }}
-                accessibilityLabel="Strict protection"
+                accessibilityLabel="Use focus profile"
               />
             </View>
           )}
@@ -695,56 +717,15 @@ export default function FocusTimerScreen() {
         </View>
       </BottomSheet>
 
-      {/* Subject Picker Modal */}
-      <Modal
+      {/* Subject Picker Modal — uses shared SubjectSelectorSheet with inline + Create subject */}
+      <SubjectSelectorSheet
         visible={subjectPickerVisible}
-        transparent
-        animationType={reducedMotion || systemReducedMotion ? 'none' : 'fade'}
-        onRequestClose={() => setSubjectPickerVisible( false )}
-      >
-        <TouchableOpacity
-          style={[ styles.modalOverlay, { backgroundColor: colors.overlay } ]}
-          activeOpacity={1}
-          onPress={() => setSubjectPickerVisible( false )}
-        >
-          <View style={[ styles.modalCard, { backgroundColor: colors.surface } ]}>
-            <Text style={[ styles.modalTitle, { color: colors.text } ]}>Select Subject</Text>
-            <ScrollView style={{ maxHeight: 280 }}>
-              <TouchableOpacity
-                onPress={() => {
-                  selectSubject( null );
-                  setSubjectPickerVisible( false );
-                }}
-                style={[ styles.subjectPickerItem, { borderBottomColor: colors.border } ]}
-              >
-                <Text style={{ color: colors.textSecondary }}>None / General Study</Text>
-                {!selectedSubjectId && <Ionicons name="checkmark" size={20} color={colors.accent} />}
-              </TouchableOpacity>
-              {subjects.map( ( sub ) => {
-                const isSelected = selectedSubjectId === sub.id;
-                return (
-                  <TouchableOpacity
-                    key={sub.id}
-                    onPress={() => {
-                      selectSubject( sub.id );
-                      setSubjectPickerVisible( false );
-                    }}
-                    style={[ styles.subjectPickerItem, { borderBottomColor: colors.border } ]}
-                  >
-                    <View style={styles.subjectItemLeft}>
-                      <View style={[ styles.colorDot, { backgroundColor: sub.color } ]} />
-                      <Text style={[ styles.subjectItemName, { color: colors.text } ]}>
-                        {sub.name}
-                      </Text>
-                    </View>
-                    {isSelected && <Ionicons name="checkmark" size={20} color={colors.accent} />}
-                  </TouchableOpacity>
-                );
-              } )}
-            </ScrollView>
-          </View>
-        </TouchableOpacity>
-      </Modal>
+        onClose={() => setSubjectPickerVisible( false )}
+        subjects={subjects}
+        selectedSubjectId={selectedSubjectId}
+        onSelect={( nextId ) => selectSubject( nextId )}
+        userId={userId}
+      />
 
       {/* Task Picker Modal */}
       <Modal
@@ -760,6 +741,29 @@ export default function FocusTimerScreen() {
         >
           <View style={[ styles.modalCard, { backgroundColor: colors.surface } ]}>
             <Text style={[ styles.modalTitle, { color: colors.text } ]}>Choose a study task</Text>
+            <TouchableOpacity
+              onPress={() => {
+                setTaskPickerVisible( false );
+                router.push( '/planner/task-editor' as never );
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Create new task"
+              style={[
+                styles.subjectPickerItem,
+                {
+                  borderBottomColor: colors.border,
+                  backgroundColor: colors.accentLight,
+                  borderRadius: 10,
+                  paddingHorizontal: Spacing.sm,
+                  marginBottom: Spacing.xs,
+                },
+              ]}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: Spacing.xs }}>
+                <Ionicons name="add-circle-outline" size={20} color={colors.accent} />
+                <Text style={{ color: colors.accent, fontWeight: '700' }}>+ Create task</Text>
+              </View>
+            </TouchableOpacity>
             <ScrollView style={{ maxHeight: 360 }} keyboardShouldPersistTaps="handled">
               <TouchableOpacity
                 onPress={() => {
@@ -852,6 +856,8 @@ export default function FocusTimerScreen() {
 
       <ZenModeOverlay
         visible={zenVisible}
+        still={still}
+        toggleStill={() => setStill(value => !value)}
         onExit={() => setZenVisible( false )}
         zenTheme={zenTheme}
         onChangeTheme={setZenTheme}

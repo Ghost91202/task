@@ -137,7 +137,7 @@ export const subjectRepository = {
     try {
       const { data, error } = await supabase
         .from( 'subjects' )
-        .select( '*' )
+        .select( 'id,user_id,name,color,icon,goal_minutes_per_week,total_seconds,created_at,updated_at' )
         .eq( 'user_id', userId )
         .order( 'created_at', { ascending: true } );
 

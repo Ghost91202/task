@@ -13,7 +13,12 @@ export interface MostUsedAppSnapshot extends AppUsageSnapshot {
 export interface InstalledAppInfo {
 	packageName: string;
 	label: string;
-	iconUri?: string | null;
+	category: string;
+	androidCategory: number;
+	eligible: boolean;
+	restricted?: boolean;
+	recommended: boolean;
+	stamp: string;
 }
 
 export interface BlockedFeedbackPayload {
@@ -28,6 +33,12 @@ export interface AndroidPermissionHealth {
 	accessibilityEnabled: boolean;
 	accessibilityConnected: boolean;
 	accessibilityConsent?: boolean;
+  advancedAvailable?: boolean;
+  filterCount?: number;
+  breakUntil?: number;
+  detoxUntil?: number;
+  lastBlock?: number;
+  lastBlockPackage?: string;
 	usageAccessEnabled: boolean;
 	notificationEnabled: boolean;
 	ignoringBatteryOptimizations: boolean;
@@ -45,13 +56,13 @@ interface DigitalWellbeingNativeModule {
 	openNotificationSettings(): void;
 	openUsageAccessSettings(): void;
 	openBatteryOptimizationSettings(): void;
-	setBlockingRules(
-		blockedPackages: string[],
-		schedulesJson: string,
-		dailyLimitsJson: string,
-		temporaryBlocksJson: string,
-	): void;
-	setStrictFocusUntil(untilTimestamp: number): void;
+  addListener(name: 'appsChanged', callback: () => void): { remove(): void };
+  getAppIcon(name: string): Promise<string | null>;
+  todayUsage(names: string[]): Promise<{ total: number; rows: MostUsedAppSnapshot[] } | null>;
+  setShieldOwner(owner: string): void;
+  configureShield(owner: string, raw: string): Promise<string[]>;
+  pauseShield(until: number): void;
+  setStrictFocusUntil(untilTimestamp: number, subject: string): void;
 	setDetoxUntil(untilTimestamp: number): void;
 	setTemporaryException(packageName: string, untilTimestamp: number): void;
 	emergencyExitFocus(): void;
@@ -113,22 +124,16 @@ export function openBatteryOptimizationSettings(): void {
 	nativeModule?.openBatteryOptimizationSettings();
 }
 
-export function setBlockingRules(
-	blockedPackages: string[],
-	schedules: unknown[],
-	dailyLimits: Record<string, number> = {},
-	temporaryBlocks: Record<string, number> = {},
-): void {
-	nativeModule?.setBlockingRules(
-		blockedPackages,
-		JSON.stringify(schedules),
-		JSON.stringify(dailyLimits),
-		JSON.stringify(temporaryBlocks),
-	);
-}
+export const observeAppChanges = (fn: () => void) => nativeModule?.addListener?.('appsChanged', fn);
+export const getAppIcon = async (name: string) => nativeModule?.getAppIcon?.(name) ?? null;
+export const todayUsage = async (names: string[]) => nativeModule?.todayUsage?.(names) ?? null;
+export const setShieldOwner = (owner: string) => nativeModule?.setShieldOwner?.(owner);
+export const pauseShield = (until: number) => nativeModule?.pauseShield?.(until);
+export const configureShield = async (owner: string, config: object): Promise<string[]> =>
+  nativeModule?.configureShield?.(owner, JSON.stringify(config)) ?? [];
 
-export function setStrictFocusUntil(untilTimestamp: number): void {
-	nativeModule?.setStrictFocusUntil(untilTimestamp);
+export function setStrictFocusUntil(untilTimestamp: number, subject?: string | null): void {
+  nativeModule?.setStrictFocusUntil(untilTimestamp, subject ?? '');
 }
 
 export function setDetoxUntil(untilTimestamp: number): void {

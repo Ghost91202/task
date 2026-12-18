@@ -1,5 +1,5 @@
 import { ACHIEVEMENTS } from '../constants/achievements';
-import { getDb } from '../database/localDb';
+import { getDb, runDbWrite } from '../database/localDb';
 import { isSupabaseConfigured, supabase } from '../services/supabase/client';
 import { isPublicSchemaMissing, reportPublicSchemaError } from '../services/supabase/schemaStatus';
 import type { Achievement, UserAchievement, UserId } from '../types';
@@ -55,13 +55,14 @@ export const achievementRepository = {
 	},
 
 	async unlockLocal( userId: UserId, achievementId: string ): Promise<void> {
-		const db = await getDb();
 		const id = `ach_${ userId }_${ achievementId }`;
-		await db.runAsync(
-			`INSERT OR IGNORE INTO local_user_achievements (id, user_id, achievement_id, earned_at)
-			 VALUES (?, ?, ?, ?)`,
-			[ id, userId, achievementId, new Date().toISOString() ]
-		);
+		await runDbWrite( async ( db ) => {
+			await db.runAsync(
+				`INSERT OR IGNORE INTO local_user_achievements (id, user_id, achievement_id, earned_at)
+				 VALUES (?, ?, ?, ?)`,
+				[ id, userId, achievementId, new Date().toISOString() ]
+			);
+		} );
 	},
 
 	async awardEligible(): Promise<number> {

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Modal, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { Modal, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { AppText as Text } from '../ui/AppText';
@@ -9,17 +9,14 @@ import { formatSeconds } from '../../utils/timeUtils';
 import { BorderRadius, Spacing, TouchTarget } from '../../theme/spacing';
 import { Typography } from '../../theme/typography';
 
-export type ZenThemeId = 'midnight' | 'ocean' | 'forest' | 'sunrise' | 'amoled';
+import { FocusScene, scenes, type Scene } from './FocusScene';
+import { useSettingsStore } from '../../stores/settingsStore';
 
-const ZEN_THEMES: Record<ZenThemeId, { label: string; bg: string; fg: string; sub: string; accent: string }> = {
-  midnight: { label: 'Midnight', bg: '#0E181E', fg: '#EDF5F3', sub: '#9BB2AD', accent: '#65D6B0' },
-  ocean: { label: 'Ocean', bg: '#0A1926', fg: '#EAF4FB', sub: '#94B4C9', accent: '#58C4DD' },
-  forest: { label: 'Forest', bg: '#0E1C14', fg: '#EAF4EE', sub: '#95B49F', accent: '#6BD494' },
-  sunrise: { label: 'Soft sunrise', bg: '#211815', fg: '#F8EFE9', sub: '#C7AFA3', accent: '#F2A97E' },
-  amoled: { label: 'AMOLED', bg: '#000000', fg: '#F4F7F6', sub: '#8C9E9A', accent: '#65D6B0' },
-};
+export type ZenThemeId = Scene;
 
 interface ZenModeOverlayProps {
+  still: boolean;
+  toggleStill: () => void;
   visible: boolean;
   onExit: () => void;
   zenTheme: ZenThemeId;
@@ -38,7 +35,7 @@ interface ZenModeOverlayProps {
 }
 
 export const ZenModeOverlay: React.FC<ZenModeOverlayProps> = ( {
-  visible,
+  visible, still, toggleStill,
   onExit,
   zenTheme,
   onChangeTheme,
@@ -54,20 +51,23 @@ export const ZenModeOverlay: React.FC<ZenModeOverlayProps> = ( {
   onTogglePause,
   onEmergencyEnd,
 } ) => {
-  const palette = ZEN_THEMES[ zenTheme ] ?? ZEN_THEMES.midnight;
+  const reduced = useSettingsStore(s => s.reducedMotion || s.systemReducedMotion);
+  const [,bg,accent] = scenes[zenTheme];
+  const palette = {bg, accent, fg:'#ffffff', sub:'#e0e5f2'};
+  if (!visible) return null;
   const displayTime = formatSeconds( isStopwatch ? elapsedSeconds : remainingSeconds );
   const progress = isStopwatch || totalDurationSeconds <= 0
-    ? 1
+    ? elapsedSeconds / (elapsedSeconds + 1500)
     : Math.max( 0, Math.min( 1, ( totalDurationSeconds - remainingSeconds ) / totalDurationSeconds ) );
 
   return (
-    <Modal visible={visible} animationType="fade" onRequestClose={onExit}>
+    <Modal visible={visible} animationType={reduced ? "none" : "fade"} onRequestClose={onExit}>
       <SafeAreaView style={[ styles.container, { backgroundColor: palette.bg } ]} edges={[ 'top', 'bottom' ]}>
         <View style={styles.topRow}>
           <View style={[ styles.statusBadge, { borderColor: palette.sub } ]}>
             <View style={[ styles.dot, { backgroundColor: palette.accent } ]} />
             <Text style={{ color: palette.sub, fontSize: Typography.fontSize.xs, fontWeight: '600' }}>
-              {strictFocusEnabled ? 'Strict protection active' : isBreak ? 'Rest break' : 'Zen Focus'}
+              {strictFocusEnabled ? 'Focus profile selected' : isBreak ? 'Rest break' : 'Zen Focus'}
             </Text>
           </View>
           <TouchableOpacity
@@ -83,6 +83,8 @@ export const ZenModeOverlay: React.FC<ZenModeOverlayProps> = ( {
           </TouchableOpacity>
         </View>
 
+        <ScrollView contentContainerStyle={{flexGrow:1, justifyContent:'space-evenly'}} showsVerticalScrollIndicator={false}>
+        <FocusScene scene={zenTheme} progress={progress} still={still || status === 'paused'} height={144}/>
         <View style={styles.center}>
           <Text style={[ styles.subject, { color: palette.accent } ]} numberOfLines={1}>
             {subjectName || 'Deep Focus'}
@@ -103,37 +105,39 @@ export const ZenModeOverlay: React.FC<ZenModeOverlayProps> = ( {
             </View>
           )}
 
-          <View style={styles.controls}>
+          {!isBreak && <View style={styles.controls}>
             <TouchableOpacity
               onPress={onTogglePause}
               accessibilityRole="button"
-              accessibilityLabel={status === 'running' ? 'Pause session' : 'Resume session'}
+              accessibilityLabel={status === 'running' ? 'Pause session' : status === 'idle' ? 'Start session' : 'Resume session'}
               style={[ styles.mainBtn, { backgroundColor: palette.accent } ]}
             >
               <Ionicons name={status === 'running' ? 'pause' : 'play'} size={28} color="#0E181E" />
             </TouchableOpacity>
 
-            <TouchableOpacity
+            {status !== 'idle' && <TouchableOpacity
               onPress={onEmergencyEnd}
               accessibilityRole="button"
               accessibilityLabel="End session"
               style={[ styles.endBtn, { borderColor: palette.sub } ]}
             >
               <Ionicons name="stop" size={20} color={palette.fg} />
-            </TouchableOpacity>
-          </View>
+            </TouchableOpacity>}
+          </View>}
         </View>
 
         <View style={styles.themeBar}>
-          {( Object.keys( ZEN_THEMES ) as ZenThemeId[] ).map( ( id ) => (
+          {( Object.keys( scenes ) as ZenThemeId[] ).map( ( id ) => (
             <Chip
               key={id}
-              label={ZEN_THEMES[ id ].label}
+              label={scenes[id][0]}
               selected={zenTheme === id}
               onPress={() => onChangeTheme( id )}
             />
           ) )}
+          {!reduced && <Chip label="Still scene" selected={still} onPress={toggleStill}/>}
         </View>
+        </ScrollView>
       </SafeAreaView>
     </Modal>
   );

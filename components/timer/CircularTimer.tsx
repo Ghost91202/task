@@ -1,3 +1,4 @@
+import { useSceneMotion } from '../motion/useSceneMotion';
 import { AppText as Text } from '../ui/AppText';
 import React, { useEffect } from 'react';
 import { View, StyleSheet, useWindowDimensions } from 'react-native';
@@ -43,7 +44,7 @@ export const CircularTimer: React.FC<CircularTimerProps> = ( {
   const { colors, timerAppearance, motionProfile, reducedMotion, systemReducedMotion } = useSettingsStore();
   const effectiveAppearance = appearance ?? timerAppearance;
 
-  const maxForHeight = height < 790 ? 196 : 264;
+  const maxForHeight = Math.min(264, Math.max(186, height - 608));
   const timerSize = Math.min( Math.max( 186, width - 96 ), maxForHeight );
   const radius = ( timerSize - STROKE_WIDTH ) / 2;
   const circumference = 2 * Math.PI * radius;
@@ -61,7 +62,7 @@ export const CircularTimer: React.FC<CircularTimerProps> = ( {
   const ringBgColor = isBreak ? colors.breakRingBg : colors.timerRingBg;
 
   const breatheScale = useSharedValue( 1 );
-  const shouldBreathe =
+  const shouldBreathe = useSceneMotion() &&
     status === 'running' &&
     !isBreak &&
     !reducedMotion &&
@@ -158,7 +159,7 @@ export const CircularTimer: React.FC<CircularTimerProps> = ( {
   }
 
   return (
-    <Animated.View style={[ styles.container, animatedContainerStyle ]}>
+    <Animated.View style={[ styles.container, height < 850 && {marginVertical:8}, animatedContainerStyle ]}>
       <Svg width={timerSize} height={timerSize}>
         <Circle
           cx={timerSize / 2}
@@ -192,7 +193,7 @@ export const CircularTimer: React.FC<CircularTimerProps> = ( {
 
       <View style={styles.centerContainer}>
         {subjectChip}
-        <Text style={[ styles.timerDigits, { color: colors.text } ]}>
+        <Text style={[ styles.timerDigits, { color: colors.text, fontSize: displaySeconds >= 3600 ? timerSize * 0.15 : Math.min(52, timerSize * 0.24) } ]}>
           {formatSeconds( displaySeconds )}
         </Text>
         <Text style={[ styles.statusText, { color: colors.textSecondary } ]}>

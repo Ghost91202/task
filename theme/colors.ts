@@ -1,6 +1,7 @@
 // Centralized Design System Themes & Color Tokens
 
 export type ThemePalette =
+  | 'irisCalm'
   | 'midnightSage'
   | 'oceanBlue'
   | 'lavenderFocus'
@@ -49,6 +50,77 @@ export const THEME_PALETTES: Record<
   ThemePalette,
   { name: string; description: string; isPremium?: boolean; light: ThemeColors; dark: ThemeColors }
 > = {
+  irisCalm: {
+    name: 'Iris Calm',
+    description: 'Signature indigo, soft lavender, warm peach & sage',
+    light: {
+      background: '#F8F7FC',
+      surface: '#FFFFFF',
+      surfaceSecondary: '#EFEDF8',
+      elevatedSurface: '#FFFFFF',
+      border: '#DFDCEB',
+      borderSubtle: '#ECEAF5',
+      text: '#20212B',
+      textSecondary: '#585A6E',
+      textTertiary: '#6F7288',
+      accent: '#7864E8',
+      onAccent: '#FFFFFF',
+      accentLight: '#ECE8FC',
+      accentMuted: '#9989F0',
+      secondary: '#B9A7F5',
+      highlight: '#F1BD91',
+      danger: '#C23B52',
+      dangerLight: '#FCEBEF',
+      warning: '#B56E28',
+      warningLight: '#FDF2E6',
+      success: '#2F8A5B',
+      successLight: '#E3F3EA',
+      tabBar: '#F8F7FC',
+      tabBarBorder: '#E4E1F0',
+      tabBarActivePill: '#ECE8FC',
+      card: '#FFFFFF',
+      shadow: 'rgba(32, 33, 43, 0.08)',
+      overlay: 'rgba(16, 17, 22, 0.52)',
+      timerRing: '#7864E8',
+      timerRingBg: '#E7E3FA',
+      breakRing: '#8AC6A0',
+      breakRingBg: '#E4F2EA',
+    },
+    dark: {
+      background: '#101116',
+      surface: '#1C1E27',
+      surfaceSecondary: '#262936',
+      elevatedSurface: '#262936',
+      border: '#323647',
+      borderSubtle: '#262936',
+      text: '#F4F3FA',
+      textSecondary: '#B3B4C7',
+      textTertiary: '#9395AB',
+      accent: '#7864E8',
+      onAccent: '#FFFFFF',
+      accentLight: '#2A2547',
+      accentMuted: '#A899F5',
+      secondary: '#B9A7F5',
+      highlight: '#F1BD91',
+      danger: '#FF8599',
+      dangerLight: '#3B2028',
+      warning: '#F1BD91',
+      warningLight: '#362A20',
+      success: '#8AC6A0',
+      successLight: '#1E332A',
+      tabBar: '#101116',
+      tabBarBorder: '#262936',
+      tabBarActivePill: '#2A2547',
+      card: '#1C1E27',
+      shadow: 'rgba(0, 0, 0, 0.45)',
+      overlay: 'rgba(8, 9, 13, 0.8)',
+      timerRing: '#B9A7F5',
+      timerRingBg: '#2A2547',
+      breakRing: '#8AC6A0',
+      breakRingBg: '#1E332A',
+    },
+  },
+
   midnightSage: {
     name: 'Midnight Sage',
     description: 'Calm sage and deep slate tones',
@@ -492,8 +564,8 @@ export const ACCENT_COLOR_OPTIONS = [
 ];
 
 export const Colors = {
-  light: THEME_PALETTES.midnightSage.light,
-  dark: THEME_PALETTES.midnightSage.dark,
+  light: THEME_PALETTES.irisCalm.light,
+  dark: THEME_PALETTES.irisCalm.dark,
 };
 
 export type ColorScheme = 'light' | 'dark';

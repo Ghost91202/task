@@ -1,0 +1,3 @@
+<resources>
+  <string name="shield_description">Checks selected app window changes locally and returns Home during your rules. Cannot read screen content. Some payment apps may refuse to run while this service is enabled.</string>
+</resources>

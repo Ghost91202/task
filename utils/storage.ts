@@ -26,12 +26,12 @@ export const storage = {
     await AsyncStorage.removeItem(KEYS.TIMER_STATE);
   },
 
-  async setStrictFocusEnabled(enabled: boolean): Promise<void> {
-    await AsyncStorage.setItem(KEYS.STRICT_FOCUS_ENABLED, String(enabled));
+  async setStrictFocusEnabled(enabled: boolean, owner = 'guest_user'): Promise<void> {
+    await AsyncStorage.setItem(`${KEYS.STRICT_FOCUS_ENABLED}:${owner}`, String(enabled));
   },
 
-  async getStrictFocusEnabled(): Promise<boolean> {
-    return (await AsyncStorage.getItem(KEYS.STRICT_FOCUS_ENABLED)) === 'true';
+  async getStrictFocusEnabled(owner = 'guest_user'): Promise<boolean> {
+    return (await AsyncStorage.getItem(`${KEYS.STRICT_FOCUS_ENABLED}:${owner}`)) === 'true';
   },
 
   async setOnboardingDone(done: boolean): Promise<void> {

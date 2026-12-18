@@ -23,3 +23,4 @@ yarn-error.*
 *.tsbuildinfo
 /ios
 /android
+/modules/digital-wellbeing/android/build/

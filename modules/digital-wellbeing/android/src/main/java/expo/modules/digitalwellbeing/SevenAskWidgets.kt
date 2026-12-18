@@ -6,6 +6,8 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
+import android.graphics.Color
 import android.net.Uri
 import android.widget.RemoteViews
 import org.json.JSONObject
@@ -19,6 +21,11 @@ internal object WidgetSnapshotStore {
     } catch (_: Exception) {
       JSONObject()
     }
+  }
+
+  private fun isDarkMode(context: Context): Boolean {
+    val nightFlags = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+    return nightFlags == Configuration.UI_MODE_NIGHT_YES
   }
 
   fun launchIntent(context: Context, uri: String, requestCode: Int): PendingIntent {
@@ -40,7 +47,9 @@ internal object WidgetSnapshotStore {
       QuickFocusWidgetProvider::class.java,
       TodaysPlanWidgetProvider::class.java,
       FocusProgressWidgetProvider::class.java,
-      ExamCountdownWidgetProvider::class.java
+      ExamCountdownWidgetProvider::class.java,
+      AvatarCompanionWidgetProvider::class.java,
+      DigitalWellbeingWidgetProvider::class.java
     )
     for (cls in providers) {
       val ids = manager.getAppWidgetIds(ComponentName(context, cls))
@@ -68,11 +77,29 @@ internal object WidgetSnapshotStore {
     val secondaryId = context.resources.getIdentifier("widget_secondary", "id", context.packageName)
     val rootId = context.resources.getIdentifier("widget_root", "id", context.packageName)
 
+    val dark = isDarkMode(context)
+    val bgColor = if (dark) Color.parseColor("#14252D") else Color.parseColor("#FFFFFF")
+    val accentColor = if (dark) Color.parseColor("#65D6B0") else Color.parseColor("#176B58")
+    val textColor = if (dark) Color.parseColor("#EDF5F3") else Color.parseColor("#172B35")
+    val subColor = if (dark) Color.parseColor("#A3B8B4") else Color.parseColor("#526660")
+
     val views = RemoteViews(context.packageName, layoutId)
-    if (titleId != 0) views.setTextViewText(titleId, title)
-    if (primaryId != 0) views.setTextViewText(primaryId, primary)
-    if (secondaryId != 0) views.setTextViewText(secondaryId, secondary)
-    if (rootId != 0) views.setOnClickPendingIntent(rootId, launchIntent(context, deepLink, requestCode))
+    if (rootId != 0) {
+      views.setInt(rootId, "setBackgroundColor", bgColor)
+      views.setOnClickPendingIntent(rootId, launchIntent(context, deepLink, requestCode))
+    }
+    if (titleId != 0) {
+      views.setTextViewText(titleId, title)
+      views.setTextColor(titleId, accentColor)
+    }
+    if (primaryId != 0) {
+      views.setTextViewText(primaryId, primary)
+      views.setTextColor(primaryId, textColor)
+    }
+    if (secondaryId != 0) {
+      views.setTextViewText(secondaryId, secondary)
+      views.setTextColor(secondaryId, subColor)
+    }
     return views
   }
 }
@@ -80,13 +107,26 @@ internal object WidgetSnapshotStore {
 class QuickFocusWidgetProvider : AppWidgetProvider() {
   override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
     val snap = WidgetSnapshotStore.read(context)
-    val mins = snap.optInt("defaultFocusMinutes", 25)
+    val mins = snap.optInt("defaultFocusMinutes", 25).coerceAtLeast(1)
+    val status = snap.optString("focusStatus", "idle")
+    val primary = when (status) {
+      "focusing" -> "Session active"
+      "paused" -> "Session paused"
+      "break" -> "On a break"
+      else -> "$mins min session"
+    }
+    val secondary = when (status) {
+      "focusing" -> "Tap to return to your timer"
+      "paused" -> "Tap to resume your focus block"
+      "break" -> "Tap to check remaining rest time"
+      else -> "Tap to start distraction-free study"
+    }
     for (id in appWidgetIds) {
       val views = WidgetSnapshotStore.buildCardRemoteViews(
         context,
         "QUICK FOCUS",
-        "$mins min session",
-        "Tap to start distraction-free study",
+        primary,
+        secondary,
         "focus://timer",
         101
       )
@@ -99,7 +139,7 @@ class TodaysPlanWidgetProvider : AppWidgetProvider() {
   override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
     val snap = WidgetSnapshotStore.read(context)
     val hideDetails = snap.optBoolean("hidePrivateDetails", false)
-    val openCount = snap.optInt("openTasksCount", 0)
+    val openCount = snap.optInt("openTasksCount", 0).coerceAtLeast(0)
     val topTask = if (hideDetails) {
       if (openCount > 0) "Open 7ask to view tasks" else "All clear"
     } else {
@@ -122,15 +162,22 @@ class TodaysPlanWidgetProvider : AppWidgetProvider() {
 class FocusProgressWidgetProvider : AppWidgetProvider() {
   override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
     val snap = WidgetSnapshotStore.read(context)
-    val todayMins = snap.optInt("todayMinutes", 0)
+    val todayMins = snap.optInt("todayMinutes", 0).coerceAtLeast(0)
     val goalMins = snap.optInt("dailyGoalMinutes", 120).coerceAtLeast(1)
+    val streak = snap.optInt("streakDays", 0).coerceAtLeast(0)
+    val weeklyMins = snap.optInt("weeklyMinutes", 0).coerceAtLeast(0)
     val pct = ((todayMins * 100) / goalMins).coerceIn(0, 100)
+    val secondary = buildString {
+      append("$pct% of daily goal")
+      if (streak > 0) append(" · ${streak}d streak")
+      if (weeklyMins > 0) append(" · ${weeklyMins}m wk")
+    }
     for (id in appWidgetIds) {
       val views = WidgetSnapshotStore.buildCardRemoteViews(
         context,
         "FOCUS PROGRESS",
         "$todayMins / $goalMins min",
-        "$pct% of daily target complete",
+        secondary,
         "focus://",
         103
       )
@@ -167,6 +214,67 @@ class ExamCountdownWidgetProvider : AppWidgetProvider() {
         secondary,
         "focus://learn/exams",
         104
+      )
+      appWidgetManager.updateAppWidget(id, views)
+    }
+  }
+}
+
+class AvatarCompanionWidgetProvider : AppWidgetProvider() {
+  override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
+    val snap = WidgetSnapshotStore.read(context)
+    val avatarName = snap.optString("avatarName", "Zen").ifBlank { "Zen" }
+    val avatarState = snap.optString("avatarState", "idle")
+    val glyph = when (snap.optString("avatarId", "zen")) {
+      "nova" -> "✦"
+      "mochi" -> "◕"
+      "atlas" -> "◈"
+      "bloom" -> "✿"
+      "pixel" -> "▪"
+      else -> "🌿"
+    }
+    val message = snap.optString("avatarMessage", "").ifBlank {
+      when (avatarState) {
+        "focusing" -> "Quietly focusing with you."
+        "break_time" -> "Take a calm break."
+        "celebrating" -> "Nice work finishing that block!"
+        "sleeping" -> "Resting for the night."
+        else -> "Ready when you are."
+      }
+    }
+    for (id in appWidgetIds) {
+      val views = WidgetSnapshotStore.buildCardRemoteViews(
+        context,
+        "COMPANION · ${avatarName.uppercase()}",
+        "$glyph $avatarName",
+        message,
+        "focus://timer",
+        105
+      )
+      appWidgetManager.updateAppWidget(id, views)
+    }
+  }
+}
+
+class DigitalWellbeingWidgetProvider : AppWidgetProvider() {
+  override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
+    val snap = WidgetSnapshotStore.read(context)
+    val screenMins = snap.optInt("screenTimeMinutes", -1)
+    val shield = snap.optString("shieldStatus", "Standard focus").ifBlank { "Standard focus" }
+    val primary = if (screenMins >= 0) "$screenMins min today" else shield
+    val secondary = if (screenMins >= 0) {
+      "$shield · Tap to manage wellbeing"
+    } else {
+      "Offline focus ready · Tap to open Wellbeing"
+    }
+    for (id in appWidgetIds) {
+      val views = WidgetSnapshotStore.buildCardRemoteViews(
+        context,
+        "DIGITAL WELLBEING",
+        primary,
+        secondary,
+        "focus://timer?view=wellbeing",
+        106
       )
       appWidgetManager.updateAppWidget(id, views)
     }
