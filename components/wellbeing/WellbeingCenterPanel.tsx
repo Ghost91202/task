@@ -506,6 +506,9 @@ export function WellbeingCenterPanel({ userId }: { userId: string }) {
               Usage access checks which app is open. Appear on top shows a focus screen over selected apps.
               Your activity stays on this device. Stop anytime from the notification. Keep Play Protect on.
             </Text>
+            <Text style={caption}>
+              Split screen, pop-up windows and picture-in-picture can leave apps visible. For the most reliable blocking, use one app full screen.
+            </Text>
             {!health.usageAccessEnabled && <Button title="Allow usage access" onPress={openUsageAccessSettings} />}
             {!health.overlayAllowed && <Button title="Allow 7ask to appear on top" onPress={openOverlaySettings} />}
             {!health.notificationEnabled && <Button title="Enable the stop notification" onPress={openNotificationSettings} />}
@@ -606,6 +609,23 @@ export function WellbeingCenterPanel({ userId }: { userId: string }) {
                 onPress={() => idle && edit({ mindfulSeconds: seconds })} />
             ))}
           </View>
+          {([
+            ['groupDaily', 'Daily minutes across all selected apps', [0, 15, 30, 60, 90, 120]],
+            ['groupHourly', 'Minutes per clock hour across all selected apps', [0, 5, 10, 15, 30, 45]],
+            ['openLimit', 'Openings per app each day', [0, 3, 5, 10, 15, 20]],
+          ] as const).map(([key, title, presets]) => (
+            <View key={key} style={styles.stack}>
+              <Text style={sectionTitle}>{title}</Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                {presets.map(value => (
+                  <Chip key={value} label={value ? String(value) : 'Off'}
+                    selected={(profile[key] ?? 0) === value}
+                    onPress={() => idle && edit({ [key]: value })} />
+                ))}
+              </View>
+            </View>
+          ))}
+          <Text style={caption}>Estimates use Android activity events. Switching screens inside an app can affect the count.</Text>
           <Text style={sectionTitle}>Break delay</Text>
           <Text style={body}>During a block, wait before taking a one-minute break. Emergency exit stays available.</Text>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>

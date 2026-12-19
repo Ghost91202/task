@@ -43,7 +43,7 @@ internal object Shield {
     "${context.packageName}.digital_wellbeing", Context.MODE_PRIVATE)
 
   fun reset(prefs: SharedPreferences, owner: String) {
-    prefs.edit().remove("smart_enabled").remove("mindful_seconds").remove("shield_level").putString("shield_owner", owner).putBoolean("shield_opt_in", false)
+    prefs.edit().remove("group_daily").remove("group_hourly").remove("open_limit").remove("smart_enabled").remove("mindful_seconds").remove("shield_level").putString("shield_owner", owner).putBoolean("shield_opt_in", false)
       .remove("accessibility_consent").remove("blocked_packages").remove("shield_targets")
       .remove("schedules_json").remove("daily_limits_json").remove("temporary_blocks_json")
       .remove("temporary_exceptions_json").remove("pending_blocked_package")

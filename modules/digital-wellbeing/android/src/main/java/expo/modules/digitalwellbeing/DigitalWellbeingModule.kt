@@ -292,6 +292,9 @@ class DigitalWellbeingModule : Module() {
       if (owner.isBlank() || owner != prefs.getString("shield_owner", "")) error("Inactive Shield profile")
       run {
         prefs.edit().putInt("mindful_seconds", config.optInt("mindfulSeconds").coerceIn(0, 120))
+          .putInt("group_daily", config.optInt("groupDaily").coerceIn(0, 1440))
+          .putInt("group_hourly", config.optInt("groupHourly").coerceIn(0, 60))
+          .putInt("open_limit", config.optInt("openLimit").coerceIn(0, 500))
           .putInt("shield_level", config.optInt("level", 2).coerceIn(1, 4))
           .putString("shield_targets", targets.toString())
           .putString("schedules_json", schedules.toString())

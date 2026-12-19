@@ -81,7 +81,9 @@ class SmartShieldService : Service(), SharedPreferences.OnSharedPreferenceChange
         .setSmallIcon(android.R.drawable.ic_lock_idle_lock)
         .setContentTitle("7ask · Smart Shield")
         .setContentText("Checking your selected apps against local rules")
-        .setOngoing(true).addAction(android.R.drawable.ic_delete, "Stop protection", action).build()
+        .setOngoing(true).addAction(Notification.Action.Builder(
+          android.graphics.drawable.Icon.createWithResource(this, android.R.drawable.ic_delete),
+          "Stop protection", action).build()).build()
       startForeground(7401, notification)
     }.onFailure { stop(this); return START_NOT_STICKY }
     running = true
@@ -120,14 +122,15 @@ class SmartShieldService : Service(), SharedPreferences.OnSharedPreferenceChange
   private fun unlocked() = (getSystemService(POWER_SERVICE) as PowerManager).isInteractive &&
     !(getSystemService(KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked
 
-  private var foreground: String? = null
+  private val resumed = ResumedWindows()
   private var cursor = 0L
   private var lastCheck = 0L
   private var cachedTargets = ""
   private var lastValidation = 0L
   private var usageUntil = 0L
   private var usageName = ""
-  private var used = 0L
+  private var window = UsageWindow(emptySet(), 0L)
+  private var usageTargets = ""
 
   private fun evaluate(epoch: Long): Long {
     val now = System.currentTimeMillis()
@@ -147,7 +150,7 @@ class SmartShieldService : Service(), SharedPreferences.OnSharedPreferenceChange
     }
     val targets = verified
     if (!unlocked() || targets.isEmpty() || prefs.getLong("shield_break", 0) > now) {
-      foreground = null
+      resumed.clear()
       main.post(clear)
       return 60_000
     }
@@ -161,37 +164,48 @@ class SmartShieldService : Service(), SharedPreferences.OnSharedPreferenceChange
     fun decision(name: String, midnight: Long = 0L) = RestrictionEngine.evaluate(
       name, now, schedules, study, detox, quick.optLong(name), exceptions.optLong(name),
       prefs.getBoolean("manual_block", false), limits.optInt(name), midnight)
-    if (wait == 0 && limits.length() == 0 && targets.none { decision(it) != null }) {
-      foreground = null
+    val daily = prefs.getInt("group_daily", 0)
+    val hourly = prefs.getInt("group_hourly", 0)
+    val opens = prefs.getInt("open_limit", 0)
+    val budgets = daily > 0 || hourly > 0 || opens > 0
+    if (!budgets && wait == 0 && limits.length() == 0 && targets.none { decision(it) != null }) {
+      resumed.clear()
       main.post(clear)
       val resume = targets.map { exceptions.optLong(it) - now }.filter { it > 0 }.minOrNull()
       return minOf(60_000L - now % 60_000L, resume ?: 60_000L).coerceAtLeast(100)
     }
 
-    // Do not retain a package after an ambiguous transition or a gap in observation.
+    // Rebuild from a bounded history after a worker gap. A lock event invalidates
+    // all older observations. A pause from one activity must not erase its sibling.
     if (now - cursor !in 0..3000) {
-      foreground = null
+      resumed.clear()
       cursor = now - 60_000
     }
+    val observedAt = SystemClock.elapsedRealtime()
     val events = usage.queryEvents(cursor, now) ?: error("Usage unavailable")
     cursor = now
     val event = UsageEvents.Event()
     while (events.hasNextEvent()) {
       events.getNextEvent(event)
       when (event.eventType) {
-        UsageEvents.Event.ACTIVITY_RESUMED -> foreground = event.packageName
-        UsageEvents.Event.ACTIVITY_PAUSED -> if (foreground == event.packageName) foreground = null
-        UsageEvents.Event.SCREEN_NON_INTERACTIVE, UsageEvents.Event.KEYGUARD_SHOWN -> foreground = null
+        UsageEvents.Event.ACTIVITY_RESUMED -> resumed.resume(event.packageName, event.className)
+        UsageEvents.Event.ACTIVITY_PAUSED, UsageEvents.Event.ACTIVITY_STOPPED ->
+          resumed.pause(event.packageName, event.className)
+        UsageEvents.Event.SCREEN_NON_INTERACTIVE, UsageEvents.Event.KEYGUARD_SHOWN,
+        UsageEvents.Event.DEVICE_SHUTDOWN -> resumed.clear()
       }
     }
-    val name = foreground
-    if (name == null || name !in targets || exceptions.optLong(name) > now) {
+    val name = resumed.candidate(targets) {
+      exceptions.optLong(it) <= now && (wait > 0 || decision(it) != null)
+    }
+    if (name == null || exceptions.optLong(name) > now) {
       main.post(clear)
       return 650
     }
     val limit = limits.optInt(name)
     var midnight = 0L
-    if (limit > 0) {
+    var quota: BlockDecision? = null
+    if (limit > 0 || budgets) {
       val date = Calendar.getInstance().apply {
         timeInMillis = now
         set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
@@ -199,39 +213,57 @@ class SmartShieldService : Service(), SharedPreferences.OnSharedPreferenceChange
       }
       val start = date.timeInMillis
       date.add(Calendar.DAY_OF_YEAR, 1)
-      if (name != usageName || now >= usageUntil || usageUntil > date.timeInMillis) {
+      val hour = Calendar.getInstance().apply {
+        timeInMillis = now
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+      }.timeInMillis
+      val nextHour = hour + 3600000L
+      if (raw != usageTargets || name != usageName || now >= usageUntil || usageUntil - now > 5000) {
         val stream = usage.queryEvents(start, now) ?: error("Usage unavailable")
-        var from: Long? = null
-        used = 0
+        val next = UsageWindow(targets, hour)
         while (stream.hasNextEvent()) {
           stream.getNextEvent(event)
-          if (event.eventType == UsageEvents.Event.ACTIVITY_RESUMED && event.packageName == name) {
-            if (from == null) from = event.timeStamp
-          } else if ((event.eventType == UsageEvents.Event.ACTIVITY_PAUSED && event.packageName == name) ||
-            event.eventType == UsageEvents.Event.SCREEN_NON_INTERACTIVE || event.eventType == UsageEvents.Event.ACTIVITY_RESUMED) {
-            from?.let { used += (event.timeStamp - it).coerceAtLeast(0) }
-            from = null
+          when (event.eventType) {
+            UsageEvents.Event.ACTIVITY_RESUMED -> next.resume(event.packageName, event.timeStamp)
+            UsageEvents.Event.ACTIVITY_PAUSED -> next.pause(event.packageName, event.timeStamp)
+            UsageEvents.Event.SCREEN_NON_INTERACTIVE, UsageEvents.Event.DEVICE_SHUTDOWN -> next.finish(event.timeStamp)
           }
         }
-        from?.let { used += (now - it).coerceAtLeast(0) }
-        usageUntil = minOf(now + 5000, date.timeInMillis)
+        next.finish(now)
+        window = next
+        usageUntil = minOf(now + 5000, date.timeInMillis, nextHour)
         usageName = name
+        usageTargets = raw
       }
-      if (used >= limit * 60_000L) midnight = date.timeInMillis
+      if (limit > 0 && window.used(name) >= limit * 60_000L) midnight = date.timeInMillis
+      quota = when {
+        daily > 0 && window.total() >= daily * 60000L ->
+          BlockDecision("Daily group budget reached", "Shared budget", date.timeInMillis - now)
+        opens > 0 && window.openings(name) > opens ->
+          BlockDecision("You set a limit of $opens openings today", "Opening limit", date.timeInMillis - now)
+        hourly > 0 && window.hourly >= hourly * 60000L ->
+          BlockDecision("Hourly group budget reached", "Shared budget", nextHour - now)
+        else -> null
+      }
     }
-    val block = decision(name, midnight) ?: if (wait > 0)
+    val block = decision(name, midnight) ?: quota ?: if (wait > 0)
       BlockDecision("What do you want to do here?", "Mindful opening", 0) else null
     if (block == null) { main.post(clear); return 750 }
-    val stamp = JSONObject(raw).optString(name)
-    if (ProtectedApplicationPolicy.stamp(this, name, ProtectedApplicationPolicy.roles(this)) != stamp) {
+    val stamps = JSONObject(raw)
+    val roles = ProtectedApplicationPolicy.roles(this)
+    if (resumed.packages().any { pkg ->
+        val stamp = stamps.optString(pkg)
+        stamp.isBlank() || ProtectedApplicationPolicy.stamp(this, pkg, roles) != stamp
+      }) {
       main.post(clear)
       return 650
     }
-    val checkedAt = SystemClock.elapsedRealtime()
     main.post {
       if (generation != epoch || !running || !enabled() || !unlocked() || !Settings.canDrawOverlays(this) ||
         prefs.getString("shield_targets", "") != raw || prefs.getLong("shield_break", 0) > System.currentTimeMillis() ||
-        SystemClock.elapsedRealtime() - checkedAt > 500) hide()
+        SystemClock.elapsedRealtime() - observedAt > 500) hide()
       else runCatching { show(name, block, wait) }.onFailure { hide() }
     }
     return 280

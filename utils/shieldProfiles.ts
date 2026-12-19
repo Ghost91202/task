@@ -20,6 +20,9 @@ export type ShieldProfile = {
   reminders: boolean;
   level?: number;
   mindfulSeconds?: number;
+  groupDaily?: number;
+  groupHourly?: number;
+  openLimit?: number;
   manual?: boolean;
   blockBreaks?: boolean;
   goal?: string;
