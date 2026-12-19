@@ -335,6 +335,45 @@ export const communityRepository = {
     invalidateCachePrefix( userId, 'feed' );
   },
 
+  async setUnifiedPostReaction(
+    postId: string,
+    userId: string,
+    reactionType: 'like' | 'excited' | 'super_support' | 'mind_blown' | 'appreciate' | null,
+    emoji: string,
+    wasLiked: boolean,
+    wasReactedEmoji: boolean
+  ): Promise<void> {
+    if ( !isSupabaseConfigured ) return;
+    const { error } = await supabase.rpc( 'set_unified_post_reaction', {
+      p_post_id: postId,
+      p_reaction_type: reactionType,
+      p_emoji: emoji,
+    } );
+    if ( !error ) {
+      invalidateCachePrefix( userId, 'feed' );
+      return;
+    }
+    const missingRpc =
+      error.code === '42883' ||
+      error.code === 'PGRST202' ||
+      error.message.toLowerCase().includes( 'does not exist' ) ||
+      error.message.toLowerCase().includes( 'could not find' );
+    if ( !missingRpc ) {
+      throw new Error( error.message );
+    }
+    if ( reactionType === 'like' || reactionType === null ) {
+      if ( reactionType === 'like' && !wasLiked ) {
+        await this.toggleLike( postId, userId, false );
+        return;
+      }
+      if ( reactionType === null && wasLiked ) {
+        await this.toggleLike( postId, userId, true );
+        return;
+      }
+    }
+    await this.togglePostReaction( postId, userId, emoji, wasReactedEmoji );
+  },
+
   async votePoll( postId: string, userId: string, optionIndex: number ): Promise<void> {
     const { error } = await supabase
       .from( 'post_poll_votes' )
@@ -608,7 +647,44 @@ export const communityRepository = {
 
   async markNotificationsRead( userId: string ): Promise<void> {
     if ( !isSupabaseConfigured ) return;
-    await supabase.from( 'social_notifications' ).update( { is_read: true } ).eq( 'user_id', userId ).eq( 'is_read', false );
+    const { error } = await supabase
+      .from( 'social_notifications' )
+      .update( { is_read: true } )
+      .eq( 'user_id', userId )
+      .eq( 'is_read', false );
+    if ( error ) throw new Error( error.message );
+    invalidateCachePrefix( userId, 'notifications' );
+  },
+
+  async setNotificationRead( userId: string, notificationId: string, isRead: boolean ): Promise<void> {
+    if ( !isSupabaseConfigured ) return;
+    const { error } = await supabase
+      .from( 'social_notifications' )
+      .update( { is_read: isRead } )
+      .eq( 'id', notificationId )
+      .eq( 'user_id', userId );
+    if ( error ) throw new Error( error.message );
+    invalidateCachePrefix( userId, 'notifications' );
+  },
+
+  async deleteNotification( userId: string, notificationId: string ): Promise<void> {
+    if ( !isSupabaseConfigured ) return;
+    const { error } = await supabase
+      .from( 'social_notifications' )
+      .delete()
+      .eq( 'id', notificationId )
+      .eq( 'user_id', userId );
+    if ( error ) throw new Error( error.message );
+    invalidateCachePrefix( userId, 'notifications' );
+  },
+
+  async clearAllNotifications( userId: string ): Promise<void> {
+    if ( !isSupabaseConfigured ) return;
+    const { error } = await supabase
+      .from( 'social_notifications' )
+      .delete()
+      .eq( 'user_id', userId );
+    if ( error ) throw new Error( error.message );
     invalidateCachePrefix( userId, 'notifications' );
   },
 };

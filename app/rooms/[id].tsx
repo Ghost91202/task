@@ -1,3 +1,4 @@
+import {activity} from '../../utils/companionEvents';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -43,6 +44,7 @@ export default function ActiveStudyRoomScreen() {
   const { user, isGuest } = useAuthStore();
   const { colors } = useSettingsStore();
 
+  const welcomedRoom=useRef('');
   const userId = user?.id ?? '';
   const [ room, setRoom ] = useState<StudyRoomInfo | null>( null );
   const [ members, setMembers ] = useState<StudyRoomMemberInfo[]>( [] );
@@ -126,6 +128,10 @@ export default function ActiveStudyRoomScreen() {
       setMembers( hydratedMembers );
 
       const me = hydratedMembers.find( ( m ) => m.user_id === userId );
+      if (me && welcomedRoom.current!==roomId) {
+        welcomedRoom.current=roomId;
+        activity(userId,'ROOM_JOINED',roomId);
+      }
       if ( me ) {
         setPersonalState( me.status );
       }

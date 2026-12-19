@@ -1,9 +1,11 @@
 import { useSceneMotion } from '../motion/useSceneMotion';
 import { AppText as Text } from '../ui/AppText';
 import React, { useEffect } from 'react';
-import { View, StyleSheet, useWindowDimensions } from 'react-native';
+import { Platform, View, StyleSheet, useWindowDimensions } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Svg, { Circle } from 'react-native-svg';
 import Animated, {
+  runOnJS,
   useAnimatedStyle,
   useSharedValue,
   withRepeat,
@@ -25,6 +27,7 @@ interface CircularTimerProps {
   subjectName?: string;
   subjectColor?: string;
   appearance?: TimerAppearance;
+  onAdjustDurationMinutes?: ( minutes: number ) => void;
 }
 
 const STROKE_WIDTH = 7;
@@ -39,6 +42,7 @@ export const CircularTimer: React.FC<CircularTimerProps> = ( {
   subjectName,
   subjectColor,
   appearance,
+  onAdjustDurationMinutes,
 } ) => {
   const { width, height } = useWindowDimensions();
   const { colors, timerAppearance, motionProfile, reducedMotion, systemReducedMotion } = useSettingsStore();
@@ -87,6 +91,43 @@ export const CircularTimer: React.FC<CircularTimerProps> = ( {
   const animatedContainerStyle = useAnimatedStyle( () => ( {
     transform: [ { scale: breatheScale.value } ],
   } ) );
+
+  const canDial =
+    status === 'idle' &&
+    !isStopwatch &&
+    !isBreak &&
+    Boolean( onAdjustDurationMinutes ) &&
+    Platform.OS !== 'web';
+
+  const currentMins = Math.max( 5, Math.min( 120, Math.round( totalDurationSeconds / 60 ) ) );
+  const dialRatio = ( currentMins - 5 ) / 115;
+  const dialAngleRad = ( dialRatio * 360 - 90 ) * ( Math.PI / 180 );
+  const knobCx = timerSize / 2 + radius * Math.cos( dialAngleRad );
+  const knobCy = timerSize / 2 + radius * Math.sin( dialAngleRad );
+
+  const updateFromTouch = ( x: number, y: number ) => {
+    if ( !onAdjustDurationMinutes ) return;
+    const center = timerSize / 2;
+    const dx = x - center;
+    const dy = y - center;
+    let angle = Math.atan2( dy, dx ) * ( 180 / Math.PI ) + 90;
+    if ( angle < 0 ) angle += 360;
+    const rawMins = 5 + ( angle / 360 ) * 115;
+    const snapped = Math.max( 5, Math.min( 120, Math.round( rawMins / 5 ) * 5 ) );
+    if ( snapped !== currentMins ) {
+      onAdjustDurationMinutes( snapped );
+    }
+  };
+
+  const dialGesture = Gesture.Pan()
+    .enabled( canDial )
+    .minDistance( 4 )
+    .onBegin( ( event ) => {
+      runOnJS( updateFromTouch )( event.x, event.y );
+    } )
+    .onUpdate( ( event ) => {
+      runOnJS( updateFromTouch )( event.x, event.y );
+    } );
 
   const getStatusText = (): string => {
     if ( isBreak ) return 'REST & RECHARGE';
@@ -158,7 +199,7 @@ export const CircularTimer: React.FC<CircularTimerProps> = ( {
     );
   }
 
-  return (
+  const ringContent = (
     <Animated.View style={[ styles.container, height < 850 && {marginVertical:8}, animatedContainerStyle ]}>
       <Svg width={timerSize} height={timerSize}>
         <Circle
@@ -184,24 +225,40 @@ export const CircularTimer: React.FC<CircularTimerProps> = ( {
           stroke={ringColor}
           strokeWidth={STROKE_WIDTH}
           strokeDasharray={`${ circumference } ${ circumference }`}
-          strokeDashoffset={strokeDashoffset}
+          strokeDashoffset={canDial ? circumference - Math.max( 0.04, dialRatio ) * circumference : strokeDashoffset}
           strokeLinecap="round"
           fill="none"
           transform={`rotate(-90 ${ timerSize / 2 } ${ timerSize / 2 })`}
         />
+        {canDial && (
+          <Circle
+            cx={knobCx}
+            cy={knobCy}
+            r={9}
+            fill={ringColor}
+            stroke={colors.background}
+            strokeWidth={3}
+          />
+        )}
       </Svg>
 
-      <View style={styles.centerContainer}>
+      <View pointerEvents="none" style={styles.centerContainer}>
         {subjectChip}
         <Text style={[ styles.timerDigits, { color: colors.text, fontSize: displaySeconds >= 3600 ? timerSize * 0.15 : Math.min(52, timerSize * 0.24) } ]}>
           {formatSeconds( displaySeconds )}
         </Text>
         <Text style={[ styles.statusText, { color: colors.textSecondary } ]}>
-          {getStatusText()}
+          {canDial ? 'DRAG RING TO SET' : getStatusText()}
         </Text>
       </View>
     </Animated.View>
   );
+
+  return canDial ? (
+    <GestureDetector gesture={dialGesture}>
+      {ringContent}
+    </GestureDetector>
+  ) : ringContent;
 };
 
 const styles = StyleSheet.create( {

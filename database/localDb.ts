@@ -648,6 +648,64 @@ async function initTables( db: SQLite.SQLiteDatabase ): Promise<void> {
     );
     CREATE INDEX IF NOT EXISTS idx_local_pending_msgs_conv
       ON local_pending_messages(user_id, conversation_id, created_at ASC);
+    CREATE TABLE IF NOT EXISTS local_taskling_snapshots (
+      user_id TEXT PRIMARY KEY,
+      snapshot_json TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS local_taskling_intel_state (
+      user_id TEXT PRIMARY KEY,
+      distributions_json TEXT NOT NULL,
+      bandit_json TEXT NOT NULL,
+      classifier_json TEXT NOT NULL,
+      vocabulary_json TEXT NOT NULL,
+      controls_json TEXT NOT NULL,
+      tombstones_json TEXT NOT NULL,
+      extra_json TEXT NOT NULL,
+      checkpoint_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS local_taskling_knowledge_nodes (
+      user_id TEXT NOT NULL,
+      id TEXT NOT NULL,
+      node_type TEXT NOT NULL,
+      label TEXT NOT NULL,
+      value TEXT,
+      source TEXT NOT NULL,
+      importance REAL NOT NULL DEFAULT 0.5,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (user_id, id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_taskling_nodes_search
+      ON local_taskling_knowledge_nodes(user_id, label, node_type);
+    CREATE TABLE IF NOT EXISTS local_taskling_decisions (
+      user_id TEXT NOT NULL,
+      id TEXT NOT NULL,
+      suggestion_key TEXT,
+      context_bucket TEXT NOT NULL,
+      arm TEXT NOT NULL,
+      rewarded INTEGER NOT NULL DEFAULT 0,
+      reward_value REAL,
+      explored INTEGER NOT NULL DEFAULT 0,
+      reason TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (user_id, id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_taskling_decisions_time
+      ON local_taskling_decisions(user_id, created_at DESC);
+    CREATE TABLE IF NOT EXISTS local_taskling_chat (
+      user_id TEXT NOT NULL,
+      id TEXT NOT NULL,
+      role TEXT NOT NULL,
+      text TEXT NOT NULL,
+      intent TEXT,
+      confidence REAL,
+      can_teach INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (user_id, id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_taskling_chat_time
+      ON local_taskling_chat(user_id, created_at ASC);
   ` );
 
   const taskColumns = await db.getAllAsync<{ name: string }>( 'PRAGMA table_info(local_study_tasks)' );

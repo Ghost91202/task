@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { StyleSheet, TextInput, TouchableOpacity, View } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppText as Text } from '../ui/AppText';
 import { BottomSheet } from '../ui/BottomSheet';
 import { Button } from '../ui/Button';
@@ -12,23 +13,55 @@ import type { StudyStatusPreset, VisibleStudyStatus } from '../../types/messagin
 
 export const STUDY_STATUS_PRESETS: { id: StudyStatusPreset; icon: string; label: string }[] = [
   { id: 'studying', icon: '📖', label: 'Studying' },
-  { id: 'available', icon: '🤝', label: 'Available for study' },
-  { id: 'deep_work', icon: '🎯', label: 'Deep Work' },
-  { id: 'on_break', icon: '☕', label: 'On a break' },
-  { id: 'exam_prep', icon: '📝', label: 'Preparing for exams' },
-  { id: 'dnd', icon: '🔕', label: 'Do not disturb' },
-  { id: 'custom', icon: '✨', label: 'Custom status' },
+  { id: 'deep_work', icon: '🎯', label: 'Deep Focus' },
+  { id: 'available', icon: '🤝', label: 'Available to Study' },
+  { id: 'on_break', icon: '☕', label: 'Taking a Break' },
+  { id: 'in_room', icon: '🧑‍💻', label: 'In a Study Room' },
+  { id: 'exam_prep', icon: '📝', label: 'Preparing for Exams' },
+  { id: 'dnd', icon: '🔕', label: 'Do Not Disturb' },
+  { id: 'offline', icon: '🌙', label: 'Offline' },
+  { id: 'custom', icon: '✨', label: 'Custom Status' },
 ];
+
+type DurationKey = '30m' | '1h' | '2h' | 'tonight' | 'manual';
+
+const DURATION_OPTIONS: { id: DurationKey; label: string }[] = [
+  { id: '30m', label: '30 min' },
+  { id: '1h', label: '1 hour' },
+  { id: '2h', label: '2 hours' },
+  { id: 'tonight', label: 'Until tonight' },
+  { id: 'manual', label: 'Until changed' },
+];
+
+export function computeStatusExpiryIso(duration: DurationKey, now = new Date()): string | null {
+  if (duration === '30m') return new Date(now.getTime() + 30 * 60_000).toISOString();
+  if (duration === '1h') return new Date(now.getTime() + 3600_000).toISOString();
+  if (duration === '2h') return new Date(now.getTime() + 2 * 3600_000).toISOString();
+  if (duration === 'tonight') {
+    const end = new Date(now);
+    end.setHours(23, 59, 59, 999);
+    if (end.getTime() <= now.getTime()) end.setDate(end.getDate() + 1);
+    return end.toISOString();
+  }
+  return null;
+}
 
 export function formatStudyStatusLabel(status?: VisibleStudyStatus | null): string | null {
   if (!status?.preset) return null;
+  if (status.expires_at && Date.parse(status.expires_at) <= Date.now()) {
+    return null;
+  }
   const preset = STUDY_STATUS_PRESETS.find((p) => p.id === status.preset);
   const base = preset ? `${preset.icon} ${preset.label}` : '📖 Studying';
   if (status.text?.trim()) {
-    return status.preset === 'custom' ? `✨ ${status.text.trim()}` : `${base} · ${status.text.trim()}`;
+    return status.preset === 'custom'
+      ? `✨ ${status.text.trim()}`
+      : `${base} · ${status.text.trim()}`;
   }
   return base;
 }
+
+const localStatusKey = (userId: string) => `local_study_status:${userId}`;
 
 interface StudyStatusSheetProps {
   visible: boolean;
@@ -48,28 +81,33 @@ export function StudyStatusSheet({
   const { colors } = useSettingsStore();
   const [preset, setPreset] = useState<StudyStatusPreset>(initialStatus?.preset ?? 'studying');
   const [customText, setCustomText] = useState(initialStatus?.text ?? '');
-  const [expiresHours, setExpiresHours] = useState<number | null>(4);
+  const [duration, setDuration] = useState<DurationKey>('1h');
   const [visibility, setVisibility] = useState<'everyone' | 'followers' | 'friends' | 'nobody'>('friends');
   const [saving, setSaving] = useState(false);
 
   const handleSave = async () => {
     if (!userId || saving) return;
     setSaving(true);
+    const expiresAtIso = computeStatusExpiryIso(duration);
+    const cleanText = customText.trim() || null;
+    const optimistic: VisibleStudyStatus = {
+      preset,
+      text: cleanText,
+      expires_at: expiresAtIso,
+    };
+    onUpdated?.(optimistic);
     try {
       await socialExtensionRepository.updateStudyStatus(userId, {
         preset,
-        text: customText.trim() || null,
-        expiresInHours: expiresHours,
+        text: cleanText,
+        expiresAtIso,
         visibility,
       });
-      onUpdated?.({
-        preset,
-        text: customText.trim() || null,
-        expires_at: expiresHours ? new Date(Date.now() + expiresHours * 3600 * 1000).toISOString() : null,
-      });
+      await AsyncStorage.setItem(localStatusKey(userId), JSON.stringify(optimistic)).catch(() => {});
       useToastStore.getState().show('Study status updated.', 'success');
       onClose();
     } catch (err) {
+      onUpdated?.(initialStatus ?? null);
       useToastStore.getState().show(err instanceof Error ? err.message : 'Unable to save status.', 'error');
     } finally {
       setSaving(false);
@@ -79,12 +117,14 @@ export function StudyStatusSheet({
   const handleClear = async () => {
     if (!userId || saving) return;
     setSaving(true);
+    onUpdated?.(null);
     try {
       await socialExtensionRepository.updateStudyStatus(userId, { preset: null, text: null });
-      onUpdated?.(null);
+      await AsyncStorage.removeItem(localStatusKey(userId)).catch(() => {});
       useToastStore.getState().show('Study status cleared.', 'info');
       onClose();
     } catch (err) {
+      onUpdated?.(initialStatus ?? null);
       useToastStore.getState().show(err instanceof Error ? err.message : 'Unable to clear status.', 'error');
     } finally {
       setSaving(false);
@@ -111,22 +151,20 @@ export function StudyStatusSheet({
           placeholder="Optional note (e.g., Revising Calculus ch. 4)"
           placeholderTextColor={colors.textTertiary}
           maxLength={60}
-          style={[styles.input, { color: colors.text, backgroundColor: colors.surfaceSecondary, borderColor: colors.borderSubtle }]}
+          style={[
+            styles.input,
+            { color: colors.text, backgroundColor: colors.surfaceSecondary, borderColor: colors.borderSubtle },
+          ]}
         />
 
         <Text style={[styles.label, { color: colors.textSecondary }]}>CLEAR AUTOMATICALLY AFTER</Text>
         <View style={styles.chipWrap}>
-          {[
-            { hours: 1, label: '1 hour' },
-            { hours: 2, label: '2 hours' },
-            { hours: 4, label: '4 hours' },
-            { hours: null, label: 'Until cleared' },
-          ].map((opt) => (
+          {DURATION_OPTIONS.map((opt) => (
             <Chip
-              key={String(opt.hours)}
+              key={opt.id}
               label={opt.label}
-              selected={expiresHours === opt.hours}
-              onPress={() => setExpiresHours(opt.hours)}
+              selected={duration === opt.id}
+              onPress={() => setDuration(opt.id)}
             />
           ))}
         </View>
@@ -141,7 +179,12 @@ export function StudyStatusSheet({
               { id: 'nobody', label: 'Only me' },
             ] as const
           ).map((v) => (
-            <Chip key={v.id} label={v.label} selected={visibility === v.id} onPress={() => setVisibility(v.id)} />
+            <Chip
+              key={v.id}
+              label={v.label}
+              selected={visibility === v.id}
+              onPress={() => setVisibility(v.id)}
+            />
           ))}
         </View>
 
@@ -159,14 +202,19 @@ export function StudyStatusSheet({
 const styles = StyleSheet.create({
   chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   input: {
-    borderRadius: BorderRadius.md,
     borderWidth: 1,
-    paddingHorizontal: Spacing.md,
+    borderRadius: BorderRadius.md,
+    paddingHorizontal: Spacing.sm,
     paddingVertical: 10,
     fontSize: 14,
   },
-  label: { fontSize: 11, fontWeight: '700', letterSpacing: 0.4, marginTop: 4 },
-  actions: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: Spacing.xs },
-  clearBtn: { paddingVertical: 8, paddingHorizontal: 8 },
+  label: { fontSize: 10, fontWeight: '700', letterSpacing: 0.6, marginTop: 4 },
+  actions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: Spacing.xs,
+  },
+  clearBtn: { paddingVertical: 10, paddingHorizontal: 8 },
   clearText: { fontSize: 13, fontWeight: '600' },
 });

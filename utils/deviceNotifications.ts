@@ -60,10 +60,44 @@ export async function configureNotifications() {
     await notifications.setNotificationChannelAsync( 'alarms', {
       name: 'Study alarms',
       importance: notifications.AndroidImportance.MAX,
-      sound: 'default',
+      sound: 'morning_rise.wav',
       vibrationPattern: [ 0, 320, 200, 320 ],
       enableVibrate: true,
       lockscreenVisibility: notifications.AndroidNotificationVisibility.PUBLIC,
+    } );
+
+    const { BUNDLED_SOUND_TONES } = await import( './soundCatalog' );
+    for ( const tone of BUNDLED_SOUND_TONES ) {
+      if ( tone.category === 'alarm' ) {
+        await notifications.setNotificationChannelAsync( `alarms_v2_${ tone.id }`, {
+          name: `Alarms · ${ tone.label }`,
+          importance: notifications.AndroidImportance.MAX,
+          sound: tone.fileName,
+          vibrationPattern: [ 0, 320, 200, 320 ],
+          enableVibrate: true,
+          lockscreenVisibility: notifications.AndroidNotificationVisibility.PUBLIC,
+        } );
+      } else if ( tone.category === 'reminder' || tone.category === 'notification' ) {
+        await notifications.setNotificationChannelAsync( `reminders_v2_${ tone.id }`, {
+          name: `Reminders · ${ tone.label }`,
+          importance: notifications.AndroidImportance.HIGH,
+          sound: tone.fileName,
+          vibrationPattern: [ 0, 220, 140, 220 ],
+          enableVibrate: true,
+        } );
+      }
+    }
+    await notifications.setNotificationChannelAsync( 'alarms_silent_v2', {
+      name: 'Alarms · Silent',
+      importance: notifications.AndroidImportance.MAX,
+      sound: null,
+      enableVibrate: true,
+    } );
+    await notifications.setNotificationChannelAsync( 'reminders_silent_v2', {
+      name: 'Reminders · Silent',
+      importance: notifications.AndroidImportance.HIGH,
+      sound: null,
+      enableVibrate: true,
     } );
   }
 

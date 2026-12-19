@@ -89,7 +89,16 @@ internal object WidgetSnapshotStore {
       views.setOnClickPendingIntent(rootId, launchIntent(context, deepLink, requestCode))
     }
     if (titleId != 0) {
-      views.setTextViewText(titleId, title)
+      val glyph = when (requestCode) {
+        101 -> android.R.drawable.ic_media_play
+        102 -> android.R.drawable.ic_menu_agenda
+        103 -> android.R.drawable.ic_menu_recent_history
+        104 -> android.R.drawable.ic_menu_my_calendar
+        105 -> android.R.drawable.btn_star_big_on
+        else -> android.R.drawable.ic_lock_idle_lock
+      }
+      views.setTextViewCompoundDrawables(titleId, glyph, 0, 0, 0)
+      views.setTextViewText(titleId, "  " + title)
       views.setTextColor(titleId, accentColor)
     }
     if (primaryId != 0) {
@@ -181,6 +190,11 @@ class FocusProgressWidgetProvider : AppWidgetProvider() {
         "focus://",
         103
       )
+      val bar = context.resources.getIdentifier("widget_progress", "id", context.packageName)
+      if (bar != 0) {
+        views.setViewVisibility(bar, android.view.View.VISIBLE)
+        views.setProgressBar(bar, 100, pct, false)
+      }
       appWidgetManager.updateAppWidget(id, views)
     }
   }

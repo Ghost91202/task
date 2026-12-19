@@ -1,3 +1,4 @@
+import {activity} from '../utils/companionEvents';
 // Centralized Reactive Study & Productivity Store
 // Coordinates cross-screen data updates, midnight rollovers, and offline-first cache invalidation.
 
@@ -219,6 +220,8 @@ export const useStudyStore = create<StudyState>( ( set, get ) => ( {
 
     // If session happened today, update immediately
     if ( isToday && ( session.duration_seconds || 0 ) >= 60 ) {
+      if (session.status === 'completed' && session.session_type !== 'break')
+        activity(session.user_id,'FOCUS_COMPLETED',session.id,(session.duration_seconds ?? 0)/60);
       const currentList = get().todaySessions;
       const updatedList = [ session, ...currentList.filter( ( s ) => s.id !== session.id ) ];
       const todayFocusSeconds = updatedList.reduce(
@@ -227,6 +230,7 @@ export const useStudyStore = create<StudyState>( ( set, get ) => ( {
       );
       const todayMinutes = toWholeFocusMinutes( todayFocusSeconds );
       const progressRatio = Math.min( 1, todayMinutes / Math.max( 1, dailyGoalMinutes ) );
+      if (progressRatio >= 1 && get().progressRatio < 1) activity(session.user_id,'GOAL_ACHIEVED',todayKey);
 
       set( {
         activeDateKey: todayKey,

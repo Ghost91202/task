@@ -52,6 +52,7 @@ export function buildReportCsv(payload: ReportExportPayload): string {
     csvRow(['Focus Productivity Report']),
     csvRow(['Generated At', generatedAt.toISOString()]),
     csvRow(['Range', rangeLabel(range)]),
+    csvRow(['Focused Seconds', report.focusSeconds]),
     csvRow(['Focused Minutes', Math.round(report.focusSeconds / 60)]),
     csvRow(['Completed Sessions', report.completedSessions]),
     csvRow(['Completion Rate %', report.completionRate ?? 'N/A']),
@@ -67,8 +68,8 @@ export function buildReportCsv(payload: ReportExportPayload): string {
       csvRow([item.name, item.sessions, Math.round(item.seconds / 60)])
     ),
     '',
-    csvRow(['Session Start', 'Subject', 'Mode', 'Status', 'Duration Minutes', 'Rating']),
-    ...sessions.slice(0, 100).map((session) =>
+    csvRow(['Session Start', 'Subject', 'Mode', 'Status', 'Duration Minutes', 'Rating', 'Duration Seconds']),
+    ...sessions.map((session) =>
       csvRow([
         session.start_time,
         session.subject_id ? (subjectMap.get(session.subject_id) ?? 'General') : 'General',
@@ -76,6 +77,7 @@ export function buildReportCsv(payload: ReportExportPayload): string {
         session.status,
         Math.round((session.duration_seconds ?? 0) / 60),
         session.productivity_rating ?? '',
+        session.duration_seconds ?? 0,
       ])
     ),
   ];
@@ -90,6 +92,7 @@ export function buildReportJson(payload: ReportExportPayload): string {
       generatedAt: generatedAt.toISOString(),
       range: rangeLabel(range),
       summary: {
+        focusSeconds: report.focusSeconds,
         focusedMinutes: Math.round(report.focusSeconds / 60),
         completedSessions: report.completedSessions,
         terminalSessions: report.terminalSessions,
@@ -108,12 +111,13 @@ export function buildReportJson(payload: ReportExportPayload): string {
         minutes: Math.round(item.seconds / 60),
       })),
       dailyFocusSeconds: report.dailyFocusSeconds,
-      recentSessions: sessions.slice(0, 100).map((session) => ({
+      recentSessions: sessions.map((session) => ({
         id: session.id,
         startTime: session.start_time,
         subject: session.subject_id ? (subjectMap.get(session.subject_id) ?? 'General') : 'General',
         focusMode: session.focus_mode,
         status: session.status,
+        durationSeconds: session.duration_seconds ?? 0,
         durationMinutes: Math.round((session.duration_seconds ?? 0) / 60),
         rating: session.productivity_rating,
       })),
@@ -125,7 +129,7 @@ export function buildReportJson(payload: ReportExportPayload): string {
 
 export function buildReportHtml(payload: ReportExportPayload): string {
   const { report, focusInsights, productivityScore, interruptionCount, range, generatedAt } = payload;
-  const focusedMinutes = Math.round(report.focusSeconds / 60);
+  const focusedMinutes = Math.floor(report.focusSeconds / 60);
   const subjectRows = report.subjectSeconds.length > 0
     ? report.subjectSeconds
       .map(
@@ -158,7 +162,7 @@ export function buildReportHtml(payload: ReportExportPayload): string {
   <h1>Focus Productivity Report</h1>
   <div class="meta">${escapeHtml(rangeLabel(range))} · Generated ${escapeHtml(generatedAt.toLocaleString())}</div>
   <div class="grid">
-    <div class="card"><div class="label">Focused Time</div><div class="val">${focusedMinutes} min</div></div>
+    <div class="card"><div class="label">Focused Time</div><div class="val">${focusedMinutes} min ${report.focusSeconds % 60} sec</div></div>
     <div class="card"><div class="label">Completed Sessions</div><div class="val">${report.completedSessions}</div></div>
     <div class="card"><div class="label">Completion Rate</div><div class="val">${report.completionRate !== null ? `${report.completionRate}%` : '—'}</div></div>
     <div class="card"><div class="label">Productivity Score</div><div class="val">${productivityScore?.score !== null && productivityScore?.score !== undefined ? `${productivityScore.score}/100 (${escapeHtml(productivityScore.tier)})` : '—'}</div></div>

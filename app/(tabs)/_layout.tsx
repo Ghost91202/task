@@ -16,14 +16,16 @@ import { useMessagingStore } from '../../stores/messagingStore';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { useTimerStore } from '../../stores/timerStore';
 import { MiniFocusTimer } from '../../components/timer/MiniFocusTimer';
-import { AGE_PROFILES } from '../../theme/ageProfiles';
 import { BorderRadius } from '../../theme/spacing';
 
 const TAB_ICONS: Record<string, { active: keyof typeof Ionicons.glyphMap; inactive: keyof typeof Ionicons.glyphMap; label: string }> = {
-  index: { active: 'home', inactive: 'home-outline', label: 'Home' },
+  index: { active: 'sunny', inactive: 'sunny-outline', label: 'Today' },
+  tasks: { active: 'calendar', inactive: 'calendar-outline', label: 'Plan' },
   timer: { active: 'timer', inactive: 'timer-outline', label: 'Focus' },
-  tasks: { active: 'checkbox', inactive: 'checkbox-outline', label: 'Tasks' },
-  subjects: { active: 'book', inactive: 'book-outline', label: 'Learn' },
+  subjects: { active: 'book', inactive: 'book-outline', label: 'Study' },
+  growth: { active: 'trending-up', inactive: 'trending-up-outline', label: 'Growth' },
+  // Legacy / contextual routes kept hidden from the 5-tab bar so deep links continue to work
+  taskling: { active: 'sparkles', inactive: 'sparkles-outline', label: 'Taskling' },
   community: { active: 'people', inactive: 'people-outline', label: 'Community' },
 };
 
@@ -154,10 +156,9 @@ function AnimatedTabBar({ state, descriptors, emitter, navigateToTab, position }
 
 export default function TabLayout() {
   const { user, isGuest } = useAuthStore();
-  const { colors, reducedMotion, systemReducedMotion, ageProfile } = useSettingsStore();
+  const { colors, reducedMotion, systemReducedMotion } = useSettingsStore();
   const loadInbox = useMessagingStore((s) => s.loadInbox);
   const skipMotion = reducedMotion || systemReducedMotion;
-  const agePolicy = AGE_PROFILES[ageProfile] || AGE_PROFILES.adult;
 
   useEffect(() => {
     if (!isGuest && user?.id) {
@@ -178,17 +179,27 @@ export default function TabLayout() {
           sceneStyle: { backgroundColor: colors.background },
         }}
       >
-        <TopTabs.Screen name="index" options={{ title: 'Home', tabBarAccessibilityLabel: 'Home dashboard' }} />
-        <TopTabs.Screen name="timer" options={{ title: 'Focus', tabBarAccessibilityLabel: 'Focus timer' }} />
-        <TopTabs.Screen name="tasks" options={{ swipeEnabled: false, title: 'Tasks', tabBarAccessibilityLabel: 'Tasks and timeline' }} />
-        <TopTabs.Screen name="subjects" options={{ title: 'Learn', tabBarAccessibilityLabel: 'Learning center' }} />
+        <TopTabs.Screen name="index" options={{ title: 'Today', tabBarAccessibilityLabel: 'Today dashboard' }} />
+        <TopTabs.Screen name="tasks" options={{ swipeEnabled: false, title: 'Plan', tabBarAccessibilityLabel: 'Plan, tasks, and habits' }} />
+        <TopTabs.Screen name="timer" options={{ title: 'Focus', tabBarAccessibilityLabel: 'Focus timer and wellbeing' }} />
+        <TopTabs.Screen name="subjects" options={{ title: 'Study', tabBarAccessibilityLabel: 'Study workspace' }} />
+        <TopTabs.Screen name="growth" options={{ title: 'Growth', tabBarAccessibilityLabel: 'Growth, progress, and insights' }} />
+        <TopTabs.Screen
+          name="taskling"
+          options={{
+            swipeEnabled: false,
+            title: 'Taskling',
+            tabBarAccessibilityLabel: 'Living Taskling companion',
+            hidden: true,
+          }}
+        />
         <TopTabs.Screen
           name="community"
           options={{
             swipeEnabled: false,
             title: 'Community',
             tabBarAccessibilityLabel: 'Community and study rooms',
-            hidden: !agePolicy.communityEnabled,
+            hidden: true,
           }}
         />
       </TopTabs>

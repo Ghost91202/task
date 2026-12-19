@@ -16,7 +16,7 @@ import Animated, {
   useSharedValue,
   withSpring,
 } from 'react-native-reanimated';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { AppText as Text } from '../../components/ui/AppText';
 import { Avatar } from '../../components/ui/Avatar';
@@ -41,6 +41,7 @@ const SECTION_ORDER: CommunitySection[] = ['for_you', 'following', 'groups'];
 
 export default function CommunityScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ section?: string; saved?: string }>();
   const { width: screenWidth } = useWindowDimensions();
   const systemMotionOff = useReducedMotion();
   const reduceMotion = useSettingsStore(s => s.reducedMotion || s.systemReducedMotion) || systemMotionOff;
@@ -51,14 +52,16 @@ export default function CommunityScreen() {
   const totalUnreadMessages = useMessagingStore((s) => s.totalUnreadMessages);
   const loadInbox = useMessagingStore((s) => s.loadInbox);
 
-  const [section, setSection] = useState<CommunitySection>('for_you');
-  const [visitedFollowing, setVisitedFollowing] = useState(false);
+  const section =
+    params.section && SECTION_ORDER.includes(params.section as CommunitySection)
+      ? (params.section as CommunitySection)
+      : 'for_you';
   const [refreshSignal, setRefreshSignal] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const [browsedSeconds, setBrowsedSeconds] = useState(0);
   const [dismissedLimitMinutes, setDismissedLimitMinutes] = useState<number | null>(null);
   const [worldCollapsed, setWorldCollapsed] = useState(false);
-  const [showSavedOnly, setShowSavedOnly] = useState(false);
+  const showSavedOnly = params.saved === '1';
 
   const curSectionIdx = SECTION_ORDER.indexOf(section);
   const pagerX = useSharedValue(-curSectionIdx * screenWidth);
@@ -75,11 +78,16 @@ export default function CommunityScreen() {
   const selectSection = useCallback(
     (next: CommunitySection) => {
       if (next === section) return;
-      if (next === 'following') setVisitedFollowing(true);
-      setSection(next);
-      if (next !== 'for_you' && showSavedOnly) setShowSavedOnly(false);
+      router.setParams({ section: next, saved: undefined });
     },
-    [section, showSavedOnly]
+    [router, section]
+  );
+
+  const setSavedOnly = useCallback(
+    (show: boolean) => {
+      router.setParams({ section: 'for_you', saved: show ? '1' : undefined });
+    },
+    [router]
   );
 
   const sectionSwipeGesture = Gesture.Pan()
@@ -306,7 +314,7 @@ export default function CommunityScreen() {
           <Ionicons name="bookmark" size={14} color={colors.accent} />
           <Text style={[styles.savedNoticeText, { color: colors.text }]}>Showing saved posts</Text>
           <TouchableOpacity
-            onPress={() => setShowSavedOnly(false)}
+            onPress={() => setSavedOnly(false)}
             accessibilityRole="button"
             hitSlop={8}
           >
@@ -332,10 +340,7 @@ export default function CommunityScreen() {
             {!isGuest && (
               <TouchableOpacity
                 onPress={() =>
-                  setShowSavedOnly((v) => {
-                    if (!v && section !== 'for_you') setSection('for_you');
-                    return !v;
-                  })
+                  setSavedOnly(!showSavedOnly)
                 }
                 accessibilityRole="button"
                 accessibilityLabel={showSavedOnly ? 'Show all posts' : 'View saved posts'}
@@ -439,7 +444,7 @@ export default function CommunityScreen() {
             </View>
 
             <View style={{ width: screenWidth, flex: 1 }}>
-              {visitedFollowing && <AppErrorBoundary scope="Following Feed" compact>
+              {section === 'following' && <AppErrorBoundary scope="Following Feed" compact>
                 <FeedView
                   key={userId + ":following"}
                   initialFilter="following"

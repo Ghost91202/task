@@ -173,10 +173,27 @@ export default function ShareStudioScreen() {
   const captureNativeBase64 = async (): Promise<string | null> => {
     if (Platform.OS === 'web' || !svgRef.current?.toDataURL) return null;
     return new Promise<string | null>((resolve) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          resolve(null);
+        }
+      }, 2500);
       try {
-        svgRef.current!.toDataURL!((base64) => resolve(base64 || null));
+        svgRef.current!.toDataURL!((base64) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          const cleaned = (base64 || '').replace(/^data:image\/[a-zA-Z+]+;base64,/, '').trim();
+          resolve(cleaned || null);
+        });
       } catch {
-        resolve(null);
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve(null);
+        }
       }
     });
   };

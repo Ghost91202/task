@@ -7,6 +7,7 @@ import {
 	serializeRecurrenceRule,
 	type PureReminderRecurrence,
 } from './reminderSchedule';
+import { resolveNotificationSound } from './soundCatalog';
 
 export type ReminderMode = 'reminder' | 'alarm';
 export type ReminderRecurrence = PureReminderRecurrence;
@@ -23,7 +24,7 @@ export interface LocalReminder {
 	recurrence?: ReminderRecurrence;
 	customDays?: number[];
 	mode?: ReminderMode;
-	sound?: 'default' | 'gentle' | 'standard' | 'strong' | 'silent';
+	sound?: string;
 	vibrate?: boolean;
 	snoozeMinutes?: number;
 	data?: Record<string, unknown>;
@@ -247,12 +248,21 @@ export async function scheduleLocalReminder( reminder: LocalReminder ): Promise<
 	if ( occurrences.length === 0 ) return [];
 
 	const notifications = await import( 'expo-notifications' );
-	const permission = await notifications.getPermissionsAsync();
-	if ( !permission.granted ) return [];
+	let permission = await notifications.getPermissionsAsync();
+	if ( !permission.granted && permission.canAskAgain ) {
+		const { configureNotifications } = await import( './deviceNotifications' );
+		await configureNotifications();
+		permission = await notifications.requestPermissionsAsync();
+	}
+	if ( !permission.granted ) {
+		throw new Error( 'Enable Android notification permission so alarms and reminders can ring.' );
+	}
 
 	const registry = await readRegistry();
 	const identifiers: string[] = [];
-	const channelId = reminder.mode === 'alarm' ? 'alarms' : 'reminders';
+	const { resolveNotificationSound } = await import( './soundCatalog' );
+	const resolvedSound = resolveNotificationSound( reminder.sound, reminder.mode === 'alarm' ? 'alarm' : 'reminder' );
+	const channelId = resolvedSound.channelId;
 
 	for ( let index = 0; index < occurrences.length; index++ ) {
 		const occurrence = occurrences[ index ];
@@ -263,7 +273,7 @@ export async function scheduleLocalReminder( reminder: LocalReminder ): Promise<
 				content: {
 					title: reminder.title,
 					body: reminder.body,
-					sound: reminder.sound === 'silent' ? false : 'default',
+					sound: resolvedSound.soundValue,
 					vibrate: reminder.vibrate === false ? undefined : [ 0, 300, 200, 300 ],
 					categoryIdentifier: getCategoryIdentifier( reminder ),
 					data: {
@@ -284,7 +294,11 @@ export async function scheduleLocalReminder( reminder: LocalReminder ): Promise<
 				},
 			} );
 			identifiers.push( identifier );
-		} catch { }
+		} catch ( err ) {
+			if ( index === 0 ) {
+				throw new Error( err instanceof Error ? err.message : 'Unable to schedule alarm on Android.' );
+			}
+		}
 	}
 
 	if ( identifiers.length === 0 ) return [];
@@ -329,8 +343,16 @@ export async function snoozeLocalReminder( reminderId: string, minutes: number )
 	}
 
 	const notifications = await import( 'expo-notifications' );
-	const permission = await notifications.getPermissionsAsync();
+	let permission = await notifications.getPermissionsAsync();
+	if ( !permission.granted && permission.canAskAgain ) {
+		permission = await notifications.requestPermissionsAsync();
+	}
 	if ( !permission.granted ) return [];
+
+	const soundConfig = resolveNotificationSound(
+		row.sound ?? undefined,
+		row.notification_mode === 'alarm' ? 'alarm' : 'reminder'
+	);
 
 	try {
 		const scheduledId = await notifications.scheduleNotificationAsync( {
@@ -338,7 +360,7 @@ export async function snoozeLocalReminder( reminderId: string, minutes: number )
 			content: {
 				title: row.title,
 				body: `Snoozed (${ safeMinutes } min): ${ row.body }`,
-				sound: row.sound === 'silent' ? false : 'default',
+				sound: soundConfig.soundValue,
 				vibrate: row.vibrate === 0 ? undefined : [ 0, 300, 200, 300 ],
 				categoryIdentifier: row.notification_mode === 'alarm' ? '7ask_study_alarm' : '7ask_task_reminder',
 				data: {
@@ -353,7 +375,7 @@ export async function snoozeLocalReminder( reminderId: string, minutes: number )
 			trigger: {
 				type: notifications.SchedulableTriggerInputTypes.DATE,
 				date: snoozedAt,
-				channelId: row.notification_mode === 'alarm' ? 'alarms' : 'reminders',
+				channelId: soundConfig.channelId,
 			},
 		} );
 		const registry = await readRegistry();

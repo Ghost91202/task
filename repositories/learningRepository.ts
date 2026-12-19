@@ -1,3 +1,4 @@
+import {activity} from '../utils/companionEvents';
 import * as Crypto from 'expo-crypto';
 import type { SQLiteVariadicBindParams } from 'expo-sqlite';
 import { accountTransaction, enqueueSync, getDb, getLocalExamAttempts, getLocalExamQuestions, getQueuedRecordActions, removeQueuedRecord, saveLocalExamAttempt, saveLocalExamQuestion, deleteLocalExamQuestion } from '../database/localDb';
@@ -266,6 +267,7 @@ export const learningRepository = {
       [ plan.id, plan.user_id, plan.title, plan.description, plan.status, plan.created_at, plan.updated_at ]
     );
     await queueCloudChange( 'insert', 'study_plans', plan );
+    activity(userId,'PLAN_CREATED',plan.id);
     return plan;
   },
 
@@ -353,6 +355,7 @@ export const learningRepository = {
     );
     await queueCloudChange( 'insert', 'study_plan_tasks', task );
     await scheduleLearningReminder( 'task', task.id, userId, task.title, task.due_at );
+    activity(userId,'TASK_CREATED',task.id);
     return task;
   },
 
@@ -374,6 +377,7 @@ export const learningRepository = {
       updated_at: now(),
     } );
     if ( completed ) {
+      if (!task.completed_at) activity(userId,'TASK_COMPLETED',taskId);
       await cancelLearningReminder( 'task', taskId );
       void ( async () => {
         try {
@@ -992,6 +996,7 @@ export const learningRepository = {
       created_at: note.created_at,
       updated_at: note.updated_at,
     } );
+    activity(userId,'JOURNAL_SAVED',note.id);
     return note;
   },
 

@@ -27,6 +27,7 @@ import {
   type ReminderRecurrence,
 } from '../utils/reminderEngine';
 import { parseRecurrenceRule } from '../utils/reminderSchedule';
+import { getTonesForCategory, previewBundledTone, resolveNotificationSound, stopTonePreview } from '../utils/soundCatalog';
 import { BorderRadius, Spacing } from '../theme/spacing';
 import { Typography } from '../theme/typography';
 import type { StudyTask } from '../types';
@@ -42,28 +43,40 @@ const RECURRENCE_OPTIONS: { id: ReminderRecurrence; label: string }[] = [
 ];
 
 const WEEKDAY_LABELS = [ 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat' ];
-const SOUND_OPTIONS: { id: NonNullable<LocalReminder['sound']>; label: string }[] = [
-  { id: 'gentle', label: 'Gentle' },
-  { id: 'standard', label: 'Standard' },
-  { id: 'strong', label: 'Strong' },
+const ALARM_TONE_OPTIONS: { id: NonNullable<LocalReminder['sound']>; label: string }[] = [
+  ...getTonesForCategory( 'alarm' ).map( ( t ) => ( { id: t.id, label: t.label } ) ),
   { id: 'silent', label: 'Silent' },
 ];
+const ALARM_CATEGORIES = [
+  { id: 'wake', label: 'Wake-up' },
+  { id: 'study', label: 'Study Session' },
+  { id: 'exam', label: 'Exam' },
+  { id: 'task', label: 'Task Deadline' },
+  { id: 'habit', label: 'Habit' },
+  { id: 'break', label: 'Break' },
+  { id: 'custom', label: 'Custom' },
+] as const;
 const SNOOZE_OPTIONS = [ 5, 10, 15, 30 ];
 
 export default function AlarmEditorScreen() {
   const { id } = useLocalSearchParams<{ id?: string }>();
   const router = useRouter();
   const { user } = useAuthStore();
-  const { colors, defaultSnoozeMinutes, defaultAlarmSound, alarmVibrationEnabled, previewSound } = useSettingsStore();
+  const { colors, defaultSnoozeMinutes, defaultAlarmSound, alarmVibrationEnabled } = useSettingsStore();
   const { subjects, loadSubjects } = useSubjectStore();
   const userId = user?.id || 'guest_user';
+
+  const initialTone = defaultAlarmSound === 'silent'
+    ? 'silent'
+    : ( resolveNotificationSound( defaultAlarmSound, 'alarm' ).toneSpec?.id ?? 'morning_rise' );
 
   const [ name, setName ] = useState( '' );
   const [ date, setDate ] = useState( getCurrentLocalDate() );
   const [ time, setTime ] = useState( '08:00' );
+  const [ alarmCategory, setAlarmCategory ] = useState<string>( 'study' );
   const [ recurrence, setRecurrence ] = useState<ReminderRecurrence>( 'ONCE' );
   const [ customDays, setCustomDays ] = useState<number[]>( [ 1, 3, 5 ] );
-  const [ sound, setSound ] = useState<NonNullable<LocalReminder['sound']>>( defaultAlarmSound );
+  const [ sound, setSound ] = useState<NonNullable<LocalReminder['sound']>>( initialTone );
   const [ vibrate, setVibrate ] = useState( alarmVibrationEnabled );
   const [ snoozeMinutes, setSnoozeMinutes ] = useState( defaultSnoozeMinutes );
   const [ subjectId, setSubjectId ] = useState<string | null>( null );
@@ -78,6 +91,9 @@ export default function AlarmEditorScreen() {
     void learningRepository.getTasks( userId ).then( ( rows ) => {
       setTasks( rows.filter( ( t ) => !t.completed_at ).slice( 0, 12 ) );
     } ).catch( () => { } );
+    return () => {
+      stopTonePreview();
+    };
   }, [ loadSubjects, userId ] );
 
   useEffect( () => {
@@ -94,7 +110,10 @@ export default function AlarmEditorScreen() {
       const parsed = parseRecurrenceRule( existing.recurrence_rule );
       setRecurrence( parsed.recurrence );
       if ( parsed.customDays.length > 0 ) setCustomDays( parsed.customDays );
-      setSound( ( existing.sound as LocalReminder['sound'] ) || 'standard' );
+      const resolvedExisting = existing.sound === 'silent'
+        ? 'silent'
+        : ( resolveNotificationSound( existing.sound, 'alarm' ).toneSpec?.id ?? 'morning_rise' );
+      setSound( resolvedExisting );
       setVibrate( existing.vibrate !== 0 );
       setSnoozeMinutes( existing.snooze_minutes || 10 );
       if ( existing.source_id ) setLinkedTaskId( existing.source_id );
@@ -132,6 +151,7 @@ export default function AlarmEditorScreen() {
       }
       const alarmId = id || `custom-alarm-${ Crypto.randomUUID() }`;
       const linkedTask = tasks.find( ( t ) => t.id === linkedTaskId );
+      const categoryLabel = ALARM_CATEGORIES.find( ( c ) => c.id === alarmCategory )?.label ?? 'Study';
       const bodyParts = [
         selectedSubject ? selectedSubject.name : null,
         linkedTask ? linkedTask.title : null,
@@ -143,7 +163,7 @@ export default function AlarmEditorScreen() {
         sourceType: 'alarm',
         sourceId: linkedTaskId,
         title: clean,
-        body: bodyParts.length > 0 ? `Study alarm · ${ bodyParts.join( ' — ' ) }` : 'Time for your scheduled study block',
+        body: bodyParts.length > 0 ? `${ categoryLabel } · ${ bodyParts.join( ' — ' ) }` : `${ categoryLabel } · Time for your scheduled block`,
         scheduledAt,
         recurrence,
         customDays,
@@ -153,6 +173,7 @@ export default function AlarmEditorScreen() {
         snoozeMinutes,
         data: {
           kind: 'alarm',
+          alarmCategory,
           subjectId,
           taskId: linkedTaskId,
           userId,
@@ -160,12 +181,15 @@ export default function AlarmEditorScreen() {
       } );
 
       useToastStore.getState().show(
-        granted ? 'Study alarm saved.' : 'Alarm saved locally. Enable device notifications in settings for alerts.',
+        granted ? 'Study alarm scheduled.' : 'Alarm saved locally. Enable device notifications for OS sound.',
         granted ? 'success' : 'warning'
       );
       router.back();
-    } catch {
-      useToastStore.getState().show( 'Could not save study alarm.', 'error' );
+    } catch ( err ) {
+      useToastStore.getState().show(
+        err instanceof Error ? err.message : 'Could not save study alarm.',
+        'error'
+      );
     } finally {
       setSaving( false );
     }
@@ -224,6 +248,20 @@ export default function AlarmEditorScreen() {
       </View>
 
       <View style={styles.section}>
+        <Text style={[ styles.label, { color: colors.textSecondary } ]}>ALARM CATEGORY</Text>
+        <View style={styles.chipWrap}>
+          {ALARM_CATEGORIES.map( ( cat ) => (
+            <Chip
+              key={cat.id}
+              label={cat.label}
+              selected={alarmCategory === cat.id}
+              onPress={() => setAlarmCategory( cat.id )}
+            />
+          ) )}
+        </View>
+      </View>
+
+      <View style={styles.section}>
         <Text style={[ styles.label, { color: colors.textSecondary } ]}>REPEAT SCHEDULE</Text>
         <View style={styles.chipWrap}>
           {RECURRENCE_OPTIONS.map( ( opt ) => (
@@ -256,7 +294,7 @@ export default function AlarmEditorScreen() {
             <TouchableOpacity
               onPress={() => {
                 if ( vibrate ) Haptics.notificationAsync( Haptics.NotificationFeedbackType.Success ).catch( () => { } );
-                void previewSound( sound === 'gentle' ? 'ocean' : sound === 'strong' ? 'rain' : 'forest' );
+                void previewBundledTone( sound );
               }}
               accessibilityRole="button"
             >
@@ -265,12 +303,19 @@ export default function AlarmEditorScreen() {
           )}
         </View>
         <View style={styles.chipWrap}>
-          {SOUND_OPTIONS.map( ( opt ) => (
+          {ALARM_TONE_OPTIONS.map( ( opt ) => (
             <Chip
               key={opt.id}
               label={opt.label}
               selected={sound === opt.id}
-              onPress={() => setSound( opt.id )}
+              onPress={() => {
+                setSound( opt.id );
+                if ( opt.id !== 'silent' ) {
+                  void previewBundledTone( opt.id );
+                } else {
+                  stopTonePreview();
+                }
+              }}
             />
           ) )}
         </View>

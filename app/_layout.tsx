@@ -1,3 +1,4 @@
+import {activity} from '../utils/companionEvents';
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, AppState, Platform, View } from 'react-native';
 import { Stack, useGlobalSearchParams, useRouter, useSegments } from 'expo-router';
@@ -15,6 +16,8 @@ import { ToastHost, useToastStore } from '../components/ui/Toast';
 import { AppAlertHost } from '../components/ui/AppAlertHost';
 import { AppErrorBoundary } from '../components/ui/AppErrorBoundary';
 import { BlockedFeedbackModal } from '../components/wellbeing/BlockedFeedbackModal';
+import { TasklingOverlay } from '../components/taskling/TasklingOverlay';
+import { useTasklingStore } from '../stores/tasklingStore';
 import {
   setShieldOwner,
   consumePendingBlockedFeedback,
@@ -87,14 +90,25 @@ export default function RootLayout() {
 
   useEffect( () => {
     if ( Platform.OS !== 'web' ) return;
-    return subscribeToStudyStorageTabConflict( () => {
+    const onUnhandledRejection = ( event: PromiseRejectionEvent ) => {
+      const reason = event.reason;
+      if ( reason instanceof Error && reason.name === 'StudyStorageTabConflictError' ) {
+        event.preventDefault();
+      }
+    };
+    window.addEventListener( 'unhandledrejection', onUnhandledRejection );
+    const unsubscribe = subscribeToStudyStorageTabConflict( () => {
       useToastStore.getState().show(
         STUDY_STORAGE_TAB_CONFLICT_MESSAGE,
         'warning',
-        15000,
+        6000,
         { label: 'Reload', onPress: () => window.location.reload() }
       );
     } );
+    return () => {
+      window.removeEventListener( 'unhandledrejection', onUnhandledRejection );
+      unsubscribe();
+    };
   }, [] );
 
   const onHomeTab = segments[ 0 ] === '(tabs)';
@@ -312,7 +326,10 @@ export default function RootLayout() {
   useEffect( () => {
     if (!isLoading) setShieldOwner(activeUserId ?? '');
     if ( !isLoading && activeUserId ) {
-      void initTimer( activeUserId );
+      void initTimer( activeUserId ).catch( ( error: unknown ) => {
+        if ( error instanceof Error && error.name === 'StudyStorageTabConflictError' ) return;
+        console.warn( '[Timer] Init failed:', error );
+      } );
     }
   }, [ activeUserId, initTimer, isLoading ] );
 
@@ -366,7 +383,14 @@ export default function RootLayout() {
 
   useEffect( () => {
     if ( !isLoading ) {
-      void loadPreferences( activeUserId ?? 'guest_user' );
+      void loadPreferences( activeUserId ?? 'guest_user' ).catch( ( error: unknown ) => {
+        if ( error instanceof Error && error.name === 'StudyStorageTabConflictError' ) return;
+        console.warn( '[Settings] Load preferences failed:', error );
+      } );
+      void useTasklingStore.getState().hydrate( activeUserId ?? 'guest_user' ).catch( ( error: unknown ) => {
+        if ( error instanceof Error && error.name === 'StudyStorageTabConflictError' ) return;
+        console.warn( '[Taskling] Hydrate failed:', error );
+      } );
     }
   }, [ activeUserId, isLoading, loadPreferences ] );
 
@@ -376,7 +400,11 @@ export default function RootLayout() {
     if ( Platform.OS !== 'android' ) return;
     const checkBlocked = () => {
       const pending = consumePendingBlockedFeedback();
-      if ( pending ) setBlockedFeedback( pending );
+      if (pending) {
+        setBlockedFeedback(pending);
+        const owner=useTasklingStore.getState().activeUserId;
+        if (owner) activity(owner,'RESTRICTION_ACTIVATED');
+      }
     };
     checkBlocked();
     const sub = AppState.addEventListener( 'change', ( nextState ) => {
@@ -413,13 +441,19 @@ export default function RootLayout() {
             <Stack.Screen name="(auth)/reset-password" options={{ headerShown: false }} />
           </Stack>
         </AppErrorBoundary>
+        {activeUserId && <TasklingOverlay key={activeUserId} owner={activeUserId} />}
         <ToastHost />
         <AppAlertHost />
         <BlockedFeedbackModal
           feedback={blockedFeedback}
+          onDismiss={() => setBlockedFeedback(null)}
+          onDetails={() => {
+            setBlockedFeedback(null);
+            router.push({ pathname: '/(tabs)/timer', params: { view: 'wellbeing' } });
+          }}
           onReturnToFocus={() => {
             setBlockedFeedback( null );
-            router.push( '/(tabs)/timer' );
+            router.push({ pathname: '/(tabs)/timer', params: { view: 'timer' } });
           }}
           onAllowTemporaryException={( pkg ) => {
             setTemporaryException( pkg, Date.now() + 5 * 60_000 );

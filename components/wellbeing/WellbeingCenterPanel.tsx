@@ -32,11 +32,15 @@ import {
   applyProfile,
 } from '../../repositories/shieldProfiles';
 import {
+  countdownDuration,
+  countdownPresets,
   defaultProfiles,
   icons,
   palette,
   nextWindow,
-  shieldStatus,
+  readShieldHealth,
+  studyProtection,
+  needsShieldConsent,
   validWindow,
   withSelection,
   type ShieldProfile,
@@ -48,6 +52,9 @@ import { detectAppCategory, isRestrictionActiveAt } from '../../utils/digitalWel
 import {
   getPermissionHealth,
   openAccessibilitySettings,
+  openOverlaySettings,
+  openNotificationSettings,
+  setSmartShield,
   openUsageAccessSettings,
   setAccessibilityConsent,
   setDetoxUntil,
@@ -76,7 +83,6 @@ const emptyHistory = (): WellbeingPermissionHistory => ({
   everGranted: {},
   dismissed: {},
 });
-const DETOX_PRESETS = [30, 60, 120, 240];
 
 function buildActiveDetoxState(minutes: number): ActiveDetoxState {
   const now = Date.now();
@@ -84,7 +90,7 @@ function buildActiveDetoxState(minutes: number): ActiveDetoxState {
     id: `detox_${now}`,
     durationMinutes: minutes,
     startedAtMs: now,
-    endsAtMs: now + minutes * 60_000,
+    endsAtMs: now + countdownDuration(String(minutes)),
   };
 }
 
@@ -114,7 +120,7 @@ export function WellbeingCenterPanel({ userId }: { userId: string }) {
   const setStrict = useTimerStore((s) => s.setStrictFocusEnabled);
   const idle = useTimerStore((s) => s.status === 'idle');
   const [tab, setTab] = useState<ShieldTab>('Overview');
-  const [setup, setSetup] = useState<'wizard' | 'picker' | null>(null);
+  const [setup, setSetup] = useState<'wizard' | 'picker' | 'consent' | null>(null);
   const [state, setState] = useState<ShieldState | null>(null);
   const [health, setHealth] = useState<AndroidPermissionHealth | null>(null);
   const [screen, setScreen] = useState<number | null>(null);
@@ -130,12 +136,19 @@ export function WellbeingCenterPanel({ userId }: { userId: string }) {
   const [showPermissions, setShowPermissions] = useState(false);
   const [now, setNow] = useState(Date.now);
   const saving = useRef(false);
+  const changingCountdown = useRef(false);
+  const [goal, setGoal] = useState('');
+  const [quickMinutes, setQuickMinutes] = useState('15');
+  const refreshId = useRef(0);
   const lastWrittenUsage = useRef<Map<string, string>>(new Map());
   const active = state?.profiles.find((p) => p.id === state.active);
   const native = Platform.OS === 'android' && isDigitalWellbeingModuleAvailable;
 
   const refresh = useCallback(async () => {
-    const status = await getPermissionHealth();
+    const id = ++refreshId.current;
+    const current = () => refreshId.current === id;
+    const status = await readShieldHealth(getPermissionHealth, active?.apps ?? [], current);
+    if (!current()) return;
     setHealth(status);
     setNow(Date.now());
     setPermHistory((prev) => {
@@ -166,6 +179,7 @@ export function WellbeingCenterPanel({ userId }: { userId: string }) {
     }
     const selected = active?.apps.map((app) => app.packageName) ?? [];
     const summary = await todayUsage(selected);
+    if (!current()) return;
     setScreen(summary?.total ?? null);
     const rows = summary?.rows ?? [];
     setUsage(
@@ -205,7 +219,8 @@ export function WellbeingCenterPanel({ userId }: { userId: string }) {
         if (!mounted) return;
         setState(saved);
         setName(saved.profiles.find((row) => row.id === saved.active)?.name ?? '');
-        if (session) setDetox(JSON.parse(session));
+        setGoal(saved.profiles.find(row => row.id === saved.active)?.goal ?? '');
+        setDetox(session ? JSON.parse(session) : null);
         if (savedHistory) {
           try {
             const parsed = JSON.parse(savedHistory) as Partial<WellbeingPermissionHistory>;
@@ -228,29 +243,39 @@ export function WellbeingCenterPanel({ userId }: { userId: string }) {
 
   useEffect(() => {
     if (!active) return;
+    const invalidate = () => { refreshId.current++; };
     const read = () => void refresh().catch(() => setHealth(null));
     read();
     const listener = AppState.addEventListener('change', (next) => {
       if (next === 'active') read();
     });
-    return () => listener.remove();
-  }, [active, refresh]);
+    return () => {
+      invalidate();
+      listener.remove();
+    };
+  }, [active, refresh, idle, strict, tab, setup]);
 
   const finish = useCallback(
     async (session: ActiveDetoxState, success: boolean) => {
-      setDetox(null);
-      setDetoxUntil(0);
-      await wellbeingRepository.saveDetoxSession(userId, {
-        id: session.id,
-        duration_minutes: session.durationMinutes,
-        completed: success,
-        started_at: new Date(session.startedAtMs).toISOString(),
-        ended_at: new Date().toISOString(),
-      });
-      await AsyncStorage.removeItem(detoxStorageKey(userId));
-      if (success) {
-        setCompleted((value) => value + 1);
-        await habitRepository.markCompletedIfEligible(userId, { detoxCompletedToday: 1 });
+      if (changingCountdown.current) return;
+      changingCountdown.current = true;
+      try {
+        setDetoxUntil(userId, 0);
+        await wellbeingRepository.saveDetoxSession(userId, {
+          id: session.id,
+          duration_minutes: session.durationMinutes,
+          completed: success,
+          started_at: new Date(session.startedAtMs).toISOString(),
+          ended_at: new Date(success ? session.endsAtMs : Date.now()).toISOString(),
+        });
+        await AsyncStorage.removeItem(detoxStorageKey(userId));
+        setDetox(null);
+        if (success) {
+          setCompleted(value => value + 1);
+          await habitRepository.markCompletedIfEligible(userId, { detoxCompletedToday: 1 });
+        }
+      } finally {
+        changingCountdown.current = false;
       }
     },
     [userId]
@@ -258,23 +283,46 @@ export function WellbeingCenterPanel({ userId }: { userId: string }) {
 
   useEffect(() => {
     if (!detox) return;
-    const timer = setTimeout(
-      () => {
-        if (Date.now() >= detox.endsAtMs)
-          void finish(detox, true).catch(() => setError('Could not update detox history.'));
-        else setNow(Date.now());
-      },
-      Math.max(0, Math.min(30000, detox.endsAtMs - Date.now()))
-    );
-    return () => clearTimeout(timer);
-  }, [detox, finish, now]);
+    let cancelled = false;
+    const tick = async () => {
+      const status = await getPermissionHealth();
+      if (cancelled || changingCountdown.current) return;
+      const time = Date.now();
+      // Reconcile clock corrections without re-enabling a revoked service.
+      const end = status.detoxUntil || detox.endsAtMs;
+      if (end <= time) {
+        await finish(detox, true);
+        return;
+      }
+      if (Math.abs(end - detox.endsAtMs) > 1000) {
+        const adjusted = { ...detox, endsAtMs: end, startedAtMs: end - detox.durationMinutes * 60000 };
+        setDetox(adjusted);
+        await AsyncStorage.setItem(detoxStorageKey(userId), JSON.stringify(adjusted));
+      }
+      setHealth(status);
+      setNow(time);
+    };
+    const timer = setTimeout(() => {
+      void tick().catch(() => setError('Could not update countdown. Reopen Digital wellbeing to retry.'));
+    }, Math.max(0, Math.min(15000, detox.endsAtMs - Date.now())));
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [detox, finish, now, userId]);
 
   useEffect(() => {
-    const remaining = (health?.breakUntil ?? 0) - Date.now();
+    const time = Date.now();
+    const ends = [health?.breakUntil, health?.studyUntil, ...Object.values(health?.quickUntil ?? {})]
+      .filter((end): end is number => !!end && end > time);
+    if (active?.schedules.some(item => item.enabled)) ends.push(time + 60000 - (time % 60000));
+    const remaining = Math.min(...ends) - time;
     if (remaining <= 0 || remaining > 86400000) return;
-    const timer = setTimeout(() => void refresh(), remaining + 300);
+    const timer = setTimeout(() => {
+      setNow(Date.now());
+      if (health?.breakUntil && health.breakUntil > time && health.breakUntil <= Date.now()) {
+        void refresh().catch(() => setHealth(null));
+      }
+    }, remaining + 300);
     return () => clearTimeout(timer);
-  }, [health, refresh]);
+  }, [health, active, now, refresh]);
 
   const body = { color: colors.textSecondary, lineHeight: 20, fontSize: Typography.fontSize.sm };
   const caption = { color: colors.textSecondary, fontSize: Typography.fontSize.xs, lineHeight: 17 };
@@ -296,9 +344,16 @@ export function WellbeingCenterPanel({ userId }: { userId: string }) {
   const snapshot = state;
   const upcoming = nextWindow(profile.schedules, new Date(now));
   const paused = (health?.breakUntil ?? 0) > now;
+  const smart = !!health?.smartRunning && !!health.smartEnabled;
   const advanced = !!health?.advancedAvailable && !!health.accessibilityConsent;
-  const ready = advanced && !paused && health?.accessibilityConnected && !!health.filterCount;
-  const status = shieldStatus(health, now);
+  const { ready, running, available, title: status } = studyProtection(health, profile.apps, strict, now);
+  const subjectName = profile.subject
+    ? subjects.find(subject => subject.id === profile.subject)?.name ?? 'Unavailable subject'
+    : 'Any subject';
+  const countdownActive = ready && (health?.detoxUntil ?? 0) > now;
+  const quickActive = ready && Object.values(health?.quickUntil ?? {}).some(end => end > now);
+  const scheduled = ready && profile.schedules.some(item => isRestrictionActiveAt(item, new Date(now)));
+  const manuallyBlocking = ready && !!health?.manualBlock;
   const statusColor = ready ? colors.accent : paused ? colors.warning : colors.textSecondary;
   const permInput = {
     isAndroid: Platform.OS === 'android',
@@ -334,7 +389,10 @@ export function WellbeingCenterPanel({ userId }: { userId: string }) {
       setState(saved);
       const selected = saved.profiles.find((row) => row.id === saved.active)!;
       if (selected.id !== profile.id || selected.name !== profile.name) setName(selected.name);
-      if (selected.id !== profile.id) setRule(blankRule());
+      if (selected.id !== profile.id) {
+        setRule(blankRule());
+        setGoal(selected.goal ?? '');
+      }
       void refreshShieldReminders(userId, notificationsEnabled).catch(() =>
         setError('Check Android notification permissions.')
       );
@@ -354,7 +412,14 @@ export function WellbeingCenterPanel({ userId }: { userId: string }) {
   const edit = (changes: Partial<ShieldProfile>) => void replace({ ...profile, ...changes }).catch(() => {});
   const change = (next: ShieldState) => {
     if (hapticsEnabled) void Haptics.selectionAsync().catch(() => {});
-    void commit(next).catch(() => {});
+    const apply = () => void commit(next).catch(() => {});
+    if (next.active !== profile.id && (countdownActive || quickActive || manuallyBlocking || running || scheduled)) {
+      Alert.alert('Switch the active group?',
+        'Countdown and study rules will follow the new selection. Apps outside the new group lose their Quick Blocks. Only the new group’s schedules, limits and manual setting will apply.',
+        [{ text: 'Cancel', style: 'cancel' }, { text: 'Switch group', onPress: apply }]);
+      return;
+    }
+    apply();
   };
 
   function create(duplicate: boolean, id: string) {
@@ -363,12 +428,31 @@ export function WellbeingCenterPanel({ userId }: { userId: string }) {
       active: id,
       profiles: [
         ...snapshot.profiles,
-        { ...row, id, name: duplicate ? `${row.name} copy` : 'Custom Profile' },
+        { ...row, id, manual: false, name: duplicate ? `${row.name} copy` : 'Custom Profile' },
       ],
     });
   }
 
+  async function toggleSmart(enable: boolean) {
+    try {
+      setError('');
+      if (enable) {
+        const checked = await applyProfile(userId, profile);
+        if (!checked.apps.length || checked.apps.length !== profile.apps.length) {
+          setError('Review the selected apps before starting Smart Shield.');
+          return;
+        }
+      }
+      if (!setSmartShield(userId, enable)) throw new Error();
+      await refresh();
+    } catch {
+      setError('Could not change Smart Shield. Check Android permissions and retry.');
+    }
+  }
+
   async function startDetox(duration: number) {
+    if (changingCountdown.current || detox || !countdownDuration(String(duration))) return;
+    changingCountdown.current = true;
     const next = buildActiveDetoxState(duration);
     try {
       await wellbeingRepository.saveDetoxSession(userId, {
@@ -379,10 +463,15 @@ export function WellbeingCenterPanel({ userId }: { userId: string }) {
       await AsyncStorage.setItem(detoxStorageKey(userId), JSON.stringify(next));
       setNow(Date.now());
       setDetox(next);
-      setDetoxUntil(next.endsAtMs);
+      if (ready && !setDetoxUntil(userId, next.endsAtMs)) {
+        setError('Countdown started without app blocking. Review Shield access.');
+      }
+      void refresh().catch(() => setHealth(null));
       if (hapticsEnabled) void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     } catch {
       setError('Could not start a local detox.');
+    } finally {
+      changingCountdown.current = false;
     }
   }
 
@@ -394,22 +483,56 @@ export function WellbeingCenterPanel({ userId }: { userId: string }) {
             <Text style={caption}>
               {profile.icon} {profile.name}
             </Text>
-            <Text style={[styles.heroStatus, { color: colors.text }]}>{status}</Text>
+            <Text style={[styles.heroStatus, { color: colors.text }]}>{manuallyBlocking ? 'Manual blocking' : countdownActive ? 'Countdown active' : quickActive ? 'Quick Block active' : scheduled ? 'Schedule active' : status}</Text>
           </View>
           <View style={[styles.statusPill, { backgroundColor: colors.surfaceSecondary, borderColor: statusColor }]}>
             <View style={[styles.statusDot, { backgroundColor: statusColor }]} />
             <Text style={[styles.statusPillText, { color: statusColor }]}>
-              {ready ? 'Active' : paused ? 'Paused' : 'Standard'}
+              {manuallyBlocking || countdownActive || quickActive || scheduled ? 'Blocking' : running ? 'Studying' : paused ? 'Paused' : ready ? 'Ready' : 'Off'}
             </Text>
           </View>
         </View>
 
         <Text style={body}>
-          {profile.apps.length} selected · {ready ? health?.filterCount : 0} in native filter
-          {!ready ? ' · Offline focus active, cross-app blocking off.' : ''}
+          {profile.apps.length} selected · {health?.filterCount ?? 0} verified by Android
+          {running ? ' · Study rule active.' : ready && strict
+            ? ' · Starts with a matching focus session.' : ' · Study blocking is inactive.'}
         </Text>
 
-        {advanced && !paused && (
+        {health?.smartAvailable && (
+          <View style={styles.stack}>
+            <Text style={sectionTitle}>Smart Shield · {smart ? paused ? 'Paused' : 'Running' : 'Off'}</Text>
+            <Text style={caption}>
+              Usage access checks which app is open. Appear on top shows a focus screen over selected apps.
+              Your activity stays on this device. Stop anytime from the notification. Keep Play Protect on.
+            </Text>
+            {!health.usageAccessEnabled && <Button title="Allow usage access" onPress={openUsageAccessSettings} />}
+            {!health.overlayAllowed && <Button title="Allow 7ask to appear on top" onPress={openOverlaySettings} />}
+            {!health.notificationEnabled && <Button title="Enable the stop notification" onPress={openNotificationSettings} />}
+            {!smart && !profile.apps.length && <Button title="Select apps" onPress={() => setTab('Applications')} />}
+            <Button title={smart ? 'Stop Smart Shield' : 'Start Smart Shield'}
+              disabled={!smart && (!idle || !profile.apps.length || !health.usageAccessEnabled || !health.overlayAllowed || !health.notificationEnabled)}
+              onPress={() => void toggleSmart(!smart)} />
+            {health.smartEnabled && !smart && <Button title="Cancel protection" onPress={() => void toggleSmart(false)} />}
+            <Text style={caption}>Stopping keeps your rules. If a payment app objects to overlays, stop Shield and revoke Appear on top in Android settings.</Text>
+          </View>
+        )}
+        {health && !health.smartAvailable && !health.advancedAvailable && (
+          <Text style={caption}>This build supports voluntary timers only. App blocking needs the shield-internal Android build.</Text>
+        )}
+        {available && !ready && profile.apps.length > 0 && (
+          <Button title="Reapply selected apps" onPress={() => {
+            void applyProfile(userId, profile).then(() => refresh())
+              .catch(() => setError('Check your selected apps and try again.'));
+          }} />
+        )}
+        {needsShieldConsent(health) && profile.apps.length > 0 && (
+          <Button
+            title="Review Accessibility consent"
+            onPress={() => setSetup('consent')}
+          />
+        )}
+        {(advanced || smart) && !paused && (
           <Button
             size="sm"
             title="Pause Distraction Shield"
@@ -419,7 +542,7 @@ export function WellbeingCenterPanel({ userId }: { userId: string }) {
             }}
           />
         )}
-        {advanced && paused && (
+        {(advanced || smart) && paused && (
           <Button
             size="sm"
             title="Resume rules"
@@ -472,8 +595,63 @@ export function WellbeingCenterPanel({ userId }: { userId: string }) {
         </View>
       )}
 
+      {tab === 'Overview' && health?.smartAvailable && (
+        <Card variant="outlined" style={styles.listCard}>
+          <Text style={sectionTitle}>Before opening · {profile.name}</Text>
+          <Text style={body}>Pause before every selected app, even outside a study session. Continuing grants five minutes.</Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            {[0, 5, 10, 15, 30, 60].map(seconds => (
+              <Chip key={seconds} label={seconds ? seconds + 's' : 'Off'}
+                selected={(profile.mindfulSeconds ?? 0) === seconds}
+                onPress={() => idle && edit({ mindfulSeconds: seconds })} />
+            ))}
+          </View>
+          <Text style={sectionTitle}>Break delay</Text>
+          <Text style={body}>During a block, wait before taking a one-minute break. Emergency exit stays available.</Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            {['Gentle · 0s', 'Balanced · 5s', 'Strict · 15s', 'Fortress · 60s'].map((label, i) => (
+              <Chip key={label} label={label} selected={(profile.level ?? 2) === i + 1}
+                onPress={() => idle && edit({ level: i + 1 })} />
+            ))}
+          </View>
+        </Card>
+      )}
       {tab === 'Overview' && (
         <View style={styles.sectionStack}>
+          <Card variant="outlined" style={styles.listCard}>
+            <View style={styles.switchRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={sectionTitle}>Block during study</Text>
+                <Text style={caption}>{subjectName} · {profile.name}</Text>
+              </View>
+              <Switch accessibilityLabel="Block during study" value={strict}
+                disabled={!idle || !(health?.advancedAvailable || health?.smartAvailable)}
+                onValueChange={value => void setStrict(value, userId)}
+                trackColor={{ false: colors.surfaceSecondary, true: colors.accent }} />
+            </View>
+            <View style={styles.switchRow}>
+              <Text style={[sectionTitle, { flex: 1 }]}>Keep blocking during breaks</Text>
+              <Switch accessibilityLabel="Keep blocking during breaks" value={!!profile.blockBreaks}
+                disabled={!strict || !idle} onValueChange={blockBreaks => edit({ blockBreaks })} />
+            </View>
+            <View style={styles.switchRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={sectionTitle}>Manual blocking</Text>
+                <Text style={caption}>Block this group until you switch it off or pause Shield.</Text>
+              </View>
+              <Switch accessibilityLabel="Manual blocking" value={!!profile.manual}
+                disabled={!ready && !profile.manual} onValueChange={manual => edit({ manual })} />
+            </View>
+            <Text style={body}>{profile.apps.map(app => app.label).join(', ') || 'No apps selected'}</Text>
+            <Text style={caption}>
+              {idle ? 'All selected apps follow the study timer. Countdown, Quick Block, schedules and limits run separately.'
+                : 'End your session to change study blocking.'}
+            </Text>
+            <View style={styles.actionRow}>
+              <Button title="Edit apps" variant="outline" size="sm" disabled={!native} onPress={() => setSetup('picker')} />
+              <Button title="Refresh status" variant="ghost" size="sm" onPress={() => void refresh()} />
+            </View>
+          </Card>
           <View style={styles.metricGrid}>
             <Card variant="outlined" style={styles.metricCard}>
               <Text style={caption}>Today’s screen time</Text>
@@ -598,20 +776,23 @@ export function WellbeingCenterPanel({ userId }: { userId: string }) {
 
           <Card variant="outlined" style={styles.listCard}>
             <View style={styles.cardHeaderRow}>
-              <Text style={sectionTitle}>Digital detox</Text>
+              <Text style={sectionTitle}>Independent countdown</Text>
               <Text style={caption}>{completed} completed</Text>
             </View>
             {detox ? (
               <View style={styles.stackTight}>
                 <Text style={body}>
-                  {Math.max(0, Math.ceil((detox.endsAtMs - now) / 60000))} min remaining
+                  {Math.max(0, Math.ceil((detox.endsAtMs - now) / 60000))} min remaining · Ends {new Date(detox.endsAtMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                </Text>
+                <Text style={caption}>
+                  {countdownActive ? 'Blocking the selected apps, even outside study sessions.' : 'Timer only. App blocking is inactive for this countdown.'}
                 </Text>
                 <ProgressBar
                   progress={Math.min(1, (now - detox.startedAtMs) / (detox.endsAtMs - detox.startedAtMs))}
                 />
                 <Button
                   size="sm"
-                  title="End detox early"
+                  title="End countdown"
                   variant="outline"
                   onPress={() => void finish(detox, false).catch(() => setError('Could not save history.'))}
                 />
@@ -619,15 +800,16 @@ export function WellbeingCenterPanel({ userId }: { userId: string }) {
             ) : (
               <View style={styles.stackTight}>
                 <View style={styles.chipRow}>
-                  {DETOX_PRESETS.map((value) => (
+                  {countdownPresets.map((value) => (
                     <Chip
                       key={value}
-                      label={`${value}m`}
+                      label={value % 60 === 0 ? (value / 60) + 'h' : value + 'm'}
                       selected={String(value) === minutes}
                       onPress={() => setMinutes(String(value))}
                     />
                   ))}
                 </View>
+                <Text style={caption}>Choose 1–1440 minutes. The countdown runs independently of study sessions.</Text>
                 <View style={styles.detoxInputRow}>
                   <TextInput
                     style={[field, styles.detoxField]}
@@ -639,8 +821,8 @@ export function WellbeingCenterPanel({ userId }: { userId: string }) {
                     onChangeText={setMinutes}
                   />
                   <Button
-                    title={ready ? 'Start detox' : 'Start voluntary detox'}
-                    disabled={!/^\d+$/.test(minutes) || +minutes < 1 || +minutes > 1440}
+                    title={ready ? 'Start countdown' : 'Start timer only'}
+                    disabled={!countdownDuration(minutes)}
                     onPress={() => void startDetox(+minutes)}
                   />
                 </View>
@@ -654,16 +836,15 @@ export function WellbeingCenterPanel({ userId }: { userId: string }) {
         <View style={styles.sectionStack}>
           <Card variant="outlined" style={styles.listCard}>
             <View style={styles.cardHeaderRow}>
-              <Text style={sectionTitle}>Recommended Distractions</Text>
+              <Text style={sectionTitle}>Selected apps</Text>
               <Ionicons name="shield-checkmark-outline" size={18} color={colors.accent} />
             </View>
             <Text style={body}>
-              Open the local picker to select reviewed social apps or add other eligible distractions.
-              Banking, UPI, authentication, calling, settings, launchers, and unreviewed apps are
-              always excluded.
+              Choose eligible installed apps. Known payment and essential apps are hidden.
+              Leave out anything you use for banking or sign-in.
             </Text>
             <Button
-              title="Add Other Applications"
+              title="Choose installed apps"
               disabled={!native}
               onPress={() => setSetup('picker')}
             />
@@ -697,6 +878,16 @@ export function WellbeingCenterPanel({ userId }: { userId: string }) {
             )}
           </View>
 
+          {ready && (
+            <Card variant="outlined" style={styles.listCard}>
+              <Text style={sectionTitle}>Quick Block</Text>
+              <Text style={caption}>Daily limits need Usage Access. Shield checks when a selected app opens or changes windows. An app already in use may stay open until its next window change.</Text>
+              <Text style={caption}>Set minutes below, then tap Quick Block on an app. Other rules stay active.</Text>
+              <TextInput style={field} accessibilityLabel="Quick Block minutes" keyboardType="numeric"
+                value={quickMinutes} maxLength={4} onChangeText={setQuickMinutes} />
+              {!countdownDuration(quickMinutes) && <Text style={caption}>Enter 1–1440 minutes.</Text>}
+            </Card>
+          )}
           {profile.apps.length === 0 ? (
             <Card variant="flat" style={styles.inlineNotice}>
               <Ionicons name="apps-outline" size={18} color={colors.textSecondary} />
@@ -710,6 +901,7 @@ export function WellbeingCenterPanel({ userId }: { userId: string }) {
                 const pkg = app.packageName;
                 const limit = profile.limits[pkg] || 0;
                 const used = usage[pkg];
+                const quickEnd = health?.quickUntil?.[pkg] ?? 0;
                 return (
                   <View
                     key={pkg}
@@ -752,7 +944,7 @@ export function WellbeingCenterPanel({ userId }: { userId: string }) {
                       <ProgressBar progress={Math.min(1, used / limit)} />
                     )}
                     <View style={styles.chipRow}>
-                      {[0, 15, 30, 60, 120].map((value) => (
+                      {[0, 15, 20, 30, 45, 60, 120].map((value) => (
                         <Chip
                           key={value}
                           label={value ? `${value}m` : 'No limit'}
@@ -765,14 +957,20 @@ export function WellbeingCenterPanel({ userId }: { userId: string }) {
                           }}
                         />
                       ))}
-                      {ready && (
+                      {(ready || quickEnd > now) && (
                         <Chip
-                          label="Pause 15m"
-                          onPress={() =>
-                            void applyProfile(userId, profile, { [pkg]: Date.now() + 900_000 }).catch(
-                              () => setError('Could not pause this app.')
-                            )
-                          }
+                          label={quickEnd > now ? 'End Quick Block · ' + Math.ceil((quickEnd - now) / 60000) + 'm'
+                            : 'Quick Block · ' + quickMinutes + 'm'}
+                          disabled={quickEnd <= now && !countdownDuration(quickMinutes)}
+                          onPress={() => {
+                            const until = quickEnd > now ? 0 : Date.now() + countdownDuration(quickMinutes);
+                            void applyProfile(userId, profile, { [pkg]: until })
+                              .then(result => {
+                                if (!result.apps.some(app => app.packageName === pkg)) throw new Error();
+                                return refresh();
+                              })
+                              .catch(() => setError('Could not change Quick Block.'));
+                          }}
                         />
                       )}
                     </View>
@@ -880,6 +1078,19 @@ export function WellbeingCenterPanel({ userId }: { userId: string }) {
                 accessibilityLabel="Use during focus sessions"
               />
             </View>
+            <Text style={caption}>Restriction screen style</Text>
+            <View style={styles.chipRow}>
+              {['Minimal', 'Calm', 'Playful', 'Professional', 'Deep Focus', 'Night'].map(style => (
+                <Chip key={style} label={style} selected={(profile.style ?? 'Calm') === style}
+                  onPress={() => edit({ style })} />
+              ))}
+            </View>
+            <Text style={caption}>Study goal for scheduled sessions</Text>
+            <TextInput style={field} value={goal} maxLength={80} onChangeText={setGoal}
+              accessibilityLabel="Scheduled study goal" placeholder="Review two exam chapters"
+              placeholderTextColor={colors.textTertiary} />
+            <Button size="sm" title="Save goal" variant="outline" disabled={goal.trim() === (profile.goal ?? '')}
+              onPress={() => edit({ goal: goal.trim() })} />
             <Text style={caption}>Subject filter</Text>
             <View style={styles.chipRow}>
               <Chip label="Any subject" selected={!profile.subject} onPress={() => edit({ subject: '' })} />
@@ -956,6 +1167,10 @@ export function WellbeingCenterPanel({ userId }: { userId: string }) {
           )}
 
           <Card variant="outlined" style={styles.listCard}>
+            <View style={styles.chipRow}>
+              <Chip label="Bedtime · 11 pm–7 am" onPress={() => setRule({ ...blankRule(), start_time: '23:00', end_time: '07:00' })} />
+              <Chip label="Exam · weekdays" onPress={() => setRule({ ...blankRule(), days: [1,2,3,4,5], end_time: '12:00' })} />
+            </View>
             <Text style={sectionTitle}>{rule.id ? 'Edit window' : 'Add schedule'}</Text>
             <View style={styles.chipRow}>
               <Chip label="Daily" onPress={() => setRule({ ...rule, days: allDays })} />
@@ -1046,10 +1261,11 @@ export function WellbeingCenterPanel({ userId }: { userId: string }) {
           owner={userId}
           profile={profile}
           pickerOnly={setup === 'picker'}
+          reviewConsent={setup === 'consent'}
           save={(apps) => replace(withSelection(profile, apps))}
           close={() => {
             setSetup(null);
-            void refresh();
+            setTab('Overview');
           }}
         />
       )}

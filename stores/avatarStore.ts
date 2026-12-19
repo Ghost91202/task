@@ -45,6 +45,17 @@ export const useAvatarStore = create<AvatarStoreState>((set, get) => ({
       { ...event, nowMs }
     );
 
+    // Completion events belong to the saved task/session, not avatar animations.
+    if (event.type === 'app_opened' || event.type === 'user_tapped') {
+      const type = event.type === 'app_opened' ? 'APP_OPENED' : 'COMPANION_INTERACTED';
+      void import('./tasklingStore').then(({useTasklingStore}) => {
+        const store = useTasklingStore.getState();
+        if (store.snapshot?.identity?.controls.enabled && !store.intelligence.learningControls.paused) {
+          return store.emitEvent({type, timestamp:new Date(nowMs).toISOString()});
+        }
+      }).catch(()=>{});
+    }
+
     if (!result.shouldUpdate) return;
 
     if (resetTimer) {

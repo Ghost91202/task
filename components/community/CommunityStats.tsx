@@ -104,7 +104,13 @@ export function CommunityStats( {
         if ( mode === 'leaderboard' ) {
           setRows( result as CommunityLeaderboardEntry[] );
         } else {
-          setWorld( result as CommunityWorldActivity );
+          const snapshot=result as CommunityWorldActivity;
+          // Apply the same floor to older cached responses and live results. Preserve public rooms.
+          setWorld({...snapshot,
+            countries: snapshot.countries.filter(c=>c.active_users>=5 || (c.available_rooms ?? c.active_rooms ?? 0)>0)
+              .map(c=>c.active_users>=5?c:{...c,active_users:0}),
+            cities: snapshot.cities.filter(c=>c.active_users>=5),
+          });
         }
       } )
       .catch( ( e ) => {
@@ -145,7 +151,11 @@ export function CommunityStats( {
     setCountryLoading( true );
     try {
       const details = await getCountryStudyDetails( country, viewerId );
-      setCountryDetails( details );
+      setCountryDetails(details ? {...details,
+        active_users:details.active_users>=5?details.active_users:0,
+        subjects:details.subjects.filter(s=>s.active_users>=5),
+        cities:details.cities.filter(c=>c.active_users>=5),
+      }:null);
     } catch {
       setCountryDetails( null );
     } finally {
@@ -439,7 +449,7 @@ export function CommunityStats( {
 
         <View style={styles.worldHeroMetricsRow}>
           <View style={styles.worldHeroMetric}>
-            <Text style={[ styles.metricNum, { color: colors.accent } ]}>{error || !world ? '—' : studyingNow}</Text>
+            <Text style={[ styles.metricNum, { color: colors.accent } ]}>{error || !world || studyingNow < 5 ? '—' : studyingNow}</Text>
             <Text style={[ styles.metricLbl, { color: colors.textSecondary } ]}>Studying</Text>
           </View>
           <View style={[ styles.worldHeroMetric, { borderLeftWidth: 1, borderRightWidth: 1, borderColor: colors.borderSubtle } ]}>
@@ -815,7 +825,7 @@ export function CommunityStats( {
                 style={[ styles.flatRegionRow, { borderBottomColor: colors.borderSubtle } ]}
               >
                 <Text style={{ color: colors.text, fontWeight: '600', flex: 1 }}>{c.country}</Text>
-                <Text style={{ color: colors.accent, fontWeight: '700' }}>{c.active_users} studying</Text>
+                <Text style={{ color: colors.accent, fontWeight: '700' }}>{c.active_users ? c.active_users+' studying' : 'Count hidden'}</Text>
                 <Ionicons name="chevron-forward" size={16} color={colors.textTertiary} />
               </TouchableOpacity>
             ) )
@@ -830,7 +840,7 @@ export function CommunityStats( {
         title={selectedCountry || 'Region Activity'}
         subtitle={
           countryDetails
-            ? `${ countryDetails.active_users } opted-in student${ countryDetails.active_users === 1 ? '' : 's' } active right now`
+            ? countryDetails.active_users < 5 ? "Counts shown for five or more students" : `${ countryDetails.active_users } opted-in student${ countryDetails.active_users === 1 ? '' : 's' } active right now`
             : countryLoading ? 'Loading activity…' : 'Regional activity is unavailable. Try again later.'
         }
         footer={

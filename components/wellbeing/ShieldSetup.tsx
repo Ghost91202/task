@@ -20,7 +20,7 @@ import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
 import { FlowCard } from '../ui/FlowCard';
 import { ProgressBar } from '../ui/ProgressBar';
-import { AppIcon } from './AppIcon';
+import { AppIcon, clearAppIconCache } from './AppIcon';
 import { useSettingsStore } from '../../stores/settingsStore';
 import {
   getInstalledApps,
@@ -31,7 +31,8 @@ import {
   type AndroidPermissionHealth,
   type InstalledAppInfo,
 } from '../../modules/digital-wellbeing';
-import { shieldStatus, type Choice, type ShieldProfile } from '../../utils/shieldProfiles';
+import { useTimerStore } from '../../stores/timerStore';
+import { filterInstalledApps, readShieldHealth, verifiedTargets, shieldStatus, type Choice, type ShieldProfile } from '../../utils/shieldProfiles';
 import { applyProfile } from '../../repositories/shieldProfiles';
 import { BorderRadius, Spacing, TouchTarget } from '../../theme/spacing';
 import { Typography } from '../../theme/typography';
@@ -51,7 +52,7 @@ const PROTECTED_GROUPS: { icon: keyof typeof Ionicons.glyphMap; title: string; d
   {
     icon: 'card-outline',
     title: 'Banking, UPI & wallets',
-    detail: 'Payment and financial authentication apps are excluded from selection and enforcement.',
+    detail: 'Known financial apps and detected UPI handlers are excluded. Check your selection before saving.',
   },
   {
     icon: 'call-outline',
@@ -113,7 +114,11 @@ const AppRow = React.memo(function AppRow({
         </Text>
         <Text numberOfLines={1} style={[styles.appSub, { color: colors.textSecondary }]}>
           {app.category}
-          {app.recommended ? ' · Recommended' : ''}
+          {app.restricted ? ' · In Shield' : ''}
+          {app.usageMillis != null ? ' · ' + Math.floor(app.usageMillis / 60000) + 'm today' : ''}
+        </Text>
+        <Text numberOfLines={1} style={[styles.appSub, { color: colors.textSecondary }]}>
+          {app.packageName}
         </Text>
       </View>
       <View
@@ -137,38 +142,45 @@ type Props = {
   owner: string;
   profile: ShieldProfile;
   pickerOnly: boolean;
+  reviewConsent?: boolean;
   save: (apps: Choice[]) => Promise<ShieldProfile>;
   close: () => void;
 };
 
-export function ShieldSetup({ owner, profile, pickerOnly, save, close }: Props) {
+export function ShieldSetup({ owner, profile, pickerOnly, reviewConsent = false, save, close }: Props) {
   const { colors, hapticsEnabled } = useSettingsStore();
-  const [step, setStep] = useState(pickerOnly ? 1 : 0);
+  const [step, setStep] = useState(reviewConsent ? 5 : pickerOnly ? 1 : 0);
   const [health, setHealth] = useState<AndroidPermissionHealth | null>(null);
-  const [advanced, setAdvanced] = useState(false);
+  const [advanced, setAdvanced] = useState(reviewConsent);
   const [checkedAt, setCheckedAt] = useState(Date.now);
   const [testAt, setTestAt] = useState(0);
   const [testPackage, setTestPackage] = useState('');
   const testApp = profile.apps.find((app) => app.packageName === testPackage) ?? profile.apps[0];
   const [apps, setApps] = useState<InstalledAppInfo[]>([]);
   const [choices, setChoices] = useState<Choice[]>(profile.apps);
-  const [category, setCategory] = useState('Recommended');
+  const [category, setCategory] = useState('All');
   const [search, setSearch] = useState<string | null>(null);
   const [term, setTerm] = useState('');
   const [discovered, setDiscovered] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const generation = useRef(0);
+  const checkId = useRef(0);
+  const studyEnabled = useTimerStore(s => s.strictFocusEnabled);
+  const idle = useTimerStore(s => s.status === 'idle');
+  const setStudy = useTimerStore(s => s.setStrictFocusEnabled);
 
   const check = useCallback(async () => {
+    const request = ++checkId.current;
     try {
-      const next = await getPermissionHealth();
+      const next = await readShieldHealth(getPermissionHealth, profile.apps, () => checkId.current === request);
+      if (checkId.current !== request) return;
       setCheckedAt(Date.now());
       setHealth(next);
     } catch {
-      setHealth(null);
+      if (checkId.current === request) setHealth(null);
     }
-  }, []);
+  }, [profile.apps]);
 
   const discover = useCallback(async () => {
     const request = ++generation.current;
@@ -194,14 +206,19 @@ export function ShieldSetup({ owner, profile, pickerOnly, save, close }: Props) 
   }, []);
 
   useEffect(() => {
-    const initial = setTimeout(() => void check(), 0);
+    const invalidate = () => { checkId.current++; };
+    const initial = setTimeout(() => {
+      void check();
+      if (step === 2) void discover();
+    }, 0);
     const listener = AppState.addEventListener('change', (state) => {
       if (state !== 'active') return;
       void check();
       if (step === 2) void discover();
     });
-    const packages = step === 2 ? observeAppChanges(() => void discover()) : undefined;
+    const packages = step === 2 ? observeAppChanges(() => { clearAppIconCache(); void discover(); }) : undefined;
     return () => {
+      invalidate();
       clearTimeout(initial);
       listener.remove();
       packages?.remove();
@@ -227,25 +244,18 @@ export function ShieldSetup({ owner, profile, pickerOnly, save, close }: Props) 
 
   const selected = useMemo(() => new Set(choices.map((item) => item.packageName)), [choices]);
   const categories = useMemo(
-    () => ['All', ...Array.from(new Set(apps.map((app) => app.category))).sort()],
+    () => ['All', 'Selected', ...(apps.some(app => app.usageMillis != null) ? ['Recent', 'Frequent'] : []), ...Array.from(new Set(apps.map((app) => app.category))).sort()],
     [apps]
   );
-  const rows = useMemo(
-    () =>
-      apps.filter(
-        (app) =>
-          (category === 'All' || (category === 'Recommended' ? app.recommended : app.category === category)) &&
-          app.label.toLowerCase().includes(term)
-      ),
-    [apps, category, term]
-  );
+  const rows = useMemo(() => filterInstalledApps(apps, selected, category, term),
+    [apps, selected, category, term]);
 
   const ready = Boolean(
     health?.advancedAvailable &&
       health.accessibilityConnected &&
       health.accessibilityEnabled &&
       health.accessibilityConsent &&
-      health.filterCount &&
+      verifiedTargets(health, profile.apps) &&
       (health.breakUntil ?? 0) <= checkedAt
   );
 
@@ -340,7 +350,10 @@ export function ShieldSetup({ owner, profile, pickerOnly, save, close }: Props) 
               <Chip
                 label="Search"
                 selected={search !== null}
-                onPress={() => setSearch(search === null ? '' : null)}
+                onPress={() => {
+                  if (search === null) setCategory('All');
+                  setSearch(search === null ? '' : null);
+                }}
               />
               <Chip label="Refresh" onPress={() => void discover()} />
             </View>
@@ -356,7 +369,7 @@ export function ShieldSetup({ owner, profile, pickerOnly, save, close }: Props) 
                 <TextInput
                   autoFocus
                   style={[styles.searchField, { color: colors.text }]}
-                  placeholder="Search by application name"
+                  placeholder="Search app name or package"
                   placeholderTextColor={colors.textTertiary}
                   value={search}
                   onChangeText={setSearch}
@@ -412,19 +425,22 @@ export function ShieldSetup({ owner, profile, pickerOnly, save, close }: Props) 
                   <Text style={[body, styles.emptyText]}>
                     {busy
                       ? 'Checking eligible installed apps…'
-                      : 'No matching eligible apps found. Essential, financial, and unreviewed apps stay excluded.'}
+                      : 'No matching apps. Try All or clear your search. Protected apps stay hidden.'}
                   </Text>
                 </View>
               }
             />
 
+            <Text style={body}>Review your selection. Leave banking, payment and sign-in apps out.</Text>
             <View style={styles.bulkActions}>
               <Chip
-                label="Select recommended apps"
+                label={category === 'All' && !term ? 'Select all eligible' : 'Select shown'}
+                disabled={busy || !rows.length}
                 onPress={() => {
                   if (hapticsEnabled) void Haptics.selectionAsync().catch(() => {});
+                  const shown = new Set(rows.map(item => item.packageName));
                   const next = apps.filter(
-                    (item) => item.recommended || selected.has(item.packageName)
+                    (item) => shown.has(item.packageName) || selected.has(item.packageName)
                   );
                   setChoices(
                     next.map(({ packageName, label, stamp }) => ({ packageName, label, stamp }))
@@ -466,8 +482,7 @@ export function ShieldSetup({ owner, profile, pickerOnly, save, close }: Props) 
                 <Card variant="flat" style={styles.noteCard}>
                   <Ionicons name="lock-closed-outline" size={18} color={colors.accent} />
                   <Text style={[body, styles.noteText]}>
-                    Default behavior is always ALLOW. Financial, calling, and essential system apps are
-                    never selected or blocked.
+                    Only apps you select can be blocked. Keep payment and sign-in apps out of your selection.
                   </Text>
                 </Card>
               </>
@@ -490,7 +505,7 @@ export function ShieldSetup({ owner, profile, pickerOnly, save, close }: Props) 
                 <Card variant="outlined" style={styles.infoList}>
                   <Text style={[styles.cardTitle, { color: colors.text }]}>What is read locally</Text>
                   <Text style={body}>• Application name, package ID, category, and cached icon</Text>
-                  <Text style={body}>• Eligibility and existing selection status</Text>
+                  <Text style={body}>• Eligibility, selection and today’s usage if you enabled Usage Access</Text>
                   <Text style={body}>• Newly installed apps stay unrestricted until you choose them</Text>
                 </Card>
               </>
@@ -499,8 +514,7 @@ export function ShieldSetup({ owner, profile, pickerOnly, save, close }: Props) 
             {step === 3 && (
               <View style={styles.stackGap}>
                 <Text style={body}>
-                  Your selections are safeguarded by a native Protected Application Policy that excludes
-                  essential and financial categories:
+                  7ask checks your selection for these protected apps.
                 </Text>
                 {PROTECTED_GROUPS.map((item) => (
                   <Card key={item.title} variant="outlined" style={styles.policyRow}>
@@ -516,8 +530,7 @@ export function ShieldSetup({ owner, profile, pickerOnly, save, close }: Props) 
                 <Card variant="flat" style={styles.noteCard}>
                   <Ionicons name="information-circle-outline" size={18} color={colors.warning} />
                   <Text style={[body, styles.noteText]}>
-                    Android does not offer a complete financial app classification API. Unreviewed apps
-                    stay excluded, and enabling Accessibility may still affect some banking apps.
+                    Android cannot identify every financial app. Leave out anything you use to pay or sign in. Some banks may require you to turn off Accessibility.
                   </Text>
                 </Card>
               </View>
@@ -534,7 +547,7 @@ export function ShieldSetup({ owner, profile, pickerOnly, save, close }: Props) 
                   </View>
                   <Text style={body}>
                     Offline timers, schedules, local reminders, and optional screen-time insights. Needs
-                    no Accessibility permission. Keep Play Protect enabled.
+                    no Accessibility permission. After setup, start Smart Shield from Overview for app blocking. Keep Play Protect enabled.
                   </Text>
                   <Button
                     title="Use standard focus"
@@ -603,7 +616,7 @@ export function ShieldSetup({ owner, profile, pickerOnly, save, close }: Props) 
                   </Card>
 
                   <Button
-                    title="I agree · Open Accessibility settings"
+                    title={health?.accessibilityEnabled ? 'I agree · Resume protection' : 'I agree · Open Accessibility settings'}
                     onPress={() => {
                       void applyProfile(owner, profile)
                         .then((valid) => {
@@ -612,7 +625,11 @@ export function ShieldSetup({ owner, profile, pickerOnly, save, close }: Props) 
                             return;
                           }
                           setAccessibilityConsent(true);
-                          openAccessibilitySettings();
+                          if (health?.accessibilityEnabled) {
+                            setStep(6);
+                          } else {
+                            openAccessibilitySettings();
+                          }
                         })
                         .catch(() => setError('Unable to verify this selection.'));
                     }}
@@ -638,6 +655,18 @@ export function ShieldSetup({ owner, profile, pickerOnly, save, close }: Props) 
                 </Card>
               ))}
 
+            {advanced && (step === 6 || step === 7) && (
+              <Card variant="outlined" style={styles.modeCard}>
+                <Text style={[styles.cardTitle, { color: colors.text }]}>Block during study</Text>
+                <Text style={body}>
+                  {studyEnabled ? 'On' : 'Off'} · {profile.apps.length} selected. Study blocking ends when you pause or finish the timer.
+                </Text>
+                <Button title={studyEnabled ? 'Turn off study blocking' : 'Use all selected apps during study'}
+                  disabled={!idle || (!studyEnabled && !ready)}
+                  variant={studyEnabled ? 'outline' : 'primary'}
+                  onPress={() => void setStudy(!studyEnabled, owner)} />
+              </Card>
+            )}
             {step === 6 &&
               (advanced ? (
                 <View style={styles.stackGap}>
@@ -646,7 +675,7 @@ export function ShieldSetup({ owner, profile, pickerOnly, save, close }: Props) 
                       {shieldStatus(health, checkedAt)}
                     </Text>
                     <Text style={body}>
-                      Start a voluntary 1-minute test with a nonessential selected app, open{' '}
+                      The optional test blocks one app for one minute. Open{' '}
                       {testApp?.label ?? 'it'}, and return here to inspect the result.
                     </Text>
                     <View style={styles.chipBar}>
@@ -724,7 +753,7 @@ export function ShieldSetup({ owner, profile, pickerOnly, save, close }: Props) 
               </FlowCard>
             )}
 
-            {step !== 4 && (
+            {step !== 4 && !(step === 5 && advanced && !health?.accessibilityConsent) && (
               <Button
                 title={step === 1 ? 'Discover applications' : step === 7 ? 'Done' : 'Continue'}
                 onPress={() => {
@@ -732,7 +761,6 @@ export function ShieldSetup({ owner, profile, pickerOnly, save, close }: Props) 
                     close();
                     return;
                   }
-                  if (step === 1) void discover();
                   setStep(step + 1);
                 }}
               />

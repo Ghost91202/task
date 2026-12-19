@@ -13,9 +13,14 @@ import { AppText as Text } from '../ui/AppText';
 import { Avatar } from '../ui/Avatar';
 import { Badge } from '../ui/Badge';
 import { AnimatedProgressFill } from '../motion/MotionPrimitives';
-import { ReactionBar } from '../social/ReactionBar';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { formatShortDate } from '../../utils/timeUtils';
+import {
+  createMultiTapRecognizer,
+  REACTION_LEVEL_LIST,
+  REACTION_LEVELS,
+  type ReactionLevel,
+} from '../../utils/reactionLevels';
 import { BorderRadius, Spacing, TouchTarget } from '../../theme/spacing';
 import { Typography } from '../../theme/typography';
 import type { SocialPost } from '../../types/social';
@@ -86,11 +91,20 @@ export const CommunityPost = React.memo( function CommunityPost( {
   const { colors } = useSettingsStore();
   const reduceMotion = useReducedMotion();
   const [ expanded, setExpanded ] = useState( false );
-  const lastTapRef = useRef( 0 );
+  const [ activeBurstEmoji, setActiveBurstEmoji ] = useState( '❤️' );
+  const [ activeBurstLabel, setActiveBurstLabel ] = useState( '' );
+  const [ levelPickerOpen, setLevelPickerOpen ] = useState( false );
+  const recognizerRef = useRef<ReturnType<typeof createMultiTapRecognizer> | null>( null );
 
   const likeScale = useSharedValue( 1 );
   const burstScale = useSharedValue( 0 );
   const burstOpacity = useSharedValue( 0 );
+
+  useEffect( () => {
+    return () => {
+      recognizerRef.current?.cancel();
+    };
+  }, [] );
 
   useEffect( () => {
     if ( reduceMotion ) return;
@@ -111,32 +125,44 @@ export const CommunityPost = React.memo( function CommunityPost( {
     transform: [ { scale: burstScale.value } ],
   } ) );
 
-  const triggerHeartBurst = () => {
+  const triggerReactionBurst = ( level: ReactionLevel ) => {
+    const meta = REACTION_LEVELS[ level ];
+    setActiveBurstEmoji( meta.emoji );
+    setActiveBurstLabel( meta.label );
+    if ( level === 2 ) {
+      if ( !post.liked_by_me ) onToggleLike( post );
+    } else {
+      const alreadyReacted = ( post.reactions ?? [] ).some( ( r ) => r.emoji === meta.emoji && r.reacted_by_me );
+      if ( !alreadyReacted ) {
+        onToggleReaction( post, meta.emoji );
+      }
+    }
     if ( reduceMotion ) return;
-    burstOpacity.value = 1;
-    burstScale.value = withSequence(
-      withSpring( 1.15, { damping: 11, stiffness: 320 } ),
-      withTiming( 1.35, { duration: 160 } ),
-      withTiming( 0, { duration: 120 } )
+    burstScale.set(
+      withSequence(
+        withSpring( level >= 4 ? 1.32 : 1.15, { damping: 11, stiffness: 320 } ),
+        withTiming( 1.42, { duration: 170 } ),
+        withTiming( 0, { duration: 120 } )
+      )
     );
-    burstOpacity.value = withSequence(
-      withTiming( 0.95, { duration: 80 } ),
-      withTiming( 0.95, { duration: 240 } ),
-      withTiming( 0, { duration: 200 } )
+    burstOpacity.set(
+      withSequence(
+        withTiming( 0.96, { duration: 70 } ),
+        withTiming( 0.96, { duration: 290 } ),
+        withTiming( 0, { duration: 220 } )
+      )
     );
   };
 
   const handleContentPress = () => {
-    const now = Date.now();
-    if ( now - lastTapRef.current < 280 ) {
-      lastTapRef.current = 0;
-      if ( !post.liked_by_me ) {
-        onToggleLike( post );
-      }
-      triggerHeartBurst();
-      return;
+    if ( !recognizerRef.current ) {
+      recognizerRef.current = createMultiTapRecognizer( {
+        onResolve: ( level ) => {
+          triggerReactionBurst( level );
+        },
+      } );
     }
-    lastTapRef.current = now;
+    recognizerRef.current.registerTap();
   };
 
   const displayAuthor =
@@ -215,7 +241,12 @@ export const CommunityPost = React.memo( function CommunityPost( {
         </TouchableOpacity>
       </View>
 
-      <TouchableOpacity activeOpacity={1} onPress={handleContentPress} style={[styles.bodyWrap,
+      <TouchableOpacity
+        activeOpacity={1}
+        onPress={handleContentPress}
+        onLongPress={() => setLevelPickerOpen( ( prev ) => !prev )}
+        delayLongPress={320}
+        style={[styles.bodyWrap,
         post.post_type === 'question' && {borderLeftWidth:3,borderColor:colors.accent,paddingLeft:12},
         post.post_type === 'achievement' && {backgroundColor:colors.accentLight,borderRadius:18,padding:16}]}>
         {post.post_type === 'achievement' && <Ionicons name="trophy" size={26} color={colors.accent} />}
@@ -256,9 +287,79 @@ export const CommunityPost = React.memo( function CommunityPost( {
         ) : null}
 
         <Animated.View pointerEvents="none" style={[ styles.heartBurst, burstStyle ]}>
-          <Ionicons name="heart" size={64} color={colors.danger} />
+          <Text style={styles.burstEmoji}>{activeBurstEmoji}</Text>
+          {activeBurstLabel ? (
+            <View style={[ styles.burstPill, { backgroundColor: colors.surface } ]}>
+              <Text style={[ styles.burstLabel, { color: colors.text } ]}>{activeBurstLabel}</Text>
+            </View>
+          ) : null}
         </Animated.View>
       </TouchableOpacity>
+
+      {levelPickerOpen ? (
+        <View
+          style={[
+            styles.levelPicker,
+            { backgroundColor: colors.surface, borderColor: colors.borderSubtle },
+          ]}
+        >
+          {REACTION_LEVEL_LIST.map( ( lvl ) => {
+            const selected = lvl.level === 2
+              ? Boolean( post.liked_by_me )
+              : Boolean( ( post.reactions ?? [] ).some( ( r ) => r.emoji === lvl.emoji && r.reacted_by_me ) );
+            return (
+              <TouchableOpacity
+                key={lvl.key}
+                accessibilityRole="button"
+                accessibilityLabel={`React with ${ lvl.label } (${ lvl.level } taps)`}
+                accessibilityState={{ selected }}
+                onPress={() => {
+                  setLevelPickerOpen( false );
+                  if ( lvl.level === 2 ) {
+                    onToggleLike( post );
+                  } else {
+                    onToggleReaction( post, lvl.emoji );
+                  }
+                }}
+                style={[
+                  styles.levelBtn,
+                  {
+                    backgroundColor: selected ? colors.accentLight : colors.surfaceSecondary,
+                    borderColor: selected ? colors.accent : 'transparent',
+                    borderWidth: 1,
+                  },
+                ]}
+              >
+                <Text style={styles.levelEmoji}>{lvl.emoji}</Text>
+                <Text style={[ styles.levelText, { color: selected ? colors.accent : colors.text } ]}>{lvl.label}</Text>
+              </TouchableOpacity>
+            );
+          } )}
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel="React with Appreciate"
+            onPress={() => {
+              setLevelPickerOpen( false );
+              onToggleReaction( post, '👏' );
+            }}
+            style={[
+              styles.levelBtn,
+              {
+                backgroundColor: ( post.reactions ?? [] ).some( ( r ) => r.emoji === '👏' && r.reacted_by_me )
+                  ? colors.accentLight
+                  : colors.surfaceSecondary,
+                borderColor: ( post.reactions ?? [] ).some( ( r ) => r.emoji === '👏' && r.reacted_by_me )
+                  ? colors.accent
+                  : 'transparent',
+                borderWidth: 1,
+              },
+            ]}
+          >
+            <Text style={styles.levelEmoji}>👏</Text>
+            <Text style={[ styles.levelText, { color: colors.text } ]}>Appreciate</Text>
+          </TouchableOpacity>
+        </View>
+      ) : null}
 
       {quotedPost ? (
         <TouchableOpacity
@@ -366,17 +467,46 @@ export const CommunityPost = React.memo( function CommunityPost( {
         </View>
       ) : null}
 
-      <ReactionBar
-        compact
-        reactions={post.reactions}
-        onToggleReaction={( emoji ) => onToggleReaction( post, emoji )}
-      />
+      {( post.reactions ?? [] ).some( ( r ) => r.count > 0 ) ? (
+        <View style={styles.unifiedSummaryRow}>
+          {( post.reactions ?? [] )
+            .filter( ( r ) => r.count > 0 )
+            .map( ( r ) => (
+              <TouchableOpacity
+                key={r.emoji}
+                onPress={() => onToggleReaction( post, r.emoji )}
+                accessibilityRole="button"
+                accessibilityLabel={`${ r.emoji } ${ r.count }`}
+                style={[
+                  styles.unifiedChip,
+                  {
+                    backgroundColor: r.reacted_by_me ? colors.accentLight : colors.surfaceSecondary,
+                    borderColor: r.reacted_by_me ? colors.accent : colors.borderSubtle,
+                  },
+                ]}
+              >
+                <Text style={styles.unifiedEmoji}>{r.emoji}</Text>
+                <Text
+                  tabularNums
+                  style={[
+                    styles.unifiedCount,
+                    { color: r.reacted_by_me ? colors.accent : colors.textSecondary },
+                  ]}
+                >
+                  {r.count}
+                </Text>
+              </TouchableOpacity>
+            ) )}
+        </View>
+      ) : null}
 
       <View style={styles.actionsRow}>
         <TouchableOpacity
           onPress={() => onToggleLike( post )}
+          onLongPress={() => setLevelPickerOpen( ( v ) => !v )}
+          delayLongPress={240}
           accessibilityRole="button"
-          accessibilityLabel={`Like post (${ post.likes_count })`}
+          accessibilityLabel={`React or like post (${ post.likes_count }). Hold for more reactions`}
           accessibilityState={{ selected: Boolean( post.liked_by_me ) }}
           style={styles.actionItem}
         >
@@ -497,11 +627,38 @@ const styles = StyleSheet.create( {
     position: 'absolute',
     top: '50%',
     left: '50%',
-    marginLeft: -32,
-    marginTop: -32,
+    marginLeft: -48,
+    marginTop: -44,
+    width: 96,
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 4,
   },
+  burstEmoji: { fontSize: 48 },
+  burstPill: {
+    borderRadius: BorderRadius.full,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  burstLabel: { fontSize: 10, fontWeight: '700' },
+  levelPicker: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    padding: 6,
+    borderRadius: BorderRadius.md,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  levelBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    borderRadius: BorderRadius.full,
+  },
+  levelEmoji: { fontSize: 14 },
+  levelText: { fontSize: 11, fontWeight: '700' },
   postContent: { fontSize: Typography.fontSize.sm, lineHeight: 21 },
   expandToggle: { alignSelf: 'flex-start', paddingVertical: 4 },
   expandLabel: { fontSize: Typography.fontSize.xs, fontWeight: '700' },
@@ -556,6 +713,18 @@ const styles = StyleSheet.create( {
   pollPctText: { fontSize: Typography.fontSize.xs, fontWeight: '800' },
   pollMeta: { fontSize: 11, marginTop: 2 },
   actionsRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, marginTop: 2 },
+  unifiedSummaryRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 4 },
+  unifiedChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: BorderRadius.full,
+    borderWidth: 1,
+  },
+  unifiedEmoji: { fontSize: 13 },
+  unifiedCount: { fontSize: 11, fontWeight: '700' },
   actionsSpacer: { flex: 1 },
   actionItem: {
     flexDirection: 'row',

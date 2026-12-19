@@ -175,6 +175,12 @@ const ESSENTIAL_EXCLUSIONS = new Set( [
 	// UPI, Payments, Wallets & Banking
 	'com.google.android.apps.nbu.paisa.user',
 	'com.phonepe.app',
+	'in.amazon.mShop.android.shopping',
+	'com.kotak811mobilebankingapp.instantsavingsupiscanandpay',
+	'com.google.android.apps.nbu.paisa.user.beta',
+	'com.samsung.android.authfw',
+	'com.android.credentials',
+	'com.microsoft.authenticator',
 	'net.one97.paytm',
 	'in.org.npci.upiapp',
 	'com.google.android.apps.walletnfcrel',

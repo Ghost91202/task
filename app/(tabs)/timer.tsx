@@ -1,3 +1,4 @@
+import { StudySpaces } from '../../components/StudySpaces';
 import { useLocalRefresh } from '../../components/useLocalRefresh';
 import { AppText as Text } from '../../components/ui/AppText';
 import { SegmentedControl } from '../../components/ui/SegmentedControl';
@@ -24,6 +25,7 @@ import { useSettingsStore } from '../../stores/settingsStore';
 import { useSubjectStore } from '../../stores/subjectStore';
 import { useTimerStore } from '../../stores/timerStore';
 import { CircularTimer } from '../../components/timer/CircularTimer';
+import { AuraFocusHalo } from '../../components/illustrations/AuraIllustrations';
 import { CompanionAvatar } from '../../components/avatar/CompanionAvatar';
 import { useAvatarStore } from '../../stores/avatarStore';
 import { ReflectionModal } from '../../components/timer/ReflectionModal';
@@ -50,6 +52,7 @@ import {
 } from '../../modules/digital-wellbeing';
 import { isSupabaseConfigured, supabase } from '../../services/supabase/client';
 import { isUuid } from '../../utils/idUtils';
+import { isStudyStorageTabConflictError } from '../../utils/persistentDatabase';
 
 type FocusTabView = 'timer' | 'wellbeing' | 'rooms';
 
@@ -208,6 +211,7 @@ export default function FocusTimerScreen() {
         subjectId: rec.suggestedSubject?.id ?? null,
       } );
     } ).catch( ( error: unknown ) => {
+      if ( isStudyStorageTabConflictError( error ) ) return;
       console.error( '[Timer] Could not load planner tasks:', error );
       if ( isCurrent() ) setTaskLoadError( 'Could not load study tasks.' );
     } );
@@ -325,6 +329,7 @@ export default function FocusTimerScreen() {
 
         {activeView === 'timer' && (
           <View style={styles.soloWrap}>
+            {status === 'idle' && <StudySpaces key={userId} owner={userId} mode="timer" />}
             {!isFullscreenImmersive && (
               <View style={styles.modeStatusRow}>
                 <View style={[ styles.statusPill, { backgroundColor: colors.accentLight } ]}>
@@ -351,16 +356,26 @@ export default function FocusTimerScreen() {
                 <Text style={{color:'#fff',fontWeight:'600'}}>{scenes[zenTheme][0]}  ›</Text>
               </View>
             </TouchableOpacity>
-            <CircularTimer
-              remainingSeconds={remainingSeconds}
-              totalDurationSeconds={durationSeconds}
-              elapsedSeconds={elapsedSeconds}
-              isStopwatch={isStopwatch}
-              status={status}
-              isBreak={isBreak}
-              subjectName={selectedSubject?.name}
-              subjectColor={selectedSubject?.color}
-            />
+            <View style={{ alignItems: 'center', justifyContent: 'center', position: 'relative' }}>
+              <AuraFocusHalo
+                size={compact ? 256 : 292}
+                accent={colors.accent}
+                secondary={colors.secondary}
+                highlight={colors.highlight}
+                active={status === 'running'}
+              />
+              <CircularTimer
+                remainingSeconds={remainingSeconds}
+                totalDurationSeconds={durationSeconds}
+                elapsedSeconds={elapsedSeconds}
+                isStopwatch={isStopwatch}
+                status={status}
+                isBreak={isBreak}
+                subjectName={selectedSubject?.name}
+                subjectColor={selectedSubject?.color}
+                onAdjustDurationMinutes={( mins ) => selectMode( 'custom', mins )}
+              />
+            </View>
 
             {/* Primary Centered Play/Pause + Secondary Running Controls */}
             {!isBreak && <View style={styles.controlsRow}>

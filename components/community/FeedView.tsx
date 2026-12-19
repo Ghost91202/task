@@ -142,7 +142,14 @@ export const FeedView: React.FC<FeedViewProps> = ({
         )
       );
       try {
-        await communityRepository.toggleLike(post.id, user.id, prevLiked);
+        await communityRepository.setUnifiedPostReaction(
+          post.id,
+          user.id,
+          prevLiked ? null : 'like',
+          '❤️',
+          prevLiked,
+          false
+        );
       } catch {
         setPosts((list) =>
           list.map((p) =>
@@ -181,8 +188,24 @@ export const FeedView: React.FC<FeedViewProps> = ({
         })
       );
 
+      const emojiToType: Record<string, 'excited' | 'super_support' | 'mind_blown' | 'appreciate'> = {
+        '🔥': 'excited',
+        '⚡': 'super_support',
+        '✨': 'mind_blown',
+        '🤯': 'mind_blown',
+        '👏': 'appreciate',
+      };
+      const mappedType = mine ? null : (emojiToType[emoji] ?? 'appreciate');
+
       try {
-        await communityRepository.togglePostReaction(post.id, user.id, emoji, mine);
+        await communityRepository.setUnifiedPostReaction(
+          post.id,
+          user.id,
+          mappedType,
+          emoji,
+          Boolean(post.liked_by_me),
+          mine
+        );
       } catch {
         setPosts((list) =>
           list.map((p) => (p.id === post.id ? { ...p, reactions: prevReactions } : p))

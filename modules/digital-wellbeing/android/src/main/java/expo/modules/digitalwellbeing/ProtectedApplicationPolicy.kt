@@ -10,8 +10,7 @@ import android.provider.Settings
 import android.provider.Telephony
 import android.telecom.TelecomManager
 
-// A positive catalog is deliberate. Neither the launcher label nor CATEGORY_SOCIAL
-// establishes that a package is safe (many apps also provide payment services).
+// Suggestions and category hints do not determine eligibility for downloaded apps.
 internal object ProtectedApplicationPolicy {
   private val recommended = setOf(
     "com.instagram.android", "com.instagram.lite", "com.instagram.barcelona",
@@ -47,9 +46,15 @@ internal object ProtectedApplicationPolicy {
     // UPI, Payments, Wallets & Banking
     "com.google.android.apps.nbu.paisa.user",
     "com.phonepe.app",
+    "in.amazon.mShop.android.shopping",
+    "com.kotak811mobilebankingapp.instantsavingsupiscanandpay",
+    "com.google.android.apps.walletnfcrel",
+    "com.google.android.apps.nbu.paisa.user.beta",
+    "com.samsung.android.authfw",
+    "com.android.credentials",
+    "com.microsoft.authenticator",
     "net.one97.paytm",
     "in.org.npci.upiapp",
-    "com.google.android.apps.walletnfcrel",
     "com.samsung.android.spay",
     "com.samsung.android.spaymini",
     "com.dreamplug.androidapp",
@@ -109,14 +114,34 @@ internal object ProtectedApplicationPolicy {
     "com.android.settings"
   )
 
-  fun category(name: String) = manual[name] ?: "Social"
+  fun category(info: ApplicationInfo): String {
+    val name = info.packageName
+    if (isRecommended(name)) return "Social"
+    manual[name]?.let { return it }
+    return when (info.category) {
+      ApplicationInfo.CATEGORY_GAME -> "Games"
+      ApplicationInfo.CATEGORY_AUDIO, ApplicationInfo.CATEGORY_VIDEO -> "Entertainment"
+      ApplicationInfo.CATEGORY_SOCIAL -> "Social"
+      ApplicationInfo.CATEGORY_NEWS -> "News"
+      ApplicationInfo.CATEGORY_PRODUCTIVITY -> "Productivity"
+      else -> "Other"
+    }
+  }
   fun isRecommended(name: String) = name in recommended && !isExplicitlyProtected(name)
   fun isExplicitlyProtected(name: String) =
     name in explicitlyProtected || protectedPrefixes.any { name.startsWith(it) }
-  fun reviewed(name: String) = !isExplicitlyProtected(name) && (name in recommended || name in manual)
+  fun suggested(name: String) = !isExplicitlyProtected(name) && (name in recommended || name in manual)
 
   fun roles(context: Context): Set<String> {
     val result = mutableSetOf(context.packageName)
+    // Also protect apps that expose financial or authentication features under unrelated names.
+    context.packageManager.queryIntentActivities(
+      Intent(Intent.ACTION_VIEW, android.net.Uri.parse("upi://pay")), 0
+    ).forEach { result.add(it.activityInfo.packageName) }
+    context.getSystemService(android.view.accessibility.AccessibilityManager::class.java)
+      ?.installedAccessibilityServiceList?.forEach { result.add(it.resolveInfo.serviceInfo.packageName) }
+    context.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+      ?.inputMethodList?.forEach { result.add(it.packageName) }
 
     runCatching {
       context.packageManager.queryIntentActivities(
@@ -164,19 +189,34 @@ internal object ProtectedApplicationPolicy {
 
   fun eligible(info: ApplicationInfo, protected: Set<String>): Boolean {
     val name = info.packageName
-    if (isExplicitlyProtected(name) || !reviewed(name) || name in protected || !info.enabled || info.uid < 10000) return false
+    if (isExplicitlyProtected(name) || name in protected || !info.enabled || info.uid < 10000) return false
     // Only explicitly reviewed preloads may be selected on OEM devices.
     if (info.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0 &&
         name !in reviewedPreloads) return false
     return Build.VERSION.SDK_INT < 24 || info.flags and ApplicationInfo.FLAG_SUSPENDED == 0
   }
 
-  fun stamp(context: Context, name: String, protected: Set<String>): String? = runCatching {
-    if (isExplicitlyProtected(name) || !reviewed(name)) return null
+  private val sensitive = Regex(
+    "bank|wallet|payment|paytm|phonepe|bhim|gpay|finance|fintech|credit|debit|loans?|money|cash|authenticat|authy|duomobile|passwort|password|passkey|keychain|keepass|vault|security|emergency|dialer|launcher|keyboard|autofill|accessibility|permissioncontroller|(^|[^a-z])(upi|pay|otp|2fa|mfa|auth|sms|pin)([^a-z]|$)",
+    RegexOption.IGNORE_CASE
+  )
+  private val sensitiveServices = setOf(
+    "android.permission.BIND_ACCESSIBILITY_SERVICE", "android.permission.BIND_INPUT_METHOD",
+    "android.permission.BIND_AUTOFILL_SERVICE", "android.permission.BIND_CREDENTIAL_PROVIDER_SERVICE",
+    "android.permission.BIND_NFC_SERVICE", "android.permission.BIND_INCALL_SERVICE",
+    "android.permission.BIND_TELECOM_CONNECTION_SERVICE", "android.permission.BIND_DEVICE_ADMIN"
+  )
+
+  fun safePackage(context: Context, name: String, protected: Set<String>): android.content.pm.PackageInfo? = runCatching {
     val pm = context.packageManager
-    val pkg = pm.getPackageInfo(name, 0)
-    if (!eligible(pkg.applicationInfo ?: return null, protected) ||
-        pm.getLaunchIntentForPackage(name) == null) return null
-    pkg.firstInstallTime.toString()
+    if (isExplicitlyProtected(name) || name in protected || sensitive.containsMatchIn(name)) return null
+    val pkg = pm.getPackageInfo(name, android.content.pm.PackageManager.GET_SERVICES)
+    val info = pkg.applicationInfo ?: return null
+    if (!eligible(info, protected) || pkg.services.orEmpty().any { it.permission in sensitiveServices }) return null
+    if (sensitive.containsMatchIn(info.loadLabel(pm).toString()) || pm.getLaunchIntentForPackage(name) == null) return null
+    pkg
   }.getOrNull()
+
+  fun stamp(context: Context, name: String, protected: Set<String>): String? =
+    safePackage(context, name, protected)?.firstInstallTime?.toString()
 }

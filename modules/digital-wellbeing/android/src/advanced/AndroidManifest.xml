@@ -1,4 +1,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <queries>
+    <intent>
+      <action android:name="android.intent.action.VIEW" />
+      <data android:scheme="upi" />
+    </intent>
+  </queries>
   <application>
     <service android:name=".FocusRestrictionAccessibilityService"
       android:label="7ask Distraction Shield" android:exported="true"

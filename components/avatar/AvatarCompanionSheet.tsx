@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { StyleSheet, Switch, TextInput, TouchableOpacity, View } from 'react-native';
+import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { AppText as Text } from '../ui/AppText';
 import { BottomSheet } from '../ui/BottomSheet';
@@ -22,6 +23,7 @@ export const AvatarCompanionSheet: React.FC<AvatarCompanionSheetProps> = ({
   onClose,
   userId,
 }) => {
+  const router = useRouter();
   const { colors, avatarId, avatarName, avatarEnabled, setAvatarPreferences } = useSettingsStore();
   const syncPersona = useAvatarStore((s) => s.syncPersona);
   const avatarState = useAvatarStore((s) => s.state);
@@ -131,6 +133,15 @@ export const AvatarCompanionSheet: React.FC<AvatarCompanionSheetProps> = ({
           <Text style={[styles.disclaimer, { color: colors.textTertiary }]}>
             Runs locally with zero AI calls and stores no personal conversation history.
           </Text>
+          <Button
+            variant="secondary"
+            title="Open Tasklings World & Training"
+            onPress={() => {
+              onClose();
+              router.push('/taskling' as never);
+            }}
+            style={{ width: '100%' }}
+          />
         </View>
       </View>
     </BottomSheet>

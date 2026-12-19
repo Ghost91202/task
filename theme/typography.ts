@@ -29,4 +29,8 @@ export const Typography = {
     wider: 1,
     widest: 2,
   },
+  /** Apply to timers, counters, and metrics so digits never jitter. */
+  tabularNums: {
+    fontVariant: ['tabular-nums'] as ['tabular-nums'],
+  },
 };

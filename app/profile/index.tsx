@@ -10,15 +10,18 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppText as Text } from '../../components/ui/AppText';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
+import { Chip } from '../../components/ui/Chip';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { FlowCard } from '../../components/ui/FlowCard';
 import { ListRow } from '../../components/ui/ListRow';
 import { ProgressBar } from '../../components/ui/ProgressBar';
 import { UnderlineTabs } from '../../components/ui/UnderlineTabs';
+import { HeatmapChart } from '../../components/charts/HeatmapChart';
 import { ExpandableGlobalSearch } from '../../components/search/ExpandableGlobalSearch';
 import { formatStudyStatusLabel, StudyStatusSheet } from '../../components/social/StudyStatusSheet';
 import { ACHIEVEMENTS } from '../../constants/achievements';
@@ -40,7 +43,7 @@ import { computeBloomGrowthStage } from '../../utils/avatarEngine';
 import { formatStreakCopy } from '../../theme/ageProfiles';
 import { BorderRadius, Spacing, TouchTarget } from '../../theme/spacing';
 import { Typography } from '../../theme/typography';
-import type { LearningNote, StudyPlan } from '../../types';
+import type { DailyStatistic, LearningNote, StudyPlan } from '../../types';
 import type { EditableSocialProfile, SocialPost } from '../../types/social';
 import type { VisibleStudyStatus } from '../../types/messaging';
 
@@ -72,6 +75,9 @@ export default function ProfileScreen() {
   const [levelNum, setLevelNum] = useState(1);
   const [totalXp, setTotalXp] = useState(0);
   const [earnedIds, setEarnedIds] = useState<string[]>([]);
+  const [pinnedBadgeIds, setPinnedBadgeIds] = useState<string[]>([]);
+  const [badgeCategory, setBadgeCategory] = useState<'all' | 'focus' | 'consistency' | 'goals'>('all');
+  const [dailyStats, setDailyStats] = useState<DailyStatistic[]>([]);
   const [ownPosts, setOwnPosts] = useState<SocialPost[]>([]);
   const [notes, setNotes] = useState<LearningNote[]>([]);
   const [plans, setPlans] = useState<StudyPlan[]>([]);
@@ -100,6 +106,18 @@ export default function ProfileScreen() {
       }),
       achievementRepository.getEarned(userId).then(earned => {
         if (isCurrent()) setEarnedIds(earned.map(e => e.achievement_id));
+      }),
+      statsRepository.getDailyStatistics(userId).then(rows => {
+        if (isCurrent()) setDailyStats(rows);
+      }),
+      AsyncStorage.getItem(`7ask:pinned_badges:${userId}`).then(raw => {
+        if (!isCurrent() || !raw) return;
+        try {
+          const parsed = JSON.parse(raw) as unknown;
+          if (Array.isArray(parsed)) {
+            setPinnedBadgeIds(parsed.filter((x): x is string => typeof x === 'string').slice(0, 3));
+          }
+        } catch { }
       }),
     ]);
   }, [userId]));
@@ -157,6 +175,20 @@ export default function ProfileScreen() {
   const bio = socialProfile?.bio || null;
   const xpIntoLevel = totalXp % 500;
   const earnedCatalog = ACHIEVEMENTS.filter((a) => earnedIds.includes(a.id));
+  const pinnedShowcase = ACHIEVEMENTS.filter((a) => pinnedBadgeIds.includes(a.id) && earnedIds.includes(a.id));
+
+  const togglePinBadge = (badgeId: string) => {
+    if (!earnedIds.includes(badgeId)) return;
+    setPinnedBadgeIds((prev) => {
+      const next = prev.includes(badgeId)
+        ? prev.filter((id) => id !== badgeId)
+        : prev.length >= 3
+          ? [...prev.slice(1), badgeId]
+          : [...prev, badgeId];
+      void AsyncStorage.setItem(`7ask:pinned_badges:${userId}`, JSON.stringify(next)).catch(() => {});
+      return next;
+    });
+  };
 
   const handleShareProfile = () => {
     if (isGuest) {
@@ -219,7 +251,13 @@ export default function ProfileScreen() {
             {avatarUrl && avatarUrl.startsWith('https://') ? (
               <Image source={{ uri: avatarUrl }} style={styles.avatarImage} />
             ) : avatarEnabled ? (
-              <CompanionAvatar personaId={avatarId} state="greeting" size={72} />
+              <TouchableOpacity
+                onPress={() => router.push('/taskling' as never)}
+                accessibilityRole="button"
+                accessibilityLabel="Open Tasklings companion"
+              >
+                <CompanionAvatar personaId={avatarId} state="greeting" size={72} />
+              </TouchableOpacity>
             ) : (
               <View style={[styles.avatarFallback, { backgroundColor: colors.accentLight }]}>
                 <Text style={[styles.avatarInitial, { color: colors.accent }]}>
@@ -387,6 +425,36 @@ export default function ProfileScreen() {
               </View>
             </View>
 
+            {pinnedShowcase.length > 0 && (
+              <View style={[styles.levelStrip, { backgroundColor: colors.surface, borderColor: colors.borderSubtle }]}>
+                <View style={styles.rowBetween}>
+                  <Text style={[styles.levelTitle, { color: colors.text }]}>Pinned Showcase</Text>
+                  <TouchableOpacity onPress={() => setSection('achievements')}>
+                    <Text style={{ color: colors.accent, fontSize: Typography.fontSize.xs, fontWeight: '600' }}>
+                      Edit
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.xs, marginTop: Spacing.xs }}>
+                  {pinnedShowcase.map((b) => (
+                    <Badge
+                      key={b.id}
+                      label={`${b.icon} ${b.title}`}
+                      color={colors.accent}
+                      backgroundColor={colors.accentLight}
+                    />
+                  ))}
+                </View>
+              </View>
+            )}
+
+            <View style={[styles.levelStrip, { backgroundColor: colors.surface, borderColor: colors.borderSubtle }]}>
+              <Text style={[styles.levelTitle, { color: colors.text, marginBottom: Spacing.xs }]}>
+                30-Day Study Consistency
+              </Text>
+              <HeatmapChart stats={dailyStats} />
+            </View>
+
             <Text style={[styles.sectionTitle, { color: colors.text }]}>Study journey</Text>
             <View>
               <ListRow
@@ -473,7 +541,7 @@ export default function ProfileScreen() {
                 <View style={styles.flexOne}>
                   <Text style={[styles.cardTitle, { color: colors.text }]}>Study Milestones</Text>
                   <Text style={[styles.bodyText, { color: colors.textSecondary, marginTop: 2 }]}>
-                    {earnedCatalog.length} of {ACHIEVEMENTS.length} milestones unlocked · {totalXp} XP
+                    {earnedCatalog.length} of {ACHIEVEMENTS.length} unlocked · Tap any earned badge to pin to showcase
                   </Text>
                 </View>
                 <Badge
@@ -483,12 +551,33 @@ export default function ProfileScreen() {
                 />
               </View>
             </FlowCard>
-            {ACHIEVEMENTS.map((ach) => {
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.xs }}>
+              {( [
+                ['all', 'All'],
+                ['focus', 'Focus'],
+                ['consistency', 'Streaks'],
+                ['goals', 'Goals'],
+              ] as const ).map(([catId, catLabel]) => (
+                <Chip
+                  key={catId}
+                  label={catLabel}
+                  selected={badgeCategory === catId}
+                  onPress={() => setBadgeCategory(catId)}
+                />
+              ))}
+            </View>
+            {ACHIEVEMENTS.filter((ach) => {
+              if (badgeCategory === 'all') return true;
+              if (badgeCategory === 'focus') return ach.achievement_type === 'sessions' || ach.achievement_type === 'hours' || ach.achievement_type === 'deep_work';
+              if (badgeCategory === 'consistency') return ach.achievement_type === 'streak';
+              return ach.achievement_type === 'daily_goal' || ach.achievement_type === 'weekly_goal';
+            }).map((ach) => {
               const unlocked = earnedIds.includes(ach.id);
+              const pinned = pinnedBadgeIds.includes(ach.id);
               const progressHint =
                 !unlocked && ach.id === 'first_session'
                   ? `${Math.min(1, completedSessionsCount)} of 1 session`
-                  : !unlocked && ach.id === 'five_sessions'
+                  : !unlocked && ach.id === 'sessions_5'
                     ? `${Math.min(5, completedSessionsCount)} of 5 sessions`
                     : !unlocked && ach.id === 'streak_3'
                       ? `${Math.min(3, currentStreak)} of 3 days`
@@ -496,8 +585,11 @@ export default function ProfileScreen() {
                         ? `${Math.min(7, currentStreak)} of 7 days`
                         : null;
               return (
-                <View
+                <TouchableOpacity
                   key={ach.id}
+                  disabled={!unlocked}
+                  onPress={() => togglePinBadge(ach.id)}
+                  accessibilityRole={unlocked ? 'button' : 'none'}
                   style={[styles.flatAchRow, { borderBottomColor: colors.borderSubtle }]}
                 >
                   <Text style={styles.achIcon}>{ach.icon}</Text>
@@ -509,11 +601,11 @@ export default function ProfileScreen() {
                     </Text>
                   </View>
                   <Badge
-                    label={unlocked ? 'Earned' : 'Locked'}
-                    color={unlocked ? colors.success : colors.textSecondary}
-                    backgroundColor={unlocked ? colors.accentLight : colors.surfaceSecondary}
+                    label={pinned ? 'Pinned' : unlocked ? 'Earned' : 'Locked'}
+                    color={pinned ? colors.accent : unlocked ? colors.success : colors.textSecondary}
+                    backgroundColor={pinned || unlocked ? colors.accentLight : colors.surfaceSecondary}
                   />
-                </View>
+                </TouchableOpacity>
               );
             })}
           </View>

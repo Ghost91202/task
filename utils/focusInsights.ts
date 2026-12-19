@@ -37,6 +37,7 @@ const WEEKDAYS = [
 ];
 
 export interface FocusInsightsContext {
+  startTime?: number;
   subjects?: Subject[];
   interruptions?: FocusInterruption[];
 }
@@ -47,7 +48,7 @@ export function getFocusInsights(
   context?: FocusInsightsContext
 ): FocusInsights {
   const nowMs = now.getTime();
-  const cutoff = nowMs - 30 * 24 * 60 * 60 * 1000;
+  const cutoff = context?.startTime ?? nowMs - 30 * 24 * 60 * 60 * 1000;
   const windowSessions = sessions.filter((session) => {
     const startTime = new Date(session.start_time).getTime();
     return session.session_type !== 'break' &&

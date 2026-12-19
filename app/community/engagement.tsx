@@ -45,19 +45,27 @@ export default function CommunityEngagementScreen() {
   const [ challengeTitle, setChallengeTitle ] = useState( '' );
   const [ challengeScope, setChallengeScope ] = useState<StudyChallenge[ 'scope' ]>( 'friends' );
   const [ targetMinutes, setTargetMinutes ] = useState( 300 );
+  const [ loadError, setLoadError ] = useState<string | null>( null );
 
   const loadAll = useCallback( async () => {
     if ( isGuest || !userId ) return;
-    try {
-      const [ pList, cList, conn ] = await Promise.all( [
-        engagementRepository.getAccountabilityPartners( userId ),
-        engagementRepository.getChallenges( userId ),
-        socialProfileRepository.getConnectionsOverview( userId ),
-      ] );
-      setPartners( pList );
-      setChallenges( cList );
-      setFriends( conn.friends );
-    } catch { }
+    setLoadError( null );
+    const results = await Promise.allSettled( [
+      engagementRepository.getAccountabilityPartners( userId ),
+      engagementRepository.getChallenges( userId ),
+      socialProfileRepository.getConnectionsOverview( userId ),
+    ] );
+    if ( results[ 0 ].status === 'fulfilled' ) setPartners( results[ 0 ].value );
+    if ( results[ 1 ].status === 'fulfilled' ) {
+      setChallenges( results[ 1 ].value );
+    } else {
+      setLoadError(
+        results[ 1 ].reason instanceof Error
+          ? results[ 1 ].reason.message
+          : 'Could not load study challenges.'
+      );
+    }
+    if ( results[ 2 ].status === 'fulfilled' ) setFriends( results[ 2 ].value.friends );
   }, [ isGuest, userId ] );
 
   useFocusEffect(
@@ -190,6 +198,12 @@ export default function CommunityEngagementScreen() {
         )}
 
         <Text style={[ styles.sectionTitle, { color: colors.text } ]}>Study challenges</Text>
+        {loadError ? (
+          <Card variant="outlined" style={styles.card}>
+            <Text style={[ styles.meta, { color: colors.warning } ]}>{loadError}</Text>
+            <Button title="Retry" size="sm" variant="outline" onPress={() => void loadAll()} />
+          </Card>
+        ) : null}
         {challenges.length === 0 ? (
           <EmptyState
             icon="🏆"
@@ -221,9 +235,48 @@ export default function CommunityEngagementScreen() {
                   </TouchableOpacity>
                 </View>
                 <ProgressBar progress={pct} />
-                <Text style={[ styles.meta, { color: colors.textTertiary } ]}>
-                  Your verified progress: {ch.my_progress_minutes ?? 0} / {ch.target_minutes} min
-                </Text>
+                <View style={styles.row}>
+                  <Text style={[ styles.meta, { color: colors.textTertiary, flex: 1 } ]}>
+                    Your verified progress: {ch.my_progress_minutes ?? 0} / {ch.target_minutes} min
+                  </Text>
+                  {ch.creator_id === userId ? (
+                    <TouchableOpacity
+                      accessibilityRole="button"
+                      accessibilityLabel="Delete challenge"
+                      onPress={() => {
+                        void engagementRepository
+                          .deleteChallenge( ch.id, userId )
+                          .then( () => {
+                            useToastStore.getState().show( 'Challenge removed.', 'info' );
+                            return loadAll();
+                          } )
+                          .catch( ( err ) =>
+                            useToastStore.getState().show( err instanceof Error ? err.message : 'Unable to delete challenge.', 'error' )
+                          );
+                      }}
+                      style={styles.shareIconBtn}
+                    >
+                      <Ionicons name="trash-outline" size={17} color={colors.danger} />
+                    </TouchableOpacity>
+                  ) : (
+                    <Button
+                      title="Leave"
+                      size="sm"
+                      variant="ghost"
+                      onPress={() => {
+                        void engagementRepository
+                          .leaveChallenge( ch.id, userId )
+                          .then( () => {
+                            useToastStore.getState().show( 'Left challenge.', 'info' );
+                            return loadAll();
+                          } )
+                          .catch( ( err ) =>
+                            useToastStore.getState().show( err instanceof Error ? err.message : 'Unable to leave challenge.', 'error' )
+                          );
+                      }}
+                    />
+                  )}
+                </View>
               </Card>
             );
           } )

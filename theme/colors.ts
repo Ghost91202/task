@@ -1,6 +1,7 @@
 // Centralized Design System Themes & Color Tokens
 
 export type ThemePalette =
+  | 'auraForest'
   | 'irisCalm'
   | 'midnightSage'
   | 'oceanBlue'
@@ -50,6 +51,77 @@ export const THEME_PALETTES: Record<
   ThemePalette,
   { name: string; description: string; isPremium?: boolean; light: ThemeColors; dark: ThemeColors }
 > = {
+  auraForest: {
+    name: 'Aura Forest',
+    description: 'Forest Ink, Warm Canvas, Soft Sage, Muted Gold & Quiet Lavender',
+    light: {
+      background: '#F6F5EF',
+      surface: '#FCFBF7',
+      surfaceSecondary: '#ECECE2',
+      elevatedSurface: '#FFFFFF',
+      border: '#D5D8CD',
+      borderSubtle: '#E5E7DD',
+      text: '#192C26',
+      textSecondary: '#445851',
+      textTertiary: '#546962',
+      accent: '#192C26',
+      onAccent: '#F6F5EF',
+      accentLight: '#DCE6DD',
+      accentMuted: '#3E6254',
+      secondary: '#B8B4D6',
+      highlight: '#D8B477',
+      danger: '#A63A3A',
+      dangerLight: '#F6E5E5',
+      warning: '#8A5E1B',
+      warningLight: '#F7EFE0',
+      success: '#28614B',
+      successLight: '#DEECE4',
+      tabBar: '#F6F5EF',
+      tabBarBorder: '#DFE2D7',
+      tabBarActivePill: '#DCE6DD',
+      card: '#FCFBF7',
+      shadow: 'rgba(25, 44, 38, 0.07)',
+      overlay: 'rgba(17, 25, 22, 0.54)',
+      timerRing: '#192C26',
+      timerRingBg: '#DCE6DD',
+      breakRing: '#7A74A8',
+      breakRingBg: '#E9E7F4',
+    },
+    dark: {
+      background: '#111916',
+      surface: '#18231F',
+      surfaceSecondary: '#202E29',
+      elevatedSurface: '#24342E',
+      border: '#2E413A',
+      borderSubtle: '#22312B',
+      text: '#F1EFE6',
+      textSecondary: '#B5C9B7',
+      textTertiary: '#91A399',
+      accent: '#B5C9B7',
+      onAccent: '#111916',
+      accentLight: '#22362F',
+      accentMuted: '#8FA896',
+      secondary: '#B8B4D6',
+      highlight: '#D8B477',
+      danger: '#EE8E8E',
+      dangerLight: '#362121',
+      warning: '#D8B477',
+      warningLight: '#332A1C',
+      success: '#94C9AE',
+      successLight: '#1E332A',
+      tabBar: '#111916',
+      tabBarBorder: '#22312B',
+      tabBarActivePill: '#22362F',
+      card: '#18231F',
+      shadow: 'rgba(0, 0, 0, 0.45)',
+      overlay: 'rgba(8, 12, 10, 0.8)',
+      timerRing: '#B5C9B7',
+      timerRingBg: '#22362F',
+      breakRing: '#B8B4D6',
+      breakRingBg: '#28263A',
+    },
+  },
+
   irisCalm: {
     name: 'Iris Calm',
     description: 'Signature indigo, soft lavender, warm peach & sage',
@@ -564,8 +636,8 @@ export const ACCENT_COLOR_OPTIONS = [
 ];
 
 export const Colors = {
-  light: THEME_PALETTES.irisCalm.light,
-  dark: THEME_PALETTES.irisCalm.dark,
+  light: THEME_PALETTES.auraForest.light,
+  dark: THEME_PALETTES.auraForest.dark,
 };
 
 export type ColorScheme = 'light' | 'dark';

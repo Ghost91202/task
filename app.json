@@ -20,12 +20,13 @@
       "predictiveBackGestureEnabled": false,
       "package": "com.anonymous.APP",
       "permissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.ACCESS_COARSE_LOCATION",
         "android.permission.MODIFY_AUDIO_SETTINGS",
         "android.permission.FOREGROUND_SERVICE",
         "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
       ],
       "blockedPermissions": [
-        "android.permission.SYSTEM_ALERT_WINDOW",
         "android.permission.QUERY_ALL_PACKAGES",
         "android.permission.READ_EXTERNAL_STORAGE",
         "android.permission.WRITE_EXTERNAL_STORAGE"
@@ -39,12 +40,37 @@
         "expo-audio",
         {
           "microphonePermission": false,
-          "recordAudioAndroid": false,
+          "recordAudioAndroid": true,
           "enableBackgroundPlayback": true
         }
       ],
       "expo-asset",
-      "expo-notifications",
+      [
+        "expo-notifications",
+        {
+          "sounds": [
+            "./assets/audio/soft_chime.wav",
+            "./assets/audio/crystal_drop.wav",
+            "./assets/audio/digital_pulse.wav",
+            "./assets/audio/minimal_bell.wav",
+            "./assets/audio/gentle_pop.wav",
+            "./assets/audio/gentle_reminder.wav",
+            "./assets/audio/zen_bell.wav",
+            "./assets/audio/soft_morning.wav",
+            "./assets/audio/study_signal.wav",
+            "./assets/audio/calm_wave.wav",
+            "./assets/audio/morning_rise.wav",
+            "./assets/audio/classic_alarm.wav",
+            "./assets/audio/deep_focus_bell.wav",
+            "./assets/audio/gradual_wake.wav",
+            "./assets/audio/digital_alarm.wav",
+            "./assets/audio/session_start.wav",
+            "./assets/audio/session_complete.wav",
+            "./assets/audio/break_start.wav",
+            "./assets/audio/break_complete.wav"
+          ]
+        }
+      ],
       "expo-sharing",
       "./plugins/withDigitalWellbeing"
     ],

@@ -8,6 +8,7 @@ import { AppText as Text } from '../../components/ui/AppText';
 import { Button } from '../../components/ui/Button';
 import { ListRow } from '../../components/ui/ListRow';
 import { ProgressRing } from '../../components/ui/ProgressRing';
+import { AuraEmptySprig, AuraSubjectEmblem } from '../../components/illustrations/AuraIllustrations';
 import { SpringPress, StaggeredEntrance } from '../../components/motion/MotionPrimitives';
 import { ExpandableGlobalSearch } from '../../components/search/ExpandableGlobalSearch';
 import { learningRepository } from '../../repositories/learningRepository';
@@ -98,7 +99,7 @@ export default function LearnScreen() {
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
         <View style={styles.topHeader}>
           <View style={{ flex: 1 }}>
-            <Text style={[styles.title, { color: colors.text }]}>Learn</Text>
+            <Text style={[styles.title, { color: colors.text }]}>Study</Text>
             <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
               Build knowledge, one day at a time.
             </Text>
@@ -160,7 +161,40 @@ export default function LearnScreen() {
           />
         </View>
 
-        {activeSubjects.length > 0 && (
+        {activeSubjects.length === 0 ? (
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: Spacing.md,
+              padding: Spacing.base,
+              marginBottom: Spacing.md,
+              borderRadius: BorderRadius.xl,
+              backgroundColor: colors.surface,
+              borderWidth: 1,
+              borderColor: colors.borderSubtle,
+            }}
+          >
+            <AuraEmptySprig
+              size={60}
+              accent={colors.accent}
+              secondary={colors.secondary}
+              highlight={colors.highlight}
+            />
+            <View style={{ flex: 1, gap: 4 }}>
+              <Text style={{ fontSize: 15, fontWeight: '700', color: colors.text }}>Add your subjects</Text>
+              <Text style={{ fontSize: 13, color: colors.textSecondary, lineHeight: 18 }}>
+                Organize notes, flashcards, and exams by subject.
+              </Text>
+            </View>
+            <Button
+              size="sm"
+              variant="secondary"
+              title="Add"
+              onPress={() => router.push('/subjects/editor' as never)}
+            />
+          </View>
+        ) : (
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm, marginBottom: Spacing.md }}>
             {activeSubjects.slice(0, 6).map((sub, idx) => {
               const goalSecs = Math.max(1, (sub.goal_minutes_per_week || 120) * 60);
@@ -181,7 +215,7 @@ export default function LearnScreen() {
                     accessibilityLabel={`${sub.name}, ${nextAction}`}
                     style={{
                       padding: Spacing.md,
-                      borderRadius: BorderRadius.lg,
+                      borderRadius: BorderRadius.xl,
                       backgroundColor: colors.surface,
                       borderWidth: 1,
                       borderColor: colors.borderSubtle,
@@ -189,20 +223,25 @@ export default function LearnScreen() {
                     }}
                   >
                     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                      <ProgressRing
+                      <AuraSubjectEmblem
+                        index={idx}
+                        color={sub.color || colors.accent}
+                        secondary={colors.secondary}
                         size={42}
-                        strokeWidth={4}
+                      />
+                      <ProgressRing
+                        size={36}
+                        strokeWidth={3.5}
                         progress={ratio}
                         color={sub.color || colors.accent}
                         backgroundColor={colors.surfaceSecondary}
                       >
-                        <Text style={{ fontSize: 10, fontWeight: '700', color: colors.text }}>
+                        <Text style={{ fontSize: 9, fontWeight: '700', color: colors.text }}>
                           {Math.round(ratio * 100)}%
                         </Text>
                       </ProgressRing>
-                      <Ionicons name="chevron-forward" size={16} color={colors.textTertiary} />
                     </View>
-                    <Text numberOfLines={1} style={{ fontSize: 14, fontWeight: '700', color: colors.text }}>
+                    <Text numberOfLines={1} style={{ fontSize: 14, fontWeight: '700', color: colors.text, marginTop: 2 }}>
                       {sub.name}
                     </Text>
                     <Text numberOfLines={1} style={{ fontSize: 12, color: colors.textSecondary }}>

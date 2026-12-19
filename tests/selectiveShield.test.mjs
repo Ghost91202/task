@@ -120,7 +120,7 @@ test('standard builds exclude the service and the legacy upload path stays close
   assert.match(service, /if \(names.isEmpty\(\)\) 0 else AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED/);
 });
 
-test('plugin declares both LAUNCHER and HOME queries and excludes broad visibility/overlay permissions', () => {
+test('plugin declares both LAUNCHER and HOME queries and excludes broad visibility and delegates overlay to Smart Shield', () => {
   const source = (file) => readFileSync(new URL('../' + file, import.meta.url), 'utf8');
   const plugin = source('plugins/withDigitalWellbeing.js');
   assert.match(plugin, /android\.intent\.category\.LAUNCHER/);
@@ -129,7 +129,11 @@ test('plugin declares both LAUNCHER and HOME queries and excludes broad visibili
 
   const appConfig = JSON.parse(source('app.json')).expo.android;
   assert.ok(appConfig.blockedPermissions.includes('android.permission.QUERY_ALL_PACKAGES'));
-  assert.ok(appConfig.blockedPermissions.includes('android.permission.SYSTEM_ALERT_WINDOW'));
+  assert.ok(!appConfig.blockedPermissions.includes('android.permission.SYSTEM_ALERT_WINDOW'));
+  const manifest = source('modules/digital-wellbeing/android/src/main/AndroidManifest.xml');
+  assert.match(manifest, /SYSTEM_ALERT_WINDOW/);
+  assert.match(manifest, /SmartShieldService" android:exported="false"/);
+  assert.doesNotMatch(manifest, /BIND_ACCESSIBILITY_SERVICE|QUERY_ALL_PACKAGES/);
 });
 
 test('expanded protected policy blocks banking, wallets, password managers, and Knox prefixes in JS & Kotlin', () => {
@@ -164,4 +168,74 @@ test('standard setup avoids unsupported payment and Play Protect status claims',
   const wizard = readFileSync(new URL('../components/wellbeing/ShieldSetup.tsx', import.meta.url), 'utf8');
   assert.doesNotMatch(wizard, /stays compatible|keeps payment apps working|Play Protect stays enabled/i);
   assert.match(wizard, /Keep Play Protect enabled/);
+});
+
+test('study blocking requires consent and selection and stops exactly at expiry', () => {
+  const study = { ...input, schedules: [], strictFocusUntil: +now + 60000 };
+  assert.equal(evaluateNativeBlockingRule(study).ruleLabel, 'Strict Focus');
+  for (const change of [
+    { accessibilityConsent: false },
+    { blockedPackages: [] },
+    { packageName: 'com.google.android.youtube' },
+    { nowMs: study.strictFocusUntil },
+    { strictFocusUntil: 0 },
+  ]) {
+    assert.equal(evaluateNativeBlockingRule({ ...study, ...change }).blocked, false);
+  }
+});
+
+test('a bound service with cleared consent explicitly prompts for review and stays inactive', () => {
+  const disconnected = {
+    advancedAvailable: true, accessibilityEnabled: true, accessibilityConnected: true,
+    accessibilityConsent: false, filterCount: 1,
+  };
+  assert.equal(shieldStatus(disconnected, +now), 'Review consent to resume blocking');
+  assert.equal(shieldStatus({ ...disconnected, accessibilityEnabled: false }, +now), 'Standard focus');
+  assert.equal(shieldStatus({ ...disconnected, advancedAvailable: false }, +now), 'Standard focus');
+});
+
+test('study protects every selected target without a temporary test and releases them together', () => {
+  const blockedPackages = [selected, 'com.google.android.youtube', 'com.facebook.katana'];
+  for (const packageName of blockedPackages) {
+    const study = { ...input, blockedPackages, packageName, schedules: [], strictFocusUntil: +now + 60000 };
+    assert.equal(evaluateNativeBlockingRule(study).ruleLabel, 'Strict Focus');
+    assert.equal(evaluateNativeBlockingRule({ ...study, strictFocusUntil: 0 }).blocked, false);
+  }
+});
+
+test('Overview waits for the exact saved apps, even for equal-size profile changes', async () => {
+  const { readShieldHealth, studyProtection } = await import('../utils/shieldProfiles.ts');
+  const apps = [selected, 'com.google.android.youtube'].map(packageName => ({ packageName }));
+  const base = { advancedAvailable: true, accessibilityEnabled: true, accessibilityConnected: true,
+    accessibilityConsent: true, filterCount: 2 };
+  const states = [
+    { ...base, filteredPackages: [selected, 'com.facebook.katana'] },
+    { ...base, filterCount: 0, filteredPackages: [] },
+    { ...base, filteredPackages: apps.map(app => app.packageName) },
+  ];
+  assert.equal(studyProtection(states[0], apps, true, +now).ready, false);
+  const health = await readShieldHealth(async () => states.shift(), apps, () => true, async () => {});
+  assert.equal(states.length, 0);
+  assert.equal(studyProtection(health, apps, false, +now).title, 'Study blocking off');
+  assert.equal(studyProtection(health, apps, true, +now).title, 'Ready for study');
+  const active = { ...health, studyUntil: +now + 1000 };
+  assert.equal(studyProtection(active, apps, true, +now).running, true);
+  assert.equal(studyProtection(active, apps, true, +now + 1000).running, false);
+  for (const change of [{ accessibilityConsent: false }, { breakUntil: +now + 5000 },
+    { accessibilityConnected: false }, { accessibilityEnabled: false }]) {
+    assert.equal(studyProtection({ ...active, ...change }, apps, true, +now).running, false);
+  }
+});
+
+test('stale reads and disabled services never start a retry loop', async () => {
+  const { readShieldHealth } = await import('../utils/shieldProfiles.ts');
+  for (const enabled of [false, true]) {
+    let reads = 0;
+    const read = async () => {
+      reads++;
+      return { advancedAvailable: true, accessibilityEnabled: enabled, accessibilityConsent: true };
+    };
+    await readShieldHealth(read, [{ packageName: selected }], () => !enabled, async () => assert.fail());
+    assert.equal(reads, 1);
+  }
 });

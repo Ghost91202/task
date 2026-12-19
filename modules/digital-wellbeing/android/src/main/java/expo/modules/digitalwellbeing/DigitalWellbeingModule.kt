@@ -10,6 +10,7 @@ import android.content.ComponentName
 import android.content.ContentValues
 import android.content.Context
 import android.content.BroadcastReceiver
+import android.content.pm.PackageManager
 import android.content.IntentFilter
 import androidx.core.content.ContextCompat
 import android.content.Intent
@@ -35,10 +36,11 @@ import java.io.FileOutputStream
 import java.util.Calendar
 
 class DigitalWellbeingModule : Module() {
+  private var capture: expo.modules.kotlin.Promise? = null
   private val metadata = android.util.LruCache<String, String>(128)
   private val packagesChanged = object : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-      if (ProtectedApplicationPolicy.reviewed(intent.data?.schemeSpecificPart ?: return)) {
+      if (intent.action != Intent.ACTION_PACKAGE_REMOVED || !intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) {
         sendEvent("appsChanged", emptyMap<String, Any>())
       }
     }
@@ -48,6 +50,60 @@ class DigitalWellbeingModule : Module() {
     Name("DigitalWellbeing")
 
     Events("appsChanged")
+
+    // Delegate capture to the system camera. Keep only the returned preview in memory.
+    AsyncFunction("workspacePreview") { promise: expo.modules.kotlin.Promise ->
+      val activity = appContext.currentActivity
+      if (activity == null) promise.resolve(null) else activity.runOnUiThread {
+        if (capture != null) promise.resolve(null) else {
+          capture = promise
+          runCatching { activity.startActivityForResult(Intent(MediaStore.ACTION_IMAGE_CAPTURE), 7314) }
+            .onFailure { capture = null; promise.resolve(null) }
+        }
+      }
+    }
+    OnActivityResult { _, result ->
+      if (result.requestCode == 7314) {
+        val pending = capture
+        capture = null
+        val preview = runCatching {
+          if (result.resultCode != android.app.Activity.RESULT_OK) return@runCatching null
+          @Suppress("DEPRECATION")
+          val image = result.data?.extras?.get("data") as? Bitmap ?: return@runCatching null
+          val bytes = java.io.ByteArrayOutputStream()
+          image.compress(Bitmap.CompressFormat.JPEG, 76, bytes)
+          if (bytes.size() > 300000) null else "data:image/jpeg;base64," + Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)
+        }.getOrNull()
+        pending?.resolve(preview)
+      }
+    }
+
+    AsyncFunction("studyArea") { promise: expo.modules.kotlin.Promise ->
+      val context = requireContext()
+      if (Build.VERSION.SDK_INT < 30 || context.checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+        promise.resolve(null)
+        return@AsyncFunction
+      }
+      val manager = context.getSystemService(Context.LOCATION_SERVICE) as android.location.LocationManager
+      val cancel = android.os.CancellationSignal()
+      val handler = android.os.Handler(android.os.Looper.getMainLooper())
+      val timeout = Runnable { cancel.cancel(); promise.resolve(null) }
+      handler.postDelayed(timeout, 10000)
+      try {
+        manager.getCurrentLocation(android.location.LocationManager.NETWORK_PROVIDER, cancel, context.mainExecutor) { loc ->
+          if (!cancel.isCanceled) {
+            handler.removeCallbacks(timeout)
+            // A coarse grid is only used for matching. No location history leaves the device.
+            val area = loc?.let { kotlin.math.floor(it.latitude * 25).toInt().toString() + "/" +
+              kotlin.math.floor(it.longitude * 25).toInt() }
+            promise.resolve(area)
+          }
+        }
+      } catch (_: Exception) {
+        handler.removeCallbacks(timeout)
+        promise.resolve(null)
+      }
+    }
     OnStartObserving {
       ContextCompat.registerReceiver(requireContext(), packagesChanged, IntentFilter().apply {
         addAction(Intent.ACTION_PACKAGE_ADDED)
@@ -60,7 +116,7 @@ class DigitalWellbeingModule : Module() {
 
     Function("setShieldOwner") { owner: String ->
       val prefs = Shield.prefs(requireContext())
-      if (prefs.getString("shield_owner", null) != owner || !BuildConfig.ADVANCED_SHIELD) {
+      if (prefs.getString("shield_owner", null) != owner) {
         Shield.reset(prefs, owner)
       }
     }
@@ -77,18 +133,51 @@ class DigitalWellbeingModule : Module() {
       isIgnoringBatteryOptimizations(requireContext())
     }
 
+    Function("openOverlaySettings") {
+      val context = requireContext()
+      openSettingsWithFallbacks(context, listOf(
+        Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:" + context.packageName)),
+        Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)))
+    }
+
+    Function("setSmartShield") { owner: String, enabled: Boolean ->
+      val context = requireContext()
+      val prefs = Shield.prefs(context)
+      if (BuildConfig.ADVANCED_SHIELD || owner.isBlank() || owner != prefs.getString("shield_owner", "")) return@Function false
+      if (!enabled) {
+        SmartShieldService.stop(context)
+        return@Function true
+      }
+      if (!Settings.canDrawOverlays(context) || !hasUsageAccess(context) || !hasNotificationPermission(context)) return@Function false
+      prefs.edit().putBoolean("smart_enabled", true).remove("shield_break").apply()
+      runCatching {
+        val intent = Intent(context, SmartShieldService::class.java)
+        if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
+      }.getOrNull() != null || run { SmartShieldService.stop(context); false }
+    }
+
     Function("getPermissionHealth") {
       val context = requireContext()
       val accessibilityEnabled = hasAccessibilityEnabled(context)
+      val filtered = if (BuildConfig.ADVANCED_SHIELD) Shield.filteredPackages else SmartShieldService.verified
       val prefs = context.getSharedPreferences(preferencesName(), Context.MODE_PRIVATE)
+      val quick = runCatching { JSONObject(prefs.getString("temporary_blocks_json", "{}") ?: "{}") }.getOrDefault(JSONObject())
       mapOf(
         "accessibilityEnabled" to accessibilityEnabled,
         "accessibilityConnected" to (accessibilityEnabled && Shield.connected),
+        "smartAvailable" to (!BuildConfig.ADVANCED_SHIELD && Build.VERSION.SDK_INT >= 26),
+        "smartEnabled" to prefs.getBoolean("smart_enabled", false),
+        "smartRunning" to SmartShieldService.running,
+        "overlayAllowed" to Settings.canDrawOverlays(context),
         "advancedAvailable" to BuildConfig.ADVANCED_SHIELD,
         "accessibilityConsent" to prefs.getBoolean("shield_opt_in", false),
-        "filterCount" to Shield.filteredCount,
+        "filterCount" to filtered.size,
+        "filteredPackages" to filtered.toList(),
+        "studyUntil" to Shield.studyUntil(prefs),
         "breakUntil" to prefs.getLong("shield_break", 0L),
-        "detoxUntil" to prefs.getLong("detox_until", 0L),
+        "detoxUntil" to Shield.countdown(context, prefs),
+        "quickUntil" to quick.keys().asSequence().associateWith { quick.optLong(it) },
+        "manualBlock" to prefs.getBoolean("manual_block", false),
         "lastBlock" to prefs.getLong("shield_last_block", 0L),
         "lastBlockPackage" to prefs.getString("shield_last_package", ""),
         "usageAccessEnabled" to hasUsageAccess(context),
@@ -191,36 +280,43 @@ class DigitalWellbeingModule : Module() {
         val limit = config.optJSONObject("limits")?.optInt(name) ?: 0
         if (limit in 1..1440) limits.put(name, limit)
         val existing = previous.optLong(name)
-        val until = maxOf(existing, config.optJSONObject("temporary")?.optLong(name) ?: 0L)
+        val requested = config.optJSONObject("temporary")
+        val until = if (requested?.has(name) == true && requested.optLong(name) == 0L) 0L
+          else maxOf(existing, requested?.optLong(name) ?: 0L)
         if (until > now && until <= now + 86400000L) temporary.put(name, until)
       }
       val schedules = config.optJSONArray("schedules") ?: org.json.JSONArray()
       for (index in 0 until schedules.length()) {
         schedules.optJSONObject(index)?.put("package_names", org.json.JSONArray(packages))
       }
-      if (owner.isBlank() || owner != prefs.getString("shield_owner", "")) return@AsyncFunction emptyList<String>()
-      if (BuildConfig.ADVANCED_SHIELD) {
-        prefs.edit().putString("shield_targets", targets.toString())
+      if (owner.isBlank() || owner != prefs.getString("shield_owner", "")) error("Inactive Shield profile")
+      run {
+        prefs.edit().putInt("mindful_seconds", config.optInt("mindfulSeconds").coerceIn(0, 120))
+          .putInt("shield_level", config.optInt("level", 2).coerceIn(1, 4))
+          .putString("shield_targets", targets.toString())
           .putString("schedules_json", schedules.toString())
           .putString("daily_limits_json", limits.toString())
           .putString("temporary_blocks_json", temporary.toString())
+          .putBoolean("manual_block", packages.isNotEmpty() && config.optBoolean("manual", false))
+          .putString("shield_style", config.optString("style", "Calm"))
+          .putBoolean("block_breaks", config.optBoolean("blockBreaks", false))
           .putString("subject_filter", config.optString("subject", "")).apply()
       }
       packages.toList()
     }
 
-    Function("setStrictFocusUntil") { untilTimestamp: Double, subject: String ->
+    Function("setStrictFocusUntil") { untilTimestamp: Double, subject: String, onBreak: Boolean ->
       Shield.prefs(requireContext()).edit()
-        .putString("focus_subject", subject)
+        .putBoolean("focus_break", onBreak).putString("focus_subject", subject)
         .putLong("strict_focus_until", untilTimestamp.toLong()).apply()
     }
 
-    Function("setDetoxUntil") { untilTimestamp: Double ->
-      requireContext()
-        .getSharedPreferences(preferencesName(), Context.MODE_PRIVATE)
-        .edit()
-        .putLong("detox_until", untilTimestamp.toLong())
-        .apply()
+    Function("setDetoxUntil") { owner: String, untilTimestamp: Double ->
+      val context = requireContext()
+      val prefs = Shield.prefs(context)
+      if (owner.isBlank() || owner != prefs.getString("shield_owner", "")) return@Function false
+      Shield.setCountdown(context, untilTimestamp.toLong())
+      true
     }
 
     Function("setTemporaryException") { packageName: String, untilTimestamp: Double ->
@@ -233,9 +329,8 @@ class DigitalWellbeingModule : Module() {
       }
       val now = System.currentTimeMillis()
       val until = untilTimestamp.toLong().coerceAtMost(now + 86_400_000L)
-      val roles = ProtectedApplicationPolicy.roles(context)
-      if (until > now && ProtectedApplicationPolicy.reviewed(packageName) &&
-          !ProtectedApplicationPolicy.isExplicitlyProtected(packageName) && packageName !in roles) {
+      if (until > now && packageName in Shield.filteredPackages &&
+          !ProtectedApplicationPolicy.isExplicitlyProtected(packageName)) {
         current.put(packageName, until)
       } else {
         current.remove(packageName)
@@ -248,8 +343,6 @@ class DigitalWellbeingModule : Module() {
         .getSharedPreferences(preferencesName(), Context.MODE_PRIVATE)
         .edit()
         .putLong("shield_break", Long.MAX_VALUE)
-        .putLong("strict_focus_until", 0L)
-        .putLong("detox_until", 0L)
         .apply()
     }
 
@@ -271,7 +364,9 @@ class DigitalWellbeingModule : Module() {
         .remove("pending_blocked_timestamp")
         .apply()
 
-      if (System.currentTimeMillis() - timestamp > 30_000L) {
+      val age = System.currentTimeMillis() - timestamp
+      if (age !in 0L..30_000L || (remainingMillis > 0 && age >= remainingMillis) ||
+          pkg !in Shield.filteredPackages || !prefs.getBoolean("shield_opt_in", false)) {
         return@Function null
       }
 
@@ -280,7 +375,9 @@ class DigitalWellbeingModule : Module() {
         "label" to label,
         "reason" to reason,
         "ruleLabel" to ruleLabel,
-        "remainingMillis" to remainingMillis
+        "style" to prefs.getString("shield_style", "Calm"),
+        "endsAt" to if (remainingMillis > 0) timestamp + remainingMillis else 0L,
+        "remainingMillis" to (remainingMillis - age).coerceAtLeast(0L)
       )
     }
 
@@ -308,7 +405,8 @@ class DigitalWellbeingModule : Module() {
       val cutoff = System.currentTimeMillis() - 3600_000L
       dir.listFiles()?.forEach { f -> if (f.lastModified() < cutoff) f.delete() }
 
-      val bytes = Base64.decode(base64Data, Base64.DEFAULT)
+      val rawBase64 = base64Data.substringAfter("base64,", base64Data).trim()
+      val bytes = Base64.decode(rawBase64, Base64.DEFAULT)
       val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
         ?: throw IllegalArgumentException("Invalid share card image data")
       val ext = if (format.equals("jpeg", ignoreCase = true)) "jpg" else "png"
@@ -322,7 +420,8 @@ class DigitalWellbeingModule : Module() {
 
     AsyncFunction("saveGalleryShareImage") { base64Data: String, fileName: String, format: String ->
       val context = requireContext()
-      val bytes = Base64.decode(base64Data, Base64.DEFAULT)
+      val rawBase64 = base64Data.substringAfter("base64,", base64Data).trim()
+      val bytes = Base64.decode(rawBase64, Base64.DEFAULT)
       val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
         ?: throw IllegalArgumentException("Invalid share card image data")
       val ext = if (format.equals("jpeg", ignoreCase = true)) "jpg" else "png"
@@ -356,20 +455,26 @@ class DigitalWellbeingModule : Module() {
       } else {
         emptySet()
       }
+      val usage = if (hasUsageAccess(context)) runCatching {
+        computeUsageFromEvents(context, null, startOfLocalDayMillis(0), System.currentTimeMillis())
+      }.getOrNull() else null
       val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
       pm.queryIntentActivities(launcher, 0).distinctBy { it.activityInfo.packageName }
         .mapNotNull { item ->
           val info = item.activityInfo.applicationInfo
           val name = info.packageName
           if (!ProtectedApplicationPolicy.eligible(info, roles)) return@mapNotNull null
-          val pkg = runCatching { pm.getPackageInfo(name, 0) }.getOrNull() ?: return@mapNotNull null
+          val pkg = ProtectedApplicationPolicy.safePackage(context, name, roles) ?: return@mapNotNull null
           val cacheKey = "$name:${pkg.lastUpdateTime}:${context.resources.configuration.locales}"
           val label = metadata.get(cacheKey) ?: info.loadLabel(pm).toString().also { metadata.put(cacheKey, it) }
           mapOf(
             "packageName" to name, "label" to label, "eligible" to true,
             "restricted" to (name in activeTargets),
             "stamp" to pkg.firstInstallTime.toString(),
-            "category" to ProtectedApplicationPolicy.category(name),
+            "category" to ProtectedApplicationPolicy.category(info),
+            "usageMillis" to usage?.let { it[name]?.foregroundMillis ?: 0L },
+            "lastUsed" to usage?.get(name)?.lastUsed,
+            "launches" to usage?.get(name)?.launches,
             "androidCategory" to if (Build.VERSION.SDK_INT >= 26) info.category else -1,
             "recommended" to ProtectedApplicationPolicy.isRecommended(name)
           )
@@ -377,7 +482,7 @@ class DigitalWellbeingModule : Module() {
     }
 
     AsyncFunction("getAppIcon") { name: String ->
-      if (!ProtectedApplicationPolicy.reviewed(name)) return@AsyncFunction null
+      if (ProtectedApplicationPolicy.isExplicitlyProtected(name)) return@AsyncFunction null
       val context = requireContext()
       val pm = context.packageManager
       val dir = File(context.cacheDir, "app_icons").apply { mkdirs() }
@@ -390,7 +495,7 @@ class DigitalWellbeingModule : Module() {
       if (!hasUsageAccess(context)) return@AsyncFunction null
       val usage = computeUsageFromEvents(context, null, startOfLocalDayMillis(0), System.currentTimeMillis())
       val selected = names.toSet()
-      val rows = usage.filterKeys { it in selected || ProtectedApplicationPolicy.reviewed(it) }
+      val rows = usage.filterKeys { it in selected || ProtectedApplicationPolicy.suggested(it) }
         .entries.sortedByDescending { it.value.foregroundMillis }
         .filterIndexed { index, entry -> index < 4 || entry.key in selected }
         .map { (name, stats) ->
@@ -435,7 +540,7 @@ class DigitalWellbeingModule : Module() {
 
       usageMap.entries
         .filter { (pkg, acc) ->
-          acc.foregroundMillis >= 60_000L && pkg != context.packageName && ProtectedApplicationPolicy.reviewed(pkg)
+          acc.foregroundMillis >= 60_000L && pkg != context.packageName && ProtectedApplicationPolicy.suggested(pkg)
         }
         .sortedByDescending { it.value.foregroundMillis }
         .take(20)
@@ -458,6 +563,7 @@ class DigitalWellbeingModule : Module() {
   private data class PackageUsageAccumulator(
     var foregroundMillis: Long = 0L,
     var launches: Int = 0,
+    var lastUsed: Long = 0L,
     var activeStartMillis: Long? = null,
     var sawAnyEvent: Boolean = false
   )
@@ -504,6 +610,7 @@ class DigitalWellbeingModule : Module() {
       when (event.eventType) {
         UsageEvents.Event.ACTIVITY_RESUMED -> {
           acc.sawAnyEvent = true
+          acc.lastUsed = event.timeStamp
           acc.launches += 1
           if (acc.activeStartMillis == null) {
             acc.activeStartMillis = event.timeStamp

@@ -1,3 +1,4 @@
+import { toLocalDateKey } from './dateUtils';
 import type { DailyStatistic, FocusSession, Subject } from '../types';
 
 export type ReportRange = 7 | 30 | 90 | 'all';
@@ -22,8 +23,8 @@ export interface ProductivityReport {
 export function getReportStart(range: ReportRange, now = new Date()): Date | null {
   if (range === 'all') return null;
   const start = new Date(now);
-  start.setUTCHours(0, 0, 0, 0);
-  start.setUTCDate(start.getUTCDate() - range + 1);
+  start.setHours(0, 0, 0, 0);
+  start.setDate(start.getDate() - range + 1);
   return start;
 }
 
@@ -53,7 +54,6 @@ export function buildProductivityReport(
     (total, session) => total + Math.max(0, session.duration_seconds ?? 0),
     0
   );
-  const activeDays = new Set(completed.map((session) => session.start_time.slice(0, 10))).size;
   const rangeDays = range === 'all' ? null : range;
   const subjectNames = new Map(subjects.map((subject) => [subject.id, subject.name]));
   const subjectTotals = new Map<string, { id: string | null; name: string; seconds: number; sessions: number }>();
@@ -85,20 +85,18 @@ export function buildProductivityReport(
     else if (minutes < 60) buckets[2].count += 1;
     else buckets[3].count += 1;
 
-    const date = session.start_time.slice(0, 10);
+    const date = toLocalDateKey(session.start_time);
     dailyTotals.set(date, (dailyTotals.get(date) ?? 0) + seconds);
   }
 
-  const filteredStats = dailyStats.filter((stat) => {
-    const currentDate = now.toISOString().slice(0, 10);
-    const firstDate = rangeStart?.toISOString().slice(0, 10) ?? '0000-01-01';
-    return stat.stat_date >= firstDate && stat.stat_date <= currentDate;
-  });
+  const activeDays = dailyTotals.size;
+  const currentDate = toLocalDateKey(now);
+  const firstDate = rangeStart ? toLocalDateKey(rangeStart) : '0000-01-01';
+  const filteredStats = dailyStats.filter(stat => stat.stat_date >= firstDate && stat.stat_date <= currentDate);
   const eligibleGoalDays = filteredStats;
   const achievedGoalDays = eligibleGoalDays.filter((stat) => stat.goal_achieved).length;
-  const observedDates = inRangeSessions.map((session) => session.start_time.slice(0, 10)).filter(Boolean);
-  const firstObserved = observedDates.sort()[0];
-  const currentDate = now.toISOString().slice(0, 10);
+  const dates = Array.from(dailyTotals.keys()).sort();
+  const firstObserved = dates[0];
   const daysInWindow = rangeDays ?? (firstObserved
     ? Math.max(1, Math.floor((Date.parse(`${currentDate}T00:00:00Z`) - Date.parse(`${firstObserved}T00:00:00Z`)) / 86400000) + 1)
     : 0);
@@ -120,8 +118,7 @@ export function buildProductivityReport(
     goalCompletionRate: eligibleGoalDays.length
       ? Math.round((achievedGoalDays / eligibleGoalDays.length) * 100)
       : null,
-    dailyFocusSeconds: Array.from(dailyTotals, ([date, seconds]) => ({ date, seconds }))
-      .sort((a, b) => a.date.localeCompare(b.date)),
+    dailyFocusSeconds: dates.map(date => ({ date, seconds: dailyTotals.get(date)! })),
     interruptionCount: Math.max(0, interruptionCount),
   };
 }

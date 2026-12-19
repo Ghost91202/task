@@ -17,6 +17,9 @@ export interface InstalledAppInfo {
 	androidCategory: number;
 	eligible: boolean;
 	restricted?: boolean;
+  usageMillis?: number | null;
+  lastUsed?: number | null;
+  launches?: number | null;
 	recommended: boolean;
 	stamp: string;
 }
@@ -27,16 +30,26 @@ export interface BlockedFeedbackPayload {
 	reason: string;
 	ruleLabel: string;
 	remainingMillis: number;
+  endsAt?: number;
+  style?: string;
 }
 
 export interface AndroidPermissionHealth {
 	accessibilityEnabled: boolean;
 	accessibilityConnected: boolean;
 	accessibilityConsent?: boolean;
+  smartAvailable?: boolean;
+  smartEnabled?: boolean;
+  smartRunning?: boolean;
+  overlayAllowed?: boolean;
   advancedAvailable?: boolean;
   filterCount?: number;
+  filteredPackages?: string[];
+  studyUntil?: number;
   breakUntil?: number;
   detoxUntil?: number;
+  manualBlock?: boolean;
+  quickUntil?: Record<string, number>;
   lastBlock?: number;
   lastBlockPackage?: string;
 	usageAccessEnabled: boolean;
@@ -46,6 +59,10 @@ export interface AndroidPermissionHealth {
 }
 
 interface DigitalWellbeingNativeModule {
+  openOverlaySettings?(): void;
+  setSmartShield?(owner: string, enabled: boolean): boolean;
+  workspacePreview?(): Promise<string | null>;
+  studyArea?(): Promise<string | null>;
 	hasAccessibilityAccess(): boolean;
 	hasUsageAccess(): boolean;
 	isIgnoringBatteryOptimizations(): boolean;
@@ -62,8 +79,8 @@ interface DigitalWellbeingNativeModule {
   setShieldOwner(owner: string): void;
   configureShield(owner: string, raw: string): Promise<string[]>;
   pauseShield(until: number): void;
-  setStrictFocusUntil(untilTimestamp: number, subject: string): void;
-	setDetoxUntil(untilTimestamp: number): void;
+  setStrictFocusUntil(untilTimestamp: number, subject: string, onBreak: boolean): void;
+	setDetoxUntil(owner: string, untilTimestamp: number): boolean;
 	setTemporaryException(packageName: string, untilTimestamp: number): void;
 	emergencyExitFocus(): void;
 	consumePendingBlockedFeedback(): BlockedFeedbackPayload | null;
@@ -112,6 +129,10 @@ export function openAppInfoSettings(): void {
 	nativeModule?.openAppInfoSettings();
 }
 
+export const openOverlaySettings = () => nativeModule?.openOverlaySettings?.();
+export const setSmartShield = (owner: string, enabled: boolean) =>
+  nativeModule?.setSmartShield?.(owner, enabled) ?? false;
+
 export function openNotificationSettings(): void {
 	nativeModule?.openNotificationSettings();
 }
@@ -132,12 +153,12 @@ export const pauseShield = (until: number) => nativeModule?.pauseShield?.(until)
 export const configureShield = async (owner: string, config: object): Promise<string[]> =>
   nativeModule?.configureShield?.(owner, JSON.stringify(config)) ?? [];
 
-export function setStrictFocusUntil(untilTimestamp: number, subject?: string | null): void {
-  nativeModule?.setStrictFocusUntil(untilTimestamp, subject ?? '');
+export function setStrictFocusUntil(untilTimestamp: number, subject?: string | null, onBreak = false): void {
+  nativeModule?.setStrictFocusUntil(untilTimestamp, subject ?? '', onBreak);
 }
 
-export function setDetoxUntil(untilTimestamp: number): void {
-	nativeModule?.setDetoxUntil(untilTimestamp);
+export function setDetoxUntil(owner: string, untilTimestamp: number): boolean {
+  return nativeModule?.setDetoxUntil(owner, untilTimestamp) ?? false;
 }
 
 export function setTemporaryException(packageName: string, untilTimestamp: number): void {
@@ -189,3 +210,6 @@ export async function getDailyUsage(packageNames: string[]): Promise<AppUsageSna
 export async function getMostUsedApps(days = 1): Promise<MostUsedAppSnapshot[]> {
 	return nativeModule?.getMostUsedApps?.(days) ?? [];
 }
+
+export const workspacePreview = async () => nativeModule?.workspacePreview?.() ?? null;
+export const studyArea = async () => nativeModule?.studyArea?.() ?? null;

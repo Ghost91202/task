@@ -27,8 +27,10 @@ export type StudyStatusPreset =
   | 'available'
   | 'deep_work'
   | 'on_break'
+  | 'in_room'
   | 'exam_prep'
   | 'dnd'
+  | 'offline'
   | 'custom';
 
 export interface VisibleStudyStatus {

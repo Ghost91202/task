@@ -195,14 +195,23 @@ export default function PublicProfileScreen() {
             </View>
           )}
 
-          <Card variant="elevated" style={styles.heroCard}>
-            <View style={styles.identityRow}>
-              <View style={[ styles.avatar, { backgroundColor: colors.accentLight } ]}>
+          <Card variant="elevated" style={[ styles.heroCard, { overflow: 'hidden', padding: 0 } ]}>
+            <View
+              style={{
+                height: 68,
+                backgroundColor: colors.accentLight,
+                borderBottomWidth: StyleSheet.hairlineWidth,
+                borderBottomColor: colors.borderSubtle,
+              }}
+            />
+            <View style={{ padding: Spacing.md, paddingTop: 0, gap: Spacing.sm }}>
+            <View style={[ styles.identityRow, { marginTop: -28 } ]}>
+              <View style={[ styles.avatar, { backgroundColor: colors.accentLight, borderWidth: 3, borderColor: colors.surface } ]}>
                 <Text style={[ styles.avatarInitial, { color: colors.accent } ]}>
                   {( profile.display_name || profile.username || 'F' ).charAt( 0 ).toUpperCase()}
                 </Text>
               </View>
-              <View style={{ flex: 1 }}>
+              <View style={{ flex: 1, paddingTop: 28 }}>
                 <Text style={[ styles.displayName, { color: colors.text } ]}>
                   {profile.display_name || 'Scholar'}
                 </Text>
@@ -241,19 +250,19 @@ export default function PublicProfileScreen() {
 
             <View style={[ styles.statsBar, { borderTopColor: colors.borderSubtle } ]}>
               <View style={styles.statCol}>
-                <Text style={[ styles.statVal, { color: colors.text } ]}>
+                <Text tabularNums style={[ styles.statVal, { color: colors.text } ]}>
                   {profile.followers_count === null ? '—' : profile.followers_count}
                 </Text>
                 <Text style={[ styles.statLbl, { color: colors.textSecondary } ]}>Followers</Text>
               </View>
               <View style={styles.statCol}>
-                <Text style={[ styles.statVal, { color: colors.text } ]}>
+                <Text tabularNums style={[ styles.statVal, { color: colors.text } ]}>
                   {profile.following_count === null ? '—' : profile.following_count}
                 </Text>
                 <Text style={[ styles.statLbl, { color: colors.textSecondary } ]}>Following</Text>
               </View>
               <View style={styles.statCol}>
-                <Text style={[ styles.statVal, { color: colors.text } ]}>
+                <Text tabularNums style={[ styles.statVal, { color: colors.text } ]}>
                   {profile.level === null ? '—' : `Lv ${ profile.level }`}
                 </Text>
                 <Text style={[ styles.statLbl, { color: colors.textSecondary } ]}>
@@ -261,7 +270,7 @@ export default function PublicProfileScreen() {
                 </Text>
               </View>
               <View style={styles.statCol}>
-                <Text style={[ styles.statVal, { color: colors.text } ]}>
+                <Text tabularNums style={[ styles.statVal, { color: colors.text } ]}>
                   {profile.total_focus_minutes === null ? '—' : `${ profile.total_focus_minutes }m`}
                 </Text>
                 <Text style={[ styles.statLbl, { color: colors.textSecondary } ]}>Focus</Text>
@@ -306,6 +315,7 @@ export default function PublicProfileScreen() {
                 />
               </View>
             )}
+            </View>
           </Card>
 
           {profile.subjects.length > 0 && (

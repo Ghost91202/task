@@ -446,6 +446,14 @@ export default function SettingsScreen() {
       onPress: () => setActiveSheet( 'focus' ),
     },
     {
+      id: 'permissions',
+      title: 'Permission Center',
+      subtitle: 'Study Spaces, microphone, notifications and Shield',
+      icon: 'lock-closed-outline',
+      keywords: ['permission', 'camera', 'microphone', 'location', 'spaces'],
+      onPress: () => router.push('/permissions' as never),
+    },
+    {
       id: 'wellbeing',
       title: 'Digital wellbeing',
       subtitle: wellbeingSummary.blockedApps > 0

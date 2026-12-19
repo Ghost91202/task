@@ -31,7 +31,7 @@ export const EXPERIENCE_MODES: Record<ExperienceMode, ExperienceModeConfig> = {
   student: {
     id: 'student',
     name: 'Playful',
-    tagline: 'Encouraging study rhythm with streaks, exams, and flashcards',
+    tagline: 'Expressive Taskling, adaptive study rhythm, and interactive progress',
     recommendedFor: 'School and college learners',
     defaultDensity: 'comfortable',
     defaultTextSize: 'normal',
@@ -88,9 +88,9 @@ export const EXPERIENCE_MODES: Record<ExperienceMode, ExperienceModeConfig> = {
   },
   comfort: {
     id: 'comfort',
-    name: 'Cozy',
-    tagline: 'Larger text, stronger contrast, clearer labels, calmer motion',
-    recommendedFor: 'Anyone preferring extra readability and simplicity',
+    name: 'Calm',
+    tagline: 'Muted colors, gentle motion, larger type, and quiet companion presence',
+    recommendedFor: 'Anyone preferring extra calm, readability, and simplicity',
     defaultDensity: 'comfortable',
     defaultTextSize: 'large',
     defaultMotionProfile: 'minimal',

@@ -68,6 +68,7 @@ export async function exportSvgCardToFile( params: {
       if ( savedUri ) {
         return { ok: true, message: `Saved to Pictures/7ask (${ ext.toUpperCase() })` };
       }
+      throw new Error( 'Could not save image to gallery. Check storage permissions and try again.' );
     }
     const tempUri = await writeTempShareImage( nativeBase64Png, fileName, format );
     if ( tempUri ) {
@@ -84,14 +85,9 @@ export async function exportSvgCardToFile( params: {
     }
   }
 
-  // Fallback: print/share HTML wrapper if bitmap bridge unavailable
-  const Print = await import( 'expo-print' );
-  const Sharing = await import( 'expo-sharing' );
-  const { uri } = await Print.printToFileAsync( {
-    html: `<!DOCTYPE html><html><body style="margin:0;background:#0E181E;display:flex;justify-content:center;align-items:center;">${ svgString }</body></html>`,
-  } );
-  if ( await Sharing.isAvailableAsync() ) {
-    await Sharing.shareAsync( uri, { dialogTitle: 'Share 7ask card' } );
-  }
-  return { ok: true, message: 'Card exported for sharing.' };
+  throw new Error(
+    mode === 'save'
+      ? 'Image export is unavailable on this build. Please update or rebuild the app.'
+      : 'Could not render the card image. Please try again.'
+  );
 }

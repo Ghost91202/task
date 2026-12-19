@@ -96,18 +96,22 @@ export const engagementRepository = {
 
   async getChallenges( userId: string ): Promise<StudyChallenge[]> {
     if ( !isSupabaseConfigured || !isUuid( userId ) ) return [];
+    // Refresh validated server-side progress if RPC is available
+    await Promise.resolve( supabase.rpc( 'refresh_my_study_challenges' ) ).catch( () => {} );
+
     const { data, error } = await supabase
       .from( 'study_challenges' )
-      .select( '*' )
+      .select( 'id,creator_id,group_id,title,description,scope,subject_name,target_minutes,target_sessions,target_days,starts_at,ends_at,created_at' )
       .order( 'created_at', { ascending: false } )
       .limit( 30 );
-    if ( error ) return [];
+    if ( error ) throw new Error( error.message );
     const list = ( data ?? [] ) as StudyChallenge[];
     if ( list.length === 0 ) return [];
-    const { data: parts } = await supabase
+    const { data: parts, error: partsError } = await supabase
       .from( 'study_challenge_participants' )
       .select( 'challenge_id,user_id,progress_minutes,progress_sessions,progress_days' )
       .in( 'challenge_id', list.map( ( c ) => c.id ) );
+    if ( partsError ) throw new Error( partsError.message );
     const myMap = new Map<string, { progress_minutes: number; progress_sessions: number; progress_days: number }>();
     const countMap = new Map<string, number>();
     for ( const p of ( parts ?? [] ) as {
@@ -125,7 +129,7 @@ export const engagementRepository = {
       my_progress_minutes: myMap.get( c.id )?.progress_minutes ?? 0,
       my_progress_sessions: myMap.get( c.id )?.progress_sessions ?? 0,
       my_progress_days: myMap.get( c.id )?.progress_days ?? 0,
-      participant_count: countMap.get( c.id ) ?? 1,
+      participant_count: countMap.get( c.id ) ?? 0,
     } ) );
   },
 
@@ -164,10 +168,29 @@ export const engagementRepository = {
   },
 
   async joinChallenge( challengeId: string, userId: string ): Promise<void> {
-    const { error } = await supabase.from( 'study_challenge_participants' ).upsert( {
-      challenge_id: challengeId,
-      user_id: userId,
-    } );
+    const { error } = await supabase.from( 'study_challenge_participants' ).upsert(
+      { challenge_id: challengeId, user_id: userId },
+      { onConflict: 'challenge_id,user_id' }
+    );
+    if ( error ) throw new Error( error.message );
+    await Promise.resolve( supabase.rpc( 'refresh_my_study_challenges' ) ).catch( () => {} );
+  },
+
+  async leaveChallenge( challengeId: string, userId: string ): Promise<void> {
+    const { error } = await supabase
+      .from( 'study_challenge_participants' )
+      .delete()
+      .eq( 'challenge_id', challengeId )
+      .eq( 'user_id', userId );
+    if ( error ) throw new Error( error.message );
+  },
+
+  async deleteChallenge( challengeId: string, creatorId: string ): Promise<void> {
+    const { error } = await supabase
+      .from( 'study_challenges' )
+      .delete()
+      .eq( 'id', challengeId )
+      .eq( 'creator_id', creatorId );
     if ( error ) throw new Error( error.message );
   },
 };

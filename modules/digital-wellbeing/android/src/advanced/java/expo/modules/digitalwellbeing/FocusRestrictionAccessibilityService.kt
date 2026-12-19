@@ -3,7 +3,7 @@ package expo.modules.digitalwellbeing
 import android.Manifest
 import android.accessibilityservice.AccessibilityService
 import android.app.AppOpsManager
-import android.app.Notification
+import androidx.core.app.NotificationCompat
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.usage.UsageEvents
@@ -26,13 +26,14 @@ import android.widget.Toast
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Calendar
-import java.util.TimeZone
 import java.util.concurrent.ConcurrentHashMap
 
 class FocusRestrictionAccessibilityService : AccessibilityService() {
   private val enforcementHandler = Handler(Looper.getMainLooper())
   private val worker = Executors.newSingleThreadExecutor()
   private val usageCache = ConcurrentHashMap<String, Pair<Long, Long>>()
+  // Recheck usage at the earliest possible limit crossing, never redirect from a timer.
+  private val limitChecks = mutableMapOf<String, Runnable>()
   private val querying = ConcurrentHashMap.newKeySet<String>()
   private var lastBlockToastTime = 0L
   private var lastBlockedTimeMillis = 0L
@@ -47,19 +48,20 @@ class FocusRestrictionAccessibilityService : AccessibilityService() {
   private val packages = object : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
       val changed = intent.data?.schemeSpecificPart ?: return
-      if (ProtectedApplicationPolicy.reviewed(changed)) refresh()
+      if (intent.action == Intent.ACTION_PACKAGE_REMOVED && intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) return
+      if (changed in Shield.filteredPackages || intent.action == Intent.ACTION_PACKAGE_CHANGED) refresh()
     }
   }
 
   private fun filter(names: Set<String>) {
     current = null
-    Shield.filteredCount = 0
+    Shield.filteredPackages = emptySet()
     val info = serviceInfo ?: return
     info.eventTypes = if (names.isEmpty()) 0 else AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
     // Android interprets an empty list as all packages.
     info.packageNames = if (names.isEmpty()) arrayOf("invalid.no.shield.targets") else names.toTypedArray()
     serviceInfo = info
-    Shield.filteredCount = names.size
+    Shield.filteredPackages = names.toSet()
   }
 
   private fun runOnWorker(block: () -> Unit) {
@@ -72,6 +74,8 @@ class FocusRestrictionAccessibilityService : AccessibilityService() {
     val version = ++generation
     filter(emptySet())
     enforcementHandler.removeCallbacks(resume)
+    limitChecks.values.forEach { enforcementHandler.removeCallbacks(it) }
+    limitChecks.clear()
     usageCache.clear()
     val prefs = Shield.prefs(this)
     if (!BuildConfig.ADVANCED_SHIELD || !prefs.getBoolean("shield_opt_in", false)) return
@@ -136,12 +140,21 @@ class FocusRestrictionAccessibilityService : AccessibilityService() {
     generation++
     current = null
     Shield.connected = false
-    Shield.filteredCount = 0
+    Shield.filteredPackages = emptySet()
     Shield.disable = null
     runCatching { unregisterReceiver(packages) }
     val prefs = Shield.prefs(this)
     prefs.unregisterOnSharedPreferenceChangeListener(preferenceListener)
-    prefs.edit().putBoolean("shield_opt_in", false).apply()
+    // Android can temporarily detach an enabled service. Preserve prior disclosure
+    // consent only while this exact component remains enabled for the current user.
+    val component = android.content.ComponentName(this, javaClass)
+    val stillEnabled = runCatching {
+      android.provider.Settings.Secure.getString(contentResolver,
+        android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
+        .split(':').any { android.content.ComponentName.unflattenFromString(it) == component }
+    }.getOrDefault(false)
+    if (!stillEnabled) prefs.edit().putBoolean("shield_opt_in", false).apply()
+    limitChecks.clear()
     enforcementHandler.removeCallbacksAndMessages(null)
     usageCache.clear()
   }
@@ -159,15 +172,10 @@ class FocusRestrictionAccessibilityService : AccessibilityService() {
 
   private fun getRules(preferences: SharedPreferences): CachedRules {
     val blockedPackages = Shield.targets(this)
-    val schedules = parseSchedules(preferences.getString("schedules_json", "[]"))
+    val schedules = ScheduleParser.parseSchedules(preferences.getString("schedules_json", "[]"))
     val dailyLimits = parseIntMap(preferences.getString("daily_limits_json", "{}"))
     val temporaryBlocks = parseLongMap(preferences.getString("temporary_blocks_json", "{}"))
     val temporaryExceptions = parseLongMap(preferences.getString("temporary_exceptions_json", "{}"))
-    val subject = preferences.getString("subject_filter", "").orEmpty()
-    val strictFocusUntil = if (subject.isEmpty() || subject == preferences.getString("focus_subject", "")) {
-      preferences.getLong("strict_focus_until", 0L)
-    } else 0L
-    val detoxUntil = preferences.getLong("detox_until", 0L)
     val consent = preferences.getBoolean("shield_opt_in", false)
 
     val parsed = CachedRules(
@@ -176,8 +184,6 @@ class FocusRestrictionAccessibilityService : AccessibilityService() {
       dailyLimits = dailyLimits,
       temporaryBlocks = temporaryBlocks,
       temporaryExceptions = temporaryExceptions,
-      strictFocusUntil = strictFocusUntil,
-      detoxUntil = detoxUntil,
       accessibilityConsent = consent
     )
     return parsed
@@ -189,12 +195,13 @@ class FocusRestrictionAccessibilityService : AccessibilityService() {
     preferences: SharedPreferences
   ) {
     val now = System.currentTimeMillis()
-    if (packageName == lastBlockedPackage && now - lastBlockedTimeMillis < BLOCK_DEBOUNCE_MILLIS) {
+    val elapsed = SystemClock.elapsedRealtime()
+    if (packageName == lastBlockedPackage && elapsed - lastBlockedTimeMillis < BLOCK_DEBOUNCE_MILLIS) {
       return
     }
     if (!performGlobalAction(GLOBAL_ACTION_HOME)) return
     lastBlockedPackage = packageName
-    lastBlockedTimeMillis = now
+    lastBlockedTimeMillis = elapsed
 
     val appLabel = try {
       packageManager.getApplicationLabel(packageManager.getApplicationInfo(packageName, 0)).toString()
@@ -220,8 +227,8 @@ class FocusRestrictionAccessibilityService : AccessibilityService() {
       .apply()
 
     // Display debounced toast
-    if (now - lastBlockToastTime > 2500L) {
-      lastBlockToastTime = now
+    if (elapsed - lastBlockToastTime > 2500L) {
+      lastBlockToastTime = elapsed
       try {
         enforcementHandler.post {
           Toast.makeText(
@@ -243,67 +250,29 @@ class FocusRestrictionAccessibilityService : AccessibilityService() {
     if (!rules.accessibilityConsent) return null
 
     val now = System.currentTimeMillis()
-    val exceptionUntil = rules.temporaryExceptions[packageName] ?: 0L
-    if (exceptionUntil > now) return null
-
-    val strictRemaining = (rules.strictFocusUntil - now).coerceAtLeast(0L)
-    val detoxRemaining = (rules.detoxUntil - now).coerceAtLeast(0L)
-    val tempBlockUntil = rules.temporaryBlocks[packageName] ?: 0L
-    val tempRemaining = (tempBlockUntil - now).coerceAtLeast(0L)
-
-    val activeSchedule = rules.schedules.firstOrNull {
-      it.enabled && scheduleAppliesToPackage(it, packageName) && isScheduleActive(it, now)
-    }
-
-    val limitMinutes = rules.dailyLimits[packageName] ?: 0
-    val dailyLimitReached = limitMinutes > 0 && isDailyLimitReached(packageName, limitMinutes)
-    if (dailyLimitReached) runOnWorker { notifyDailyLimitReached(packageName, preferences) }
-
-    if (dailyLimitReached) {
-      return BlockDecision(
-        reason = "Daily limit of ${limitMinutes}m reached",
-        ruleLabel = "Daily Usage Limit",
-        remainingMillis = millisUntilMidnight()
-      )
-    }
-
-    if (tempRemaining > 0L) {
-      return BlockDecision(
-        reason = "Quick block active",
-        ruleLabel = "Temporary Block",
-        remainingMillis = tempRemaining
-      )
-    }
-
-    if (activeSchedule != null) {
-      return BlockDecision(
-        reason = "Scheduled focus window: ${activeSchedule.name}",
-        ruleLabel = activeSchedule.name,
-        remainingMillis = 0L
-      )
-    }
-
-    if (packageName in rules.blockedPackages) {
-      if (detoxRemaining > 0L) {
-        return BlockDecision(
-          reason = "Digital Detox session active",
-          ruleLabel = "Digital Detox",
-          remainingMillis = detoxRemaining
-        )
+    val limit = rules.dailyLimits[packageName] ?: 0
+    val reached = limit > 0 && isDailyLimitReached(packageName, limit)
+    if (reached) runOnWorker { notifyDailyLimitReached(packageName, preferences) }
+    else if (limit > 0 && hasUsageAccess() && packageName !in limitChecks) {
+      val cached = usageCache[packageName]
+      val wait = if (cached == null) 1000L else
+        (limit * 60000L - cached.first - (now - cached.second)).coerceAtLeast(1000L)
+      val check = Runnable {
+        limitChecks.remove(packageName)
+        if (bound && current === rules) updateUsage(packageName, notify = true)
       }
-      if (strictRemaining > 0L) {
-        return BlockDecision(
-          reason = "Strict Focus session active",
-          ruleLabel = "Strict Focus",
-          remainingMillis = strictRemaining
-        )
-      }
+      limitChecks[packageName] = check
+      enforcementHandler.postDelayed(check, wait)
     }
-
-    return null
+    return RestrictionEngine.evaluate(
+      packageName, now, rules.schedules, Shield.studyUntil(preferences),
+      Shield.countdown(this, preferences, now), rules.temporaryBlocks[packageName] ?: 0L,
+      rules.temporaryExceptions[packageName] ?: 0L, preferences.getBoolean("manual_block", false),
+      limit, if (reached) now + millisUntilMidnight() else 0L
+    )
   }
 
-  private fun updateUsage(name: String) {
+  private fun updateUsage(name: String, notify: Boolean = false) {
     if (!bound || !querying.add(name)) return
     val version = generation
     runOnWorker {
@@ -311,7 +280,14 @@ class FocusRestrictionAccessibilityService : AccessibilityService() {
         if (version != generation) return@runOnWorker
         val used = runCatching { if (hasUsageAccess()) getTodayUsageMillis(name) else 0L }.getOrDefault(0L)
         enforcementHandler.post {
-          if (bound && version == generation) usageCache[name] = used to System.currentTimeMillis()
+          if (!bound || version != generation) return@post
+          usageCache[name] = used to System.currentTimeMillis()
+          val limit = current?.dailyLimits?.get(name) ?: 0
+          if (notify && limit > 0 && used >= limit * 60000L) {
+            runOnWorker {
+              if (version == generation && hasUsageAccess()) notifyDailyLimitReached(name, Shield.prefs(this))
+            }
+          }
         }
       } finally {
         querying.remove(name)
@@ -320,7 +296,10 @@ class FocusRestrictionAccessibilityService : AccessibilityService() {
   }
 
   private fun isDailyLimitReached(name: String, minutes: Int): Boolean {
-    if (!hasUsageAccess()) return false
+    if (!hasUsageAccess()) {
+      usageCache.remove(name)
+      return false
+    }
     val cached = usageCache[name]
     val now = System.currentTimeMillis()
     if (cached == null || now - cached.second >= USAGE_CACHE_TTL_MILLIS) updateUsage(name)
@@ -331,7 +310,10 @@ class FocusRestrictionAccessibilityService : AccessibilityService() {
       set(Calendar.SECOND, 0)
       set(Calendar.MILLISECOND, 0)
     }
-    if (cached.second < start.timeInMillis) return false
+    if (cached.second < start.timeInMillis) {
+      updateUsage(name)
+      return false
+    }
     return cached.first >= minutes * 60000L
   }
 
@@ -432,11 +414,7 @@ class FocusRestrictionAccessibilityService : AccessibilityService() {
         )
       }
 
-      val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        Notification.Builder(this, channelId)
-      } else {
-        Notification.Builder(this)
-      }
+      val builder = NotificationCompat.Builder(this, channelId)
       val smallIcon = if (applicationInfo.icon != 0) applicationInfo.icon else android.R.drawable.ic_lock_idle_alarm
       val notification = builder
         .setSmallIcon(smallIcon)
@@ -454,41 +432,6 @@ class FocusRestrictionAccessibilityService : AccessibilityService() {
       }
       editor.apply()
     } catch (_: Exception) {}
-  }
-
-  private fun parseSchedules(raw: String?): List<ParsedSchedule> {
-    val array = try {
-      JSONArray(raw ?: "[]")
-    } catch (_: Exception) {
-      return emptyList()
-    }
-    return (0 until array.length()).mapNotNull { idx ->
-      val obj = array.optJSONObject(idx) ?: return@mapNotNull null
-      val startMinutes = parseMinutes(obj.optString("start_time")) ?: return@mapNotNull null
-      val endMinutes = parseMinutes(obj.optString("end_time")) ?: return@mapNotNull null
-      val daysArr = obj.optJSONArray("days") ?: return@mapNotNull null
-      val activeDays = (0 until daysArr.length()).mapNotNull { dIdx ->
-        val day = daysArr.optInt(dIdx, -1)
-        if (day in 0..6) (day + 6) % 7 else null
-      }.toSet()
-      val packagesArr = obj.optJSONArray("package_names")
-      val packages = if (packagesArr != null) {
-        (0 until packagesArr.length()).mapNotNull { pIdx ->
-          packagesArr.optString(pIdx).takeIf { it.isNotBlank() }
-        }.toSet()
-      } else {
-        emptySet()
-      }
-      ParsedSchedule(
-        name = obj.optString("name", "Focus Schedule").ifBlank { "Focus Schedule" },
-        enabled = obj.optBoolean("enabled", false),
-        startMinutes = startMinutes,
-        endMinutes = endMinutes,
-        activeDays = activeDays,
-        packages = packages,
-        timezone = obj.optString("timezone", "")
-      )
-    }
   }
 
   private fun parseIntMap(raw: String?): Map<String, Int> {
@@ -523,70 +466,13 @@ class FocusRestrictionAccessibilityService : AccessibilityService() {
     }
   }
 
-  private fun scheduleAppliesToPackage(schedule: ParsedSchedule, packageName: String): Boolean {
-    return packageName in schedule.packages
-  }
-
-  private fun isScheduleActive(schedule: ParsedSchedule, nowMillis: Long): Boolean {
-    val timeZone = if (schedule.timezone == "LOCAL" || schedule.timezone.isBlank()) {
-      TimeZone.getDefault()
-    } else if (schedule.timezone in TimeZone.getAvailableIDs()) {
-      TimeZone.getTimeZone(schedule.timezone)
-    } else {
-      TimeZone.getDefault()
-    }
-    val calendar = Calendar.getInstance(timeZone).apply { timeInMillis = nowMillis }
-    val currentMinutes = calendar.get(Calendar.HOUR_OF_DAY) * 60 + calendar.get(Calendar.MINUTE)
-    val currentDay = (calendar.get(Calendar.DAY_OF_WEEK) + 5) % 7
-
-    if (schedule.startMinutes == schedule.endMinutes) {
-      return false
-    }
-    if (schedule.startMinutes < schedule.endMinutes) {
-      return currentDay in schedule.activeDays &&
-        currentMinutes >= schedule.startMinutes &&
-        currentMinutes < schedule.endMinutes
-    }
-
-    val previousDay = (currentDay + 6) % 7
-    return (currentDay in schedule.activeDays && currentMinutes >= schedule.startMinutes) ||
-      (previousDay in schedule.activeDays && currentMinutes < schedule.endMinutes)
-  }
-
-  private fun parseMinutes(value: String): Int? {
-    val parts = value.split(":")
-    if (parts.size != 2) return null
-    val hours = parts[0].toIntOrNull() ?: return null
-    val minutes = parts[1].toIntOrNull() ?: return null
-    if (hours !in 0..23 || minutes !in 0..59) return null
-    return hours * 60 + minutes
-  }
-
   private data class CachedRules(
     val blockedPackages: Set<String>,
     val schedules: List<ParsedSchedule>,
     val dailyLimits: Map<String, Int>,
     val temporaryBlocks: Map<String, Long>,
     val temporaryExceptions: Map<String, Long>,
-    val strictFocusUntil: Long,
-    val detoxUntil: Long,
     val accessibilityConsent: Boolean
-  )
-
-  private data class ParsedSchedule(
-    val name: String,
-    val enabled: Boolean,
-    val startMinutes: Int,
-    val endMinutes: Int,
-    val activeDays: Set<Int>,
-    val packages: Set<String>,
-    val timezone: String
-  )
-
-  private data class BlockDecision(
-    val reason: String,
-    val ruleLabel: String,
-    val remainingMillis: Long
   )
 
   companion object {
@@ -594,13 +480,11 @@ class FocusRestrictionAccessibilityService : AccessibilityService() {
     private const val USAGE_CACHE_TTL_MILLIS = 15_000L
 
     private val RULE_PREFERENCE_KEYS = setOf(
-      "shield_targets", "shield_break", "focus_subject", "subject_filter",
+      "shield_targets", "shield_break",
       "schedules_json",
       "daily_limits_json",
       "temporary_blocks_json",
       "temporary_exceptions_json",
-      "strict_focus_until",
-      "detox_until",
       "shield_opt_in"
     )
   }

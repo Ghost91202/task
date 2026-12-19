@@ -1,5 +1,17 @@
 # 7ask — Release Readiness & Quality Gate Report (`RELEASE_READINESS.md`)
 
+## 19 December 2026 · Release decision
+
+**Hold store submission.** The standard profile excludes the advanced Accessibility service. The internal Shield QA variant demonstrated study-only blocking of Instagram on a Samsung running Android 16. [Device results and test limits](QA_REPORT.md) supersede the older counts below.
+
+- Optimized ARM64 standard release built with R8 and resource optimization. The 25,594,899-byte APK passed the packaged checks. The AAB passed ZIP, manifest, ABI and signature verification with a self-signed certificate warning. Both artifacts are locally debug-signed.
+- The local standard smoke APK targets API 36 and contains ARM64 code. Manifest, widget, signature and DEX checks passed. The local signing certificate is Android Debug.
+- Confirm the intended store application ID and version code before distribution. The current values are `com.anonymous.APP` and `1`. Changing the application ID creates a different Android installation.
+- Reconcile the 21 Expo Doctor dependency differences against the lockfile, then rerun the native checks. Verify the remote production signing setup and test the store-signed artifact on supported devices.
+- Staging multi-account isolation, billing, store disclosures and the backend rollout remain unverified in this pass. No submission or cloud deployment was performed.
+- Keep the advanced service in the internal profile. A store release with Accessibility-based blocking would need separate review and testing.
+
+
 **Date:** 2026-12-13
 **Codebase:** Expo SDK 58 (`~58.0.23`), React Native `0.88.1`, Expo Router, SQLite, Supabase, Kotlin Digital Wellbeing & AppWidget module (`modules/digital-wellbeing`)
 

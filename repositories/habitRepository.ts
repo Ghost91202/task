@@ -1,3 +1,4 @@
+import {activity} from '../utils/companionEvents';
 import * as Crypto from 'expo-crypto';
 import { getDb } from '../database/localDb';
 import { getCurrentLocalDate } from '../utils/dateUtils';
@@ -137,6 +138,7 @@ export const habitRepository = {
       [ id, userId, habitId, completedDate, new Date().toISOString() ]
     );
     if ( completedDate === getCurrentLocalDate() ) {
+      activity(userId,'HABIT_COMPLETED',habitId+'_'+completedDate);
       void import( '../utils/reminderEngine' )
         .then( ( m ) => m.cancelLocalReminder( `habit-${ habitId }` ) )
         .catch( () => { } );

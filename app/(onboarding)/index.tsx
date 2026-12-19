@@ -1,912 +1,577 @@
-import { AppText as Text } from '../../components/ui/AppText';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
-  AppState,
-  Linking,
-  View,
+  Platform,
+  ScrollView,
   StyleSheet,
   TouchableOpacity,
-  ScrollView,
-  Platform,
+  useWindowDimensions,
+  View,
 } from 'react-native';
+import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import * as Haptics from 'expo-haptics';
+import Svg, { Circle, Path, Rect } from 'react-native-svg';
+
+import { AppText as Text } from '../../components/ui/AppText';
+import { Button } from '../../components/ui/Button';
+import { TasklingCharacter } from '../../components/taskling/TasklingCharacter';
 import { useAuthStore } from '../../stores/authStore';
 import { useSettingsStore } from '../../stores/settingsStore';
-import { Button } from '../../components/ui/Button';
-import { THEME_PALETTES, type ThemePalette } from '../../theme/colors';
-import { EXPERIENCE_MODE_LIST } from '../../theme/experienceModes';
-import { AVATAR_LIST } from '../../utils/avatarEngine';
-import { Chip } from '../../components/ui/Chip';
-import { Typography } from '../../theme/typography';
-import { BorderRadius, Spacing } from '../../theme/spacing';
 import { storage } from '../../utils/storage';
+import { AVATAR_LIST, type AvatarId } from '../../utils/avatarEngine';
 import {
-  getPermissionHealth,
-  isDigitalWellbeingModuleAvailable,
-  openBatteryOptimizationSettings,
-  openUsageAccessSettings,
-  type AndroidPermissionHealth,
-} from '../../modules/digital-wellbeing';
+  ONBOARDING_SCENE_IDS,
+  createOnboardingState,
+  normalizeOnboardingState,
+  type OnboardingSceneId,
+  type OnboardingState,
+} from '../../utils/onboardingState';
+import { EXPERIENCE_MODE_LIST, type ExperienceMode } from '../../theme/experienceModes';
+import { openUsageAccessSettings } from '../../modules/digital-wellbeing';
+import { BorderRadius, Spacing } from '../../theme/spacing';
+import { Typography } from '../../theme/typography';
 import {
-  getOnboardingSkipDestination,
-  ONBOARDING_REVISIT_STEPS,
-  ONBOARDING_STEPS,
-} from '../../utils/onboardingFlow';
+  speakCaption,
+  stopVoiceNarration,
+  type VoiceNarrationResult,
+} from '../../utils/voiceNarration';
 
-const TOUR_FEATURES = [
-  { icon: 'timer-outline', title: 'Focus', description: 'Pomodoro and stopwatch sessions, ambient sounds, and focus rooms.' },
-  { icon: 'calendar-outline', title: 'Plan', description: 'Tasks, habits, exam timelines, schedules, and reminders.' },
-  { icon: 'school-outline', title: 'Learn', description: 'Flashcards, spaced repetition, study notes, and learning tools.' },
-  { icon: 'phone-portrait-outline', title: 'Digital wellbeing', description: 'App limits, distraction blocking, detox sessions, and usage insights.' },
-  { icon: 'people-outline', title: 'Study together', description: 'Groups, messages, shared sessions, posts, and progress.' },
-  { icon: 'analytics-outline', title: 'Track progress', description: 'Streaks, achievements, insights, and offline-first study history.' },
+const CHALLENGES = [
+  [ 'scrolling', 'Too much scrolling' ],
+  [ 'concentration', 'Difficulty concentrating' ],
+  [ 'procrastination', 'Procrastination' ],
+  [ 'habits', 'Inconsistent study habits' ],
+  [ 'time', 'Poor time management' ],
+  [ 'overwhelmed', 'Feeling overwhelmed' ],
 ] as const;
 
 const GOALS = [
-  { id: 'study', label: 'Study better', desc: 'Organize subjects, flashcards & study blocks', icon: '📚' },
-  { id: 'wellbeing', label: 'Reduce phone addiction', desc: 'Limit distracting apps & build calmer habits', icon: '🌿' },
-  { id: 'productivity', label: 'Improve productivity', desc: 'Deep focus sessions & clear daily priorities', icon: '⚡' },
-  { id: 'exam', label: 'Prepare for examinations', desc: 'Track syllabus topics & spaced repetition', icon: '🎓' },
-  { id: 'discipline', label: 'Build discipline', desc: 'Consistent streaks, routines & daily goals', icon: '🌱' },
-];
+  [ 'study', 'Study consistently', 'book-outline' ],
+  [ 'exam', 'Prepare for exams', 'school-outline' ],
+  [ 'screen', 'Reduce screen time', 'phone-portrait-outline' ],
+  [ 'habits', 'Build better habits', 'leaf-outline' ],
+  [ 'productive', 'Become more productive', 'flash-outline' ],
+  [ 'balance', 'Improve work-life balance', 'sunny-outline' ],
+] as const;
 
-const TARGETS = [
-  { minutes: 60, label: '1 hour / day', desc: 'Light & consistent' },
-  { minutes: 120, label: '2 hours / day', desc: 'Standard balance (Recommended)' },
-  { minutes: 180, label: '3 hours / day', desc: 'Committed study schedule' },
-  { minutes: 240, label: '4 hours / day', desc: 'Intensive exam preparation' },
-];
+const SCREEN_MINUTES = [ 60, 120, 180, 240, 300 ];
+const FOCUS_OPTIONS = [ 15, 25, 45, 60 ];
 
-const CADENCES = [
-  { focus: 25, shortBreak: 5, longBreak: 15, label: 'Classic Pomodoro', desc: '25m focus · 5m break · 15m long break' },
-  { focus: 50, shortBreak: 10, longBreak: 20, label: 'Extended Block', desc: '50m focus · 10m break · 20m long break' },
-  { focus: 90, shortBreak: 15, longBreak: 30, label: 'Deep Work', desc: '90m focus · 15m break · 30m long break' },
-  { focus: 15, shortBreak: 3, longBreak: 10, label: 'Quick Sprint', desc: '15m focus · 3m break · 10m long break' },
-];
+function TasklingScene( {
+  state,
+  colors,
+  animation = 'breathing',
+  size = 164,
+}: {
+  state: OnboardingState;
+  colors: ReturnType<typeof useSettingsStore.getState>[ 'colors' ];
+  animation?: 'breathing' | 'waving' | 'walking' | 'studying' | 'curious' | 'celebrating';
+  size?: number;
+} ) {
+  return (
+    <View style={[ styles.characterWrap, { borderColor: colors.borderSubtle, backgroundColor: colors.surfaceSecondary } ]}>
+      <TasklingCharacter
+        appearance={{
+          species: state.companionId as AvatarId,
+          primaryColor: state.companionColor,
+          secondaryColor: colors.accent,
+          accentColor: colors.highlight,
+          accessory: 'leaf_sprout',
+          sleepwear: false,
+        }}
+        stage="kid"
+        animation={animation}
+        size={size}
+        interactive
+        accessibilityLabel={`${ state.companionName }, your productivity companion`}
+      />
+    </View>
+  );
+}
 
-const ONBOARDING_THEMES: ThemePalette[] = [ 'irisCalm', 'midnightSage', 'oceanBlue', 'lavenderFocus', 'warmMinimal', 'forestRetreat', 'amoledBlack' ];
+function ClockIllustration( { minutes, colors }: { minutes: number; colors: ReturnType<typeof useSettingsStore.getState>[ 'colors' ] } ) {
+  const angle = ( minutes / 600 ) * 360;
+  const weekly = minutes * 7;
+  const annual = minutes * 365;
 
-export default function OnboardingScreen() {
+  return (
+    <View style={styles.clockBlock}>
+      <Svg width="180" height="180" viewBox="0 0 180 180">
+        <Circle cx="90" cy="90" r="72" fill={colors.surfaceSecondary} stroke={colors.borderSubtle} strokeWidth="3" />
+        <Circle cx="90" cy="90" r="56" fill={colors.surface} stroke={colors.accentLight} strokeWidth="10" />
+        <Rect x="84" y="26" width="12" height="64" rx="6" fill={colors.accent} transform={`rotate(${ angle } 90 90)`} />
+        <Circle cx="90" cy="90" r="8" fill={colors.highlight} />
+      </Svg>
+      <View style={styles.clockStats}>
+        <Text style={[ styles.metric, { color: colors.text } ]}>{Math.round( weekly / 60 )}h / week</Text>
+        <Text style={[ styles.metricSmall, { color: colors.textSecondary } ]}>{Math.round( annual / 60 )}h estimated / year</Text>
+        <Text style={[ styles.estimateLabel, { color: colors.textTertiary } ]}>Estimate only</Text>
+      </View>
+    </View>
+  );
+}
+
+function PhoneDemonstration( { colors, active }: { colors: ReturnType<typeof useSettingsStore.getState>[ 'colors' ]; active: boolean } ) {
+  return (
+    <View style={[ styles.phone, { backgroundColor: colors.surface, borderColor: colors.borderSubtle } ]}>
+      <View style={[ styles.phoneHeader, { backgroundColor: active ? colors.accentLight : colors.surfaceSecondary } ]}>
+        <Text style={[ styles.phoneTime, { color: colors.text } ]}>{active ? 'Focus is protecting this screen' : 'Phone, with distractions'}</Text>
+      </View>
+      <View style={styles.phoneApps}>
+        {[ 'chatbubbles', 'musical-notes', 'videocam', 'book' ].map( ( icon, index ) => (
+          <View
+            key={icon}
+            style={[
+              styles.phoneApp,
+              { backgroundColor: active ? colors.surfaceSecondary : index === 1 ? colors.highlight : colors.accentLight },
+            ]}
+          >
+            <Ionicons name={icon as keyof typeof Ionicons.glyphMap} size={20} color={colors.textSecondary} />
+          </View>
+        ) )}
+      </View>
+      {active && (
+        <View style={[ styles.phoneQuiet, { backgroundColor: colors.accent } ]}>
+          <Text style={{ color: colors.onAccent, fontWeight: '700', fontSize: 12 }}>Quiet for focus</Text>
+        </View>
+      )}
+    </View>
+  );
+}
+
+export default function PremiumOnboardingScreen() {
   const router = useRouter();
   const { revisit } = useLocalSearchParams<{ revisit?: string }>();
   const isRevisit = revisit === '1';
-
-  const { user, isGuest, setOnboardingCompleted, setGuestMode, updateDailyGoal } = useAuthStore();
+  const { width } = useWindowDimensions();
+  const auth = useAuthStore();
   const {
     colors,
-    themePalette,
-    appearanceMode,
-    experienceMode,
-    avatarId,
-    setThemePalette,
-    setAppearanceMode,
     setExperienceMode,
     setAvatarPreferences,
+    setThemePalette,
     updateTimerDefaults,
-    toggleNotifications,
-    notificationsEnabled,
   } = useSettingsStore();
 
-  const activeUserId = user?.id || 'guest_user';
-  const featureTourStep = ONBOARDING_STEPS.featureTour;
-  const permissionsStep = ONBOARDING_STEPS.permissions;
-  const readyStep = ONBOARDING_STEPS.ready;
-  const totalSteps = isRevisit ? 5 : readyStep + 1;
-
-  const [ step, setStep ] = useState( 0 );
-  const [ selectedGoal, setSelectedGoal ] = useState( 'study' );
-  const [ selectedTarget, setSelectedTarget ] = useState( user?.daily_goal_minutes || 120 );
-  const [ selectedCadenceIndex, setSelectedCadenceIndex ] = useState( 0 );
-  const [ enableAlerts, setEnableAlerts ] = useState( notificationsEnabled );
-  const [ notificationsGranted, setNotificationsGranted ] = useState( false );
-  const [ notificationsCanAskAgain, setNotificationsCanAskAgain ] = useState( true );
-  const [ notificationPromptAttempted, setNotificationPromptAttempted ] = useState( false );
-  const [ permissionHealth, setPermissionHealth ] = useState<AndroidPermissionHealth>( {
-    accessibilityEnabled: false,
-    accessibilityConnected: false,
-    usageAccessEnabled: false,
-    notificationEnabled: false,
-    ignoringBatteryOptimizations: false,
-    exactAlarmAccess: true,
-  } );
-  const notificationPromptInFlight = useRef( false );
-
-  const requestNotifications = async () => {
-    setEnableAlerts( true );
-    if ( Platform.OS === 'web' || notificationsGranted ) return;
-    if ( notificationPromptAttempted || !notificationsCanAskAgain ) {
-      void Linking.openSettings().catch( () => { } );
-      return;
-    }
-    if ( notificationPromptInFlight.current ) return;
-
-    notificationPromptInFlight.current = true;
-    setNotificationPromptAttempted( true );
-    try {
-      const { getNotificationSystemStatus, requestStudyNotifications } = await import( '../../utils/deviceNotifications' );
-      await requestStudyNotifications();
-      const status = await getNotificationSystemStatus();
-      setNotificationsGranted( status.notificationsGranted );
-      setNotificationsCanAskAgain( status.canAskAgain );
-    } catch { }
-    finally {
-      notificationPromptInFlight.current = false;
-    }
-  };
+  const [ state, setState ] = useState<OnboardingState>( createOnboardingState( { revisiting: isRevisit } ) );
+  const [ speaking, setSpeaking ] = useState( false );
+  const [ hydrated, setHydrated ] = useState( false );
+  const [ demoActive, setDemoActive ] = useState( false );
 
   useEffect( () => {
-    if ( isRevisit || step !== permissionsStep ) return;
-    let active = true;
-
-    const refreshPermissions = async () => {
-      try {
-        const [ notificationStatus, wellbeingStatus ] = await Promise.all( [
-          Platform.OS === 'web'
-            ? Promise.resolve( null )
-            : import( '../../utils/deviceNotifications' ).then( ( module ) => module.getNotificationSystemStatus() ),
-          Platform.OS === 'android' && isDigitalWellbeingModuleAvailable
-            ? getPermissionHealth()
-            : Promise.resolve( {
-              accessibilityEnabled: false,
-              accessibilityConnected: false,
-              usageAccessEnabled: false,
-              notificationEnabled: false,
-              ignoringBatteryOptimizations: false,
-              exactAlarmAccess: true,
-            } ),
-        ] );
-        if ( !active ) return;
-        setNotificationsGranted( notificationStatus?.notificationsGranted ?? false );
-        setNotificationsCanAskAgain( notificationStatus?.canAskAgain ?? false );
-        setPermissionHealth( wellbeingStatus );
-      } catch { }
-    };
-
-    void refreshPermissions();
-    const subscription = AppState.addEventListener( 'change', ( state ) => {
-      if ( state === 'active' ) void refreshPermissions();
+    let mounted = true;
+    void storage.getOnboardingState().then( ( raw ) => {
+      if ( !mounted ) return;
+      const restored = normalizeOnboardingState( raw );
+      setState( { ...restored, revisiting: isRevisit, completed: false } );
+      setHydrated( true );
     } );
     return () => {
-      active = false;
-      subscription.remove();
+      mounted = false;
+      stopVoiceNarration();
     };
-  }, [ isRevisit, permissionsStep, step ] );
+  }, [ isRevisit ] );
 
-  const applyPreferencesAndFinish = async ( asGuest: boolean ) => {
-    const cadence = CADENCES[ selectedCadenceIndex ] ?? CADENCES[ 0 ];
-    if ( !user && asGuest ) {
-      await setGuestMode( true );
-    }
-    const targetOwnerId = user?.id || 'guest_user';
-    await updateTimerDefaults(
-      {
-        defaultFocusMinutes: cadence.focus,
-        defaultShortBreakMinutes: cadence.shortBreak,
-        defaultLongBreakMinutes: cadence.longBreak,
-      },
-      targetOwnerId
-    );
-    await updateDailyGoal( selectedTarget );
-    if ( enableAlerts !== notificationsEnabled ) {
-      await toggleNotifications( targetOwnerId );
-    }
-    await setOnboardingCompleted();
+  useEffect( () => {
+    if ( !hydrated ) return;
+    void storage.saveOnboardingState( state );
+  }, [ hydrated, state ] );
+
+  const visibleScenes = useMemo( () => {
+    if ( state.quickPath ) return [ 'awakening', 'goals', 'routine', 'plan', 'welcome' ] as OnboardingSceneId[];
+    return [ ...ONBOARDING_SCENE_IDS ];
+  }, [ state.quickPath ] );
+
+  const sceneIndex = visibleScenes.indexOf( getSceneIdLocal( state ) );
+  const safeSceneIndex = sceneIndex >= 0 ? sceneIndex : 0;
+
+  function getSceneIdLocal( current: OnboardingState ): OnboardingSceneId {
+    return visibleScenes[ current.sceneIndex ] ?? 'awakening';
+  }
+
+  const update = ( patch: Partial<OnboardingState> ) => {
+    setState( ( current ) => ( { ...current, ...patch } ) );
+  };
+
+  const haptic = () => {
+    if ( Platform.OS !== 'web' ) void Haptics.selectionAsync().catch( () => { } );
+  };
+
+  const toggleSelection = ( key: 'challenges' | 'goals', value: string ) => {
+    haptic();
+    setState( ( current ) => {
+      const selected = current[ key ].includes( value )
+        ? current[ key ].filter( ( item ) => item !== value )
+        : [ ...current[ key ], value ];
+      return { ...current, [ key ]: selected };
+    } );
+  };
+
+  const setSceneByIndex = ( nextIndex: number ) => {
+    haptic();
+    stopVoiceNarration();
+    setSpeaking( false );
+    setDemoActive( false );
+    setState( ( current ) => ( { ...current, sceneIndex: nextIndex } ) );
+  };
+
+  const goBack = () => {
+    if ( safeSceneIndex <= 0 ) return;
+    setSceneByIndex( safeSceneIndex - 1 );
+  };
+
+  const goNext = () => {
+    if ( safeSceneIndex >= visibleScenes.length - 1 ) return;
+    setSceneByIndex( safeSceneIndex + 1 );
+  };
+
+  const applyAndFinish = async () => {
+    const ownerId = auth.user?.id || 'guest_user';
+    if ( !auth.user ) await auth.setGuestMode( true );
+    await updateTimerDefaults( {
+      defaultFocusMinutes: state.focusMinutes,
+      defaultShortBreakMinutes: state.breakMinutes,
+      defaultLongBreakMinutes: Math.max( 15, state.breakMinutes * 3 ),
+    }, ownerId );
+    await auth.updateDailyGoal( state.dailyFocusMinutes );
+
+    const experienceMode: ExperienceMode = state.experienceMode === 'calm'
+      ? 'comfort'
+      : state.experienceMode === 'playful'
+        ? 'student'
+        : state.experienceMode;
+    await setExperienceMode( experienceMode, ownerId, true );
+    await setAvatarPreferences( {
+      avatarId: state.companionId as AvatarId,
+      avatarName: state.companionName,
+      avatarEnabled: true,
+    }, ownerId );
+    await setThemePalette( state.experienceMode === 'professional' ? 'midnightSage' : 'auraForest', ownerId );
+    await auth.setOnboardingCompleted();
+    await storage.clearOnboardingState();
+    stopVoiceNarration();
     router.replace( '/(tabs)' );
   };
 
-  const handleNext = async () => {
-    if ( isRevisit && step === ONBOARDING_REVISIT_STEPS.last ) {
-      await applyPreferencesAndFinish( isGuest || !user );
+  const toggleNarration = async () => {
+    if ( speaking ) {
+      stopVoiceNarration();
+      setSpeaking( false );
       return;
     }
-    if ( !isRevisit && step === permissionsStep ) {
-      if ( enableAlerts && !notificationsGranted && notificationsCanAskAgain && !notificationPromptAttempted ) {
-        await requestNotifications();
-      }
-      setStep( step + 1 );
-      return;
-    }
-    if ( step < ( isRevisit ? ONBOARDING_REVISIT_STEPS.last : readyStep ) ) {
-      setStep( step + 1 );
-    } else {
-      await applyPreferencesAndFinish( true );
+    const text = 'Hey, welcome to 7ask. Let us make your time feel like yours again.';
+    setSpeaking( true );
+    const result: VoiceNarrationResult = await speakCaption( text, {
+      onEnd: () => setSpeaking( false ),
+    } );
+    if ( !result.spoke ) setSpeaking( false );
+  };
+
+  const renderScene = () => {
+    switch ( visibleScenes[ safeSceneIndex ] ) {
+      case 'awakening':
+        return (
+          <>
+            <View style={[ styles.brandMark, { backgroundColor: colors.accentLight } ]}>
+              <Svg width="56" height="56" viewBox="0 0 56 56">
+                <Path d="M14 12h28v8H14zm0 12h28v8H14zm0 12h28v8H14z" fill={colors.accent} />
+                <Circle cx="28" cy="28" r="5" fill={colors.highlight} />
+              </Svg>
+            </View>
+            <TasklingScene state={state} colors={colors} animation="waving" size={144} />
+            <Text style={[ styles.title, { color: colors.text } ]}>A little space for big things.</Text>
+            <Text style={[ styles.subtitle, { color: colors.textSecondary } ]}>Make time for what matters.</Text>
+            <TouchableOpacity onPress={() => void toggleNarration()} style={[ styles.narration, { backgroundColor: colors.surfaceSecondary, borderColor: colors.borderSubtle } ]}>
+              <Ionicons name={speaking ? 'volume-high' : 'volume-medium-outline'} size={18} color={colors.accent} />
+              <Text style={{ color: colors.textSecondary, fontWeight: '600' }}>{speaking ? 'Playing · tap to mute' : 'Hear welcome'}</Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => { haptic(); update( { quickPath: true, sceneIndex: 0 } ); }} style={styles.quickStart}>
+              <Text style={{ color: colors.textTertiary, fontSize: 12, fontWeight: '700' }}>Quick start · about 90 seconds</Text>
+            </TouchableOpacity>
+          </>
+        );
+      case 'distractions':
+        return (
+          <>
+            <View style={styles.distractionScene}>
+              {[ 'chatbubbles', 'notifications', 'musical-notes' ].map( ( icon, index ) => (
+                <View key={icon} style={[ styles.floatingIcon, { backgroundColor: index === 1 ? colors.highlight : colors.accentLight, left: [ 8, 40, 72 ][ index ] } ]}>
+                  <Ionicons name={icon as keyof typeof Ionicons.glyphMap} size={20} color={colors.text} />
+                </View>
+              ) )}
+              <TasklingScene state={state} colors={colors} animation="curious" size={150} />
+              <View style={[ styles.clockBadge, { backgroundColor: colors.surface } ]}><Text style={{ color: colors.text, fontWeight: '700' }}>10:32</Text></View>
+            </View>
+            <Text style={[ styles.title, { color: colors.text } ]}>Where does your time go?</Text>
+            <Text style={[ styles.subtitle, { color: colors.textSecondary } ]}>Choose everything that gets in the way.</Text>
+            <View style={styles.optionGrid}>
+              {CHALLENGES.map( ( [ id, label ] ) => {
+                const selected = state.challenges.includes( id );
+                return (
+                  <TouchableOpacity key={id} onPress={() => toggleSelection( 'challenges', id )} style={[ styles.choice, { borderColor: selected ? colors.accent : colors.borderSubtle, backgroundColor: selected ? colors.accentLight : colors.surfaceSecondary } ]}>
+                    <Ionicons name={selected ? 'checkmark-circle' : 'ellipse-outline'} size={19} color={selected ? colors.accent : colors.textTertiary} />
+                    <Text style={{ flex: 1, color: colors.text, fontWeight: '600' }}>{label}</Text>
+                  </TouchableOpacity>
+                );
+              } )}
+            </View>
+          </>
+        );
+      case 'goals':
+        return (
+          <>
+            <TasklingScene state={state} colors={colors} animation={state.goals.length ? 'curious' : 'breathing'} size={132} />
+            <Text style={[ styles.title, { color: colors.text } ]}>What do you want to make room for?</Text>
+            <Text style={[ styles.subtitle, { color: colors.textSecondary } ]}>Pick as many goals as feel meaningful.</Text>
+            <View style={styles.optionGrid}>
+              {GOALS.map( ( [ id, label, icon ] ) => {
+                const selected = state.goals.includes( id );
+                return (
+                  <TouchableOpacity key={id} onPress={() => toggleSelection( 'goals', id )} style={[ styles.goalChoice, { borderColor: selected ? colors.accent : colors.borderSubtle, backgroundColor: selected ? colors.accentLight : colors.surfaceSecondary } ]}>
+                    <Ionicons name={icon as keyof typeof Ionicons.glyphMap} size={24} color={selected ? colors.accent : colors.textSecondary} />
+                    <Text style={{ color: colors.text, fontWeight: '700', textAlign: 'center', marginTop: 8 }}>{label}</Text>
+                  </TouchableOpacity>
+                );
+              } )}
+            </View>
+          </>
+        );
+      case 'screenTime':
+        return (
+          <>
+            <Text style={[ styles.eyebrow, { color: colors.accent } ]}>DAILY SCREEN-TIME ESTIMATE</Text>
+            <ClockIllustration minutes={state.estimatedScreenMinutes} colors={colors} />
+            <Text style={[ styles.title, { color: colors.text } ]}>Imagine what you could do with that time.</Text>
+            <View style={styles.minuteRow}>
+              {SCREEN_MINUTES.map( ( minutes ) => (
+                <TouchableOpacity key={minutes} onPress={() => { haptic(); update( { estimatedScreenMinutes: minutes } ); }} style={[ styles.minuteChip, { borderColor: state.estimatedScreenMinutes === minutes ? colors.accent : colors.borderSubtle, backgroundColor: state.estimatedScreenMinutes === minutes ? colors.accent : colors.surfaceSecondary } ]}>
+                  <Text style={{ color: state.estimatedScreenMinutes === minutes ? colors.onAccent : colors.text, fontWeight: '700' }}>{minutes / 60}h</Text>
+                </TouchableOpacity>
+              ) )}
+            </View>
+            <Text style={[ styles.possibility, { color: colors.textSecondary } ]}>Study, read, exercise, or share a quiet moment with family.</Text>
+          </>
+        );
+      case 'companion':
+        return (
+          <>
+            <TasklingScene state={state} colors={colors} animation="walking" size={166} />
+            <Text style={[ styles.title, { color: colors.text } ]}>Meet your little productivity partner.</Text>
+            <Text style={[ styles.subtitle, { color: colors.textSecondary } ]}>Name them and give them a look.</Text>
+            <View style={styles.companionControls}>
+              {AVATAR_LIST.map( ( persona ) => (
+                <TouchableOpacity key={persona.id} onPress={() => { haptic(); update( { companionId: persona.id, companionName: persona.defaultName, companionColor: persona.primaryColor } ); }} style={[ styles.avatarChoice, { borderColor: state.companionId === persona.id ? colors.accent : colors.borderSubtle, backgroundColor: state.companionId === persona.id ? colors.accentLight : colors.surfaceSecondary } ]}>
+                  <Text style={{ fontSize: 20 }}>{persona.badgeGlyph}</Text>
+                  <Text style={{ color: colors.text, fontWeight: '700', marginTop: 4 }}>{persona.defaultName}</Text>
+                </TouchableOpacity>
+              ) )}
+            </View>
+          </>
+        );
+      case 'experience':
+        return (
+          <>
+            <Text style={[ styles.title, { color: colors.text } ]}>Choose how 7ask feels.</Text>
+            <Text style={[ styles.subtitle, { color: colors.textSecondary } ]}>The preview updates as you choose.</Text>
+            <View style={[ styles.previewPanel, { backgroundColor: state.experienceMode === 'minimal' ? colors.surface : colors.surfaceSecondary, borderColor: colors.borderSubtle } ]}>
+              <View style={styles.previewHeader}><View style={[ styles.previewDot, { backgroundColor: colors.accent } ]} /><Text style={{ color: colors.text, fontWeight: '700' }}>Today</Text></View>
+              <View style={styles.previewRow}><View style={[ styles.previewBlock, { backgroundColor: colors.accentLight } ]} /><View style={{ flex: 1 }}><View style={[ styles.previewLine, { backgroundColor: colors.textTertiary } ]} /><View style={[ styles.previewLineShort, { backgroundColor: colors.borderSubtle } ]} /></View></View>
+              {state.experienceMode !== 'minimal' && <TasklingScene state={state} colors={colors} animation="breathing" size={110} />}
+            </View>
+            <View style={styles.optionGrid}>
+              {EXPERIENCE_MODE_LIST.map( ( mode ) => {
+                const id = mode.id === 'comfort' ? 'calm' : mode.id as 'playful' | 'professional' | 'minimal';
+                const selected = state.experienceMode === id;
+                return (
+                  <TouchableOpacity key={mode.id} onPress={() => { haptic(); update( { experienceMode: id } ); }} style={[ styles.modeChoice, { borderColor: selected ? colors.accent : colors.borderSubtle, backgroundColor: selected ? colors.accentLight : colors.surfaceSecondary } ]}>
+                    <Text style={{ color: colors.text, fontWeight: '800' }}>{mode.name}</Text>
+                    <Text style={{ color: colors.textSecondary, fontSize: 12, marginTop: 4 }}>{mode.tagline}</Text>
+                  </TouchableOpacity>
+                );
+              } )}
+            </View>
+          </>
+        );
+      case 'routine':
+        return (
+          <>
+            <TasklingScene state={state} colors={colors} animation="studying" size={150} />
+            <Text style={[ styles.title, { color: colors.text } ]}>Build a focus rhythm.</Text>
+            <Text style={[ styles.subtitle, { color: colors.textSecondary } ]}>Start with a round that feels achievable.</Text>
+            <View style={styles.timerPreview}>
+              <Text style={[ styles.timerText, { color: colors.text } ]}>{state.focusMinutes}:00</Text>
+              <View style={[ styles.timerTrack, { backgroundColor: colors.surfaceSecondary } ]}><View style={[ styles.timerFill, { width: `${ Math.min( 100, ( state.focusMinutes / 60 ) * 100 ) }%`, backgroundColor: colors.accent } ]} /></View>
+            </View>
+            <View style={styles.focusRow}>
+              {FOCUS_OPTIONS.map( ( minutes ) => (
+                <TouchableOpacity key={minutes} onPress={() => { haptic(); update( { focusMinutes: minutes } ); }} style={[ styles.focusChoice, { borderColor: state.focusMinutes === minutes ? colors.accent : colors.borderSubtle, backgroundColor: state.focusMinutes === minutes ? colors.accent : colors.surfaceSecondary } ]}>
+                  <Text style={{ color: state.focusMinutes === minutes ? colors.onAccent : colors.text, fontWeight: '800' }}>{minutes}m</Text>
+                </TouchableOpacity>
+              ) )}
+            </View>
+            <View style={styles.breakRow}>
+              {[ 3, 5, 10 ].map( ( minutes ) => (
+                <TouchableOpacity key={minutes} onPress={() => { haptic(); update( { breakMinutes: minutes } ); }} style={[ styles.breakChoice, { borderColor: state.breakMinutes === minutes ? colors.accent : colors.borderSubtle } ]}>
+                  <Text style={{ color: colors.textSecondary }}>{minutes}m break</Text>
+                </TouchableOpacity>
+              ) )}
+            </View>
+          </>
+        );
+      case 'wellbeing':
+        return (
+          <>
+            <Text style={[ styles.eyebrow, { color: colors.accent } ]}>DEMONSTRATION · NO REAL APPS WILL CHANGE</Text>
+            <PhoneDemonstration colors={colors} active={demoActive} />
+            <TasklingScene state={state} colors={colors} animation={demoActive ? 'studying' : 'curious'} size={120} />
+            <Text style={[ styles.title, { color: colors.text } ]}>Protect your attention.</Text>
+            <Button title={demoActive ? 'Quiet mode is active' : 'Activate demo focus'} onPress={() => { haptic(); setDemoActive( true ); }} variant={demoActive ? 'outline' : 'primary'} size="md" style={styles.demoButton} />
+            <View style={styles.wellbeingChoices}>
+              {( [ [ 'now', 'Configure now' ], [ 'later', 'Configure later' ], [ 'skip', 'Skip for now' ] ] as const ).map( ( [ id, label ] ) => (
+                <TouchableOpacity key={id} onPress={() => { haptic(); update( { wellbeingChoice: id } ); if ( id === 'now' && Platform.OS === 'android' ) void openUsageAccessSettings(); }} style={[ styles.breakChoice, { borderColor: state.wellbeingChoice === id ? colors.accent : colors.borderSubtle, backgroundColor: state.wellbeingChoice === id ? colors.accentLight : colors.surfaceSecondary } ]}>
+                  <Text style={{ color: colors.text, fontWeight: '700' }}>{label}</Text>
+                </TouchableOpacity>
+              ) )}
+            </View>
+          </>
+        );
+      case 'plan':
+        return (
+          <>
+            <View style={[ styles.planTimeline, { borderColor: colors.borderSubtle } ]}>
+              <View style={[ styles.timelineLine, { backgroundColor: colors.accent } ]} />
+              {[ state.goals[ 0 ] || 'study', `${ state.focusMinutes }m focus`, 'Take a break', 'Review progress' ].map( ( label, index ) => (
+                <View key={label} style={styles.timelineItem}><View style={[ styles.timelineDot, { backgroundColor: index === 0 ? colors.accent : colors.surface } ]} /><Text style={{ color: colors.text, fontWeight: '700' }}>{label}</Text></View>
+              ) )}
+            </View>
+            <Text style={[ styles.title, { color: colors.text } ]}>Your starting plan is ready.</Text>
+            <View style={styles.summaryGrid}>
+              <View style={[ styles.summaryItem, { backgroundColor: colors.surfaceSecondary } ]}><Text style={{ color: colors.textTertiary }}>Daily focus</Text><Text style={{ color: colors.text, fontWeight: '800', fontSize: 18 }}>{state.dailyFocusMinutes} min</Text></View>
+              <View style={[ styles.summaryItem, { backgroundColor: colors.surfaceSecondary } ]}><Text style={{ color: colors.textTertiary }}>Experience</Text><Text style={{ color: colors.text, fontWeight: '800', fontSize: 18 }}>{state.experienceMode}</Text></View>
+              <View style={[ styles.summaryItem, { backgroundColor: colors.surfaceSecondary } ]}><Text style={{ color: colors.textTertiary }}>Companion</Text><Text style={{ color: colors.text, fontWeight: '800', fontSize: 18 }}>{state.companionName}</Text></View>
+              <View style={[ styles.summaryItem, { backgroundColor: colors.surfaceSecondary } ]}><Text style={{ color: colors.textTertiary }}>First activity</Text><Text style={{ color: colors.text, fontWeight: '800', fontSize: 18 }}>{state.goals.length ? 'Your first study round' : 'Choose a task'}</Text></View>
+            </View>
+          </>
+        );
+      case 'welcome':
+        return (
+          <>
+            <TasklingScene state={state} colors={colors} animation="celebrating" size={180} />
+            <Text style={[ styles.title, { color: colors.text } ]}>Your time. Your pace. Your progress.</Text>
+            <Text style={[ styles.subtitle, { color: colors.textSecondary } ]}>We do not have to do everything today. Just one meaningful thing.</Text>
+            {isRevisit && <Button title="Save and return" onPress={() => void applyAndFinish()} variant="primary" size="lg" style={styles.finishButton} />}
+          </>
+        );
     }
   };
 
-  const handleSkip = async () => {
-    const destination = getOnboardingSkipDestination( step, isRevisit );
-    if ( destination === 'close' ) {
-      router.replace( '/(tabs)' );
-      return;
-    }
-    if ( destination === 'permissions' ) {
-      setStep( permissionsStep );
-      return;
-    }
-    if ( !user ) await setGuestMode( true );
-    await setOnboardingCompleted();
-    router.replace( '/(tabs)' );
-  };
+  if ( !hydrated ) return <SafeAreaView style={[ styles.container, { backgroundColor: colors.background } ]} />;
 
   return (
     <SafeAreaView style={[ styles.container, { backgroundColor: colors.background } ]}>
-      {/* Top bar with step indicators & accessible Skip button */}
       <View style={styles.topBar}>
-        {step > 0 ? (
-          <TouchableOpacity
-            onPress={() => setStep( step - 1 )}
-            style={styles.topBtn}
-            accessibilityRole="button"
-            accessibilityLabel="Previous step"
-          >
-            <Ionicons name="chevron-back" size={20} color={colors.textSecondary} />
-          </TouchableOpacity>
-        ) : (
-          <View style={styles.topBtn} />
-        )}
-
-        <View style={styles.stepIndicator}>
-          {Array.from( { length: totalSteps }, ( _, i ) => i ).map( ( i ) => (
-            <View
-              key={i}
-              style={[
-                styles.dot,
-                {
-                  backgroundColor: i === step ? colors.accent : colors.surfaceSecondary,
-                  width: i === step ? 22 : 8,
-                },
-              ]}
-            />
+        <TouchableOpacity onPress={goBack} disabled={safeSceneIndex === 0} style={styles.iconButton} accessibilityLabel="Previous scene">
+          <Ionicons name="chevron-back" size={22} color={safeSceneIndex === 0 ? colors.borderSubtle : colors.textSecondary} />
+        </TouchableOpacity>
+        <View style={styles.progressTrack}>
+          {visibleScenes.map( ( scene, index ) => (
+            <View key={scene} style={[ styles.progressPart, { backgroundColor: index <= safeSceneIndex ? colors.accent : colors.surfaceSecondary } ]} />
           ) )}
         </View>
-
-        <TouchableOpacity
-          onPress={() => void handleSkip()}
-          style={styles.topBtn}
-          accessibilityRole="button"
-          accessibilityLabel={isRevisit ? 'Close guide' : 'Skip onboarding'}
-        >
-          <Text style={[ styles.skipText, { color: colors.textSecondary } ]}>
-            {isRevisit ? 'Done' : 'Skip'}
-          </Text>
-        </TouchableOpacity>
+        {isRevisit ? (
+          <TouchableOpacity onPress={() => router.replace( '/(tabs)' )} style={styles.iconButton} accessibilityLabel="Close guide"><Text style={{ color: colors.textSecondary, fontWeight: '700' }}>Done</Text></TouchableOpacity>
+        ) : (
+          <TouchableOpacity onPress={() => void applyAndFinish()} style={styles.iconButton} accessibilityLabel="Skip onboarding"><Text style={{ color: colors.textSecondary, fontWeight: '700' }}>Skip</Text></TouchableOpacity>
+        )}
       </View>
 
-      <ScrollView
-        contentContainerStyle={styles.contentContainer}
-        showsVerticalScrollIndicator={false}
-      >
-        {step === 0 && (
-          <View style={styles.slide}>
-            <View style={[ styles.heroBadge, { backgroundColor: colors.accentLight } ]}>
-              <Text style={styles.heroEmoji}>🌱</Text>
-            </View>
-            <Text style={[ styles.title, { color: colors.text } ]}>
-              Calm Focus, Every Day
-            </Text>
-            <Text style={[ styles.subtitle, { color: colors.textSecondary } ]}>
-              Build deep concentration, protect your attention from distractions, and organize your studies in one offline-first workspace.
-            </Text>
-          </View>
-        )}
-
-        {step === ( isRevisit ? ONBOARDING_REVISIT_STEPS.goals : ONBOARDING_STEPS.goals ) && (
-          <View style={styles.slide}>
-            <Text style={[ styles.title, { color: colors.text } ]}>
-              What brings you to 7ask?
-            </Text>
-            <Text style={[ styles.subtitle, { color: colors.textSecondary } ]}>
-              Choose your primary focus so we can highlight the most useful tools.
-            </Text>
-
-            <View style={styles.optionsList}>
-              {GOALS.map( ( g ) => {
-                const isSelected = selectedGoal === g.id;
-                return (
-                  <TouchableOpacity
-                    key={g.id}
-                    onPress={() => setSelectedGoal( g.id )}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: isSelected }}
-                    style={[
-                      styles.optionCard,
-                      {
-                        backgroundColor: isSelected ? colors.surface : colors.surfaceSecondary,
-                        borderColor: isSelected ? colors.accent : colors.borderSubtle,
-                      },
-                    ]}
-                  >
-                    <Text style={styles.optionIcon}>{g.icon}</Text>
-                    <View style={{ flex: 1 }}>
-                      <Text
-                        style={[
-                          styles.optionLabel,
-                          { color: isSelected ? colors.accent : colors.text },
-                        ]}
-                      >
-                        {g.label}
-                      </Text>
-                      <Text style={[ styles.optionDesc, { color: colors.textSecondary } ]}>
-                        {g.desc}
-                      </Text>
-                    </View>
-                    {isSelected && <Ionicons name="checkmark-circle" size={20} color={colors.accent} />}
-                  </TouchableOpacity>
-                );
-              } )}
-            </View>
-          </View>
-        )}
-
-        {step === ( isRevisit ? ONBOARDING_REVISIT_STEPS.dailyGoal : ONBOARDING_STEPS.dailyGoal ) && (
-          <View style={styles.slide}>
-            <Text style={[ styles.title, { color: colors.text } ]}>
-              Daily Focus Goal
-            </Text>
-            <Text style={[ styles.subtitle, { color: colors.textSecondary } ]}>
-              Set a realistic daily target. You can adjust this anytime in Profile.
-            </Text>
-
-            <View style={styles.optionsList}>
-              {TARGETS.map( ( t ) => {
-                const isSelected = selectedTarget === t.minutes;
-                return (
-                  <TouchableOpacity
-                    key={t.minutes}
-                    onPress={() => setSelectedTarget( t.minutes )}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: isSelected }}
-                    style={[
-                      styles.optionCard,
-                      {
-                        backgroundColor: isSelected ? colors.surface : colors.surfaceSecondary,
-                        borderColor: isSelected ? colors.accent : colors.borderSubtle,
-                      },
-                    ]}
-                  >
-                    <View style={{ flex: 1 }}>
-                      <Text
-                        style={[
-                          styles.optionLabel,
-                          { color: isSelected ? colors.accent : colors.text },
-                        ]}
-                      >
-                        {t.label}
-                      </Text>
-                      <Text style={[ styles.optionDesc, { color: colors.textSecondary } ]}>
-                        {t.desc}
-                      </Text>
-                    </View>
-                    {isSelected && <Ionicons name="checkmark-circle" size={20} color={colors.accent} />}
-                  </TouchableOpacity>
-                );
-              } )}
-            </View>
-          </View>
-        )}
-
-        {step === ( isRevisit ? ONBOARDING_REVISIT_STEPS.cadence : ONBOARDING_STEPS.cadence ) && (
-          <View style={styles.slide}>
-            <Text style={[ styles.title, { color: colors.text } ]}>
-              Focus & Break Rhythm
-            </Text>
-            <Text style={[ styles.subtitle, { color: colors.textSecondary } ]}>
-              Pick your preferred Pomodoro cadence. Long breaks trigger automatically after 4 sessions.
-            </Text>
-
-            <View style={styles.optionsList}>
-              {CADENCES.map( ( cadence, index ) => {
-                const isSelected = selectedCadenceIndex === index;
-                return (
-                  <TouchableOpacity
-                    key={cadence.label}
-                    onPress={() => setSelectedCadenceIndex( index )}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: isSelected }}
-                    style={[
-                      styles.optionCard,
-                      {
-                        backgroundColor: isSelected ? colors.surface : colors.surfaceSecondary,
-                        borderColor: isSelected ? colors.accent : colors.borderSubtle,
-                      },
-                    ]}
-                  >
-                    <View style={{ flex: 1 }}>
-                      <Text style={[ styles.optionLabel, { color: isSelected ? colors.accent : colors.text } ]}>
-                        {cadence.label}
-                      </Text>
-                      <Text style={[ styles.optionDesc, { color: colors.textSecondary } ]}>
-                        {cadence.desc}
-                      </Text>
-                    </View>
-                    {isSelected && <Ionicons name="checkmark-circle" size={20} color={colors.accent} />}
-                  </TouchableOpacity>
-                );
-              } )}
-            </View>
-          </View>
-        )}
-
-        {step === ( isRevisit ? ONBOARDING_REVISIT_STEPS.theme : ONBOARDING_STEPS.theme ) && (
-          <View style={styles.slide}>
-            <Text style={[ styles.title, { color: colors.text } ]}>
-              Theme & Reminders
-            </Text>
-            <Text style={[ styles.subtitle, { color: colors.textSecondary } ]}>
-              Preview Midnight Sage or switch palettes and appearance anytime.
-            </Text>
-
-            <View style={styles.modeRow}>
-              {( [ 'system', 'light', 'dark' ] as const ).map( ( mode ) => {
-                const active = appearanceMode === mode;
-                return (
-                  <TouchableOpacity
-                    key={mode}
-                    onPress={() => void setAppearanceMode( mode, activeUserId )}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: active }}
-                    style={[
-                      styles.modeBtn,
-                      {
-                        backgroundColor: active ? colors.accent : colors.surfaceSecondary,
-                        borderColor: active ? colors.accent : colors.borderSubtle,
-                      },
-                    ]}
-                  >
-                    <Text style={{ color: active ? colors.onAccent : colors.text, fontWeight: '600', fontSize: 13 }}>
-                      {mode.charAt( 0 ).toUpperCase() + mode.slice( 1 )}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              } )}
-            </View>
-
-            <View style={styles.themeGrid}>
-              {ONBOARDING_THEMES.map( ( key ) => {
-                const pal = THEME_PALETTES[ key ];
-                const selected = themePalette === key;
-                return (
-                  <TouchableOpacity
-                    key={key}
-                    onPress={() => void setThemePalette( key, activeUserId )}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected }}
-                    style={[
-                      styles.themeChip,
-                      {
-                        backgroundColor: colors.surface,
-                        borderColor: selected ? colors.accent : colors.border,
-                        borderWidth: selected ? 2 : 1,
-                      },
-                    ]}
-                  >
-                    <View style={styles.swatchPair}>
-                      <View style={[ styles.miniSwatch, { backgroundColor: pal.dark.surface } ]} />
-                      <View style={[ styles.miniSwatch, { backgroundColor: pal.light.accent } ]} />
-                    </View>
-                    <Text style={[ styles.themeName, { color: colors.text } ]} numberOfLines={1}>
-                      {pal.name}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              } )}
-            </View>
-
-            <Text style={[ styles.optionDesc, { color: colors.textSecondary, alignSelf: 'flex-start', marginTop: Spacing.md, fontWeight: '700' } ]}>
-              EXPERIENCE MODE (OPTIONAL)
-            </Text>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.xs + 2, alignSelf: 'flex-start', marginTop: Spacing.xs }}>
-              {EXPERIENCE_MODE_LIST.map( ( modeItem ) => (
-                <Chip
-                  key={modeItem.id}
-                  label={modeItem.name.replace( ' Mode', '' )}
-                  selected={experienceMode === modeItem.id}
-                  onPress={() => void setExperienceMode( modeItem.id, activeUserId, true )}
-                />
-              ) )}
-            </View>
-
-            <Text style={[ styles.optionDesc, { color: colors.textSecondary, alignSelf: 'flex-start', marginTop: Spacing.md, fontWeight: '700' } ]}>
-              STUDY COMPANION
-            </Text>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.xs + 2, alignSelf: 'flex-start', marginTop: Spacing.xs }}>
-              {AVATAR_LIST.map( ( persona ) => (
-                <Chip
-                  key={persona.id}
-                  label={`${ persona.badgeGlyph } ${ persona.defaultName }`}
-                  selected={avatarId === persona.id}
-                  onPress={() => void setAvatarPreferences( { avatarId: persona.id }, activeUserId )}
-                />
-              ) )}
-            </View>
-
-            <TouchableOpacity
-              onPress={() => setEnableAlerts( ( prev ) => !prev )}
-              accessibilityRole="checkbox"
-              accessibilityState={{ checked: enableAlerts }}
-              style={[
-                styles.optionCard,
-                {
-                  width: '100%',
-                  marginTop: Spacing.md,
-                  backgroundColor: enableAlerts ? colors.surface : colors.surfaceSecondary,
-                  borderColor: enableAlerts ? colors.accent : colors.borderSubtle,
-                },
-              ]}
-            >
-              <Ionicons
-                name={enableAlerts ? 'notifications' : 'notifications-off-outline'}
-                size={22}
-                color={enableAlerts ? colors.accent : colors.textSecondary}
-                style={{ marginRight: Spacing.md }}
-              />
-              <View style={{ flex: 1 }}>
-                <Text style={[ styles.optionLabel, { color: colors.text } ]}>
-                  Timer & Study Reminders
-                </Text>
-                <Text style={[ styles.optionDesc, { color: colors.textSecondary } ]}>
-                  {enableAlerts ? 'Enabled — gentle alerts for sessions & deadlines' : 'Off — stay completely silent'}
-                </Text>
-              </View>
-              <Ionicons
-                name={enableAlerts ? 'checkbox' : 'square-outline'}
-                size={22}
-                color={enableAlerts ? colors.accent : colors.textTertiary}
-              />
-            </TouchableOpacity>
-          </View>
-        )}
-
-        {!isRevisit && step === featureTourStep && (
-          <View style={styles.slide}>
-            <Text style={[ styles.title, { color: colors.text } ]}>A study space for the whole routine</Text>
-            <Text style={[ styles.subtitle, { color: colors.textSecondary } ]}>
-              Start with one tool and explore the rest whenever you need it.
-            </Text>
-            <View style={styles.tourList}>
-              {TOUR_FEATURES.map( ( feature ) => (
-                <View key={feature.title} style={styles.tourRow}>
-                  <View style={[ styles.tourIconWrap, { backgroundColor: colors.accentLight } ]}>
-                    <Ionicons name={feature.icon} size={20} color={colors.accent} />
-                  </View>
-                  <View style={styles.tourCopy}>
-                    <Text style={[ styles.optionLabel, { color: colors.text } ]}>{feature.title}</Text>
-                    <Text style={[ styles.optionDesc, { color: colors.textSecondary } ]}>{feature.description}</Text>
-                  </View>
-                </View>
-              ) )}
-            </View>
-          </View>
-        )}
-
-        {!isRevisit && step === permissionsStep && (
-          <View style={styles.slide}>
-            <Text style={[ styles.title, { color: colors.text } ]}>Choose what 7ask can do</Text>
-            <Text style={[ styles.subtitle, { color: colors.textSecondary } ]}>
-              These are optional. You can use the study tools without enabling Digital Wellbeing.
-            </Text>
-
-            <View style={styles.permissionList}>
-              <View style={[ styles.permissionGroup, { borderBottomColor: colors.borderSubtle } ]}>
-                <Text style={[ styles.optionLabel, { color: colors.text } ]}>Study reminders</Text>
-                <Text style={[ styles.optionDesc, { color: colors.textSecondary } ]}>
-                  Allow notifications for timers, deadlines, and reminders.
-                </Text>
-                <View style={styles.permissionActionRow}>
-                  <Text style={[ styles.permissionStatus, { color: notificationsGranted ? colors.success : colors.textSecondary } ]}>
-                    {notificationsGranted ? 'System access allowed' : enableAlerts ? 'Selected' : 'Off'}
-                  </Text>
-                  {!notificationsGranted && Platform.OS !== 'web' && (
-                    <Button
-                      title={notificationPromptAttempted || !notificationsCanAskAgain ? 'Open app settings' : 'Allow notifications'}
-                      onPress={() => void requestNotifications()}
-                      variant="outline"
-                      size="sm"
-                    />
-                  )}
-                  {notificationsGranted && !enableAlerts && (
-                    <Button title="Turn on reminders" onPress={() => setEnableAlerts( true )} variant="outline" size="sm" />
-                  )}
-                </View>
-              </View>
-
-              {Platform.OS === 'android' && isDigitalWellbeingModuleAvailable && (
-                <>
-                  <View style={[ styles.permissionGroup, { borderBottomColor: colors.borderSubtle } ]}>
-                    <Text style={[ styles.optionLabel, { color: colors.text } ]}>Screen time (optional)</Text>
-                    <Text style={[ styles.optionDesc, { color: colors.textSecondary } ]}>
-                      Usage Access measures real foreground app usage and supports daily app limits.
-                    </Text>
-                    <View style={styles.permissionActionRow}>
-                      <Text style={[ styles.permissionStatus, { color: permissionHealth.usageAccessEnabled ? colors.success : colors.textSecondary } ]}>
-                        {permissionHealth.usageAccessEnabled ? 'Enabled' : 'Not enabled (optional)'}
-                      </Text>
-                      <Button
-                        title={permissionHealth.usageAccessEnabled ? 'Manage' : 'Enable'}
-                        onPress={openUsageAccessSettings}
-                        variant="outline"
-                        size="sm"
-                      />
-                    </View>
-                  </View>
-
-                  <View style={[ styles.permissionGroup, { borderBottomColor: colors.borderSubtle } ]}>
-                    <Text style={[ styles.optionLabel, { color: colors.text } ]}>Distraction Shield</Text>
-                    <Text style={[styles.optionDesc, { color: colors.textSecondary }]}>
-                      Standard focus works offline without Accessibility. You can choose distractions later in Focus → Wellbeing. Keep Play Protect enabled.
-                    </Text>
-                  </View>
-
-                  <View style={[ styles.permissionGroup, { borderBottomColor: colors.borderSubtle } ]}>
-                    <Text style={[ styles.optionLabel, { color: colors.text } ]}>Battery settings (optional)</Text>
-                    <Text style={[ styles.optionDesc, { color: colors.textSecondary } ]}>
-                      Allow unrestricted battery use to help timers and wellbeing limits run reliably in the background.
-                    </Text>
-                    <View style={styles.permissionActionRow}>
-                      <Text style={[ styles.permissionStatus, { color: permissionHealth.ignoringBatteryOptimizations ? colors.success : colors.textSecondary } ]}>
-                        {permissionHealth.ignoringBatteryOptimizations ? 'Unrestricted' : 'Battery optimized'}
-                      </Text>
-                      <Button
-                        title={permissionHealth.ignoringBatteryOptimizations ? 'Manage' : 'Review'}
-                        onPress={openBatteryOptimizationSettings}
-                        variant="outline"
-                        size="sm"
-                      />
-                    </View>
-                  </View>
-
-                </>
-              )}
-
-              {Platform.OS === 'android' && !isDigitalWellbeingModuleAvailable && (
-                <Text style={[ styles.optionDesc, { color: colors.textSecondary } ]}>
-                  Use the Android build for optional screen time and distraction profiles.
-                </Text>
-              )}
-
-              {Platform.OS !== 'android' && (
-                <Text style={[ styles.optionDesc, { color: colors.textSecondary } ]}>
-                  App blocking and screen-time access are Android-only. Your other study tools remain available.
-                </Text>
-              )}
-            </View>
-          </View>
-        )}
-
-        {!isRevisit && step === readyStep && (
-          <View style={styles.slide}>
-            <View style={[ styles.heroBadge, { backgroundColor: colors.accentLight } ]}>
-              <Text style={styles.heroEmoji}>✨</Text>
-            </View>
-            <Text style={[ styles.title, { color: colors.text } ]}>
-              You&apos;re Ready
-            </Text>
-            <Text style={[ styles.subtitle, { color: colors.textSecondary } ]}>
-              Start immediately offline as a guest, or sign in to sync across devices and join Focus Rooms.
-            </Text>
-
-            <View style={styles.authButtons}>
-              <Button
-                title="Continue as Guest"
-                onPress={() => void applyPreferencesAndFinish( true )}
-                variant="primary"
-                size="lg"
-                style={styles.fullWidth}
-              />
-              <Button
-                title="Sign In / Create Account"
-                onPress={async () => {
-                  await storage.setPendingOnboardingDailyGoal( selectedTarget );
-                  await setOnboardingCompleted();
-                  router.push( '/(auth)/login' );
-                }}
-                variant="outline"
-                size="md"
-                style={styles.fullWidth}
-              />
-            </View>
-          </View>
-        )}
+      <ScrollView contentContainerStyle={[ styles.scrollContent, { paddingHorizontal: width < 380 ? Spacing.base : Spacing.xl } ]} showsVerticalScrollIndicator={false}>
+        <Animated.View entering={FadeIn.duration( 260 )} exiting={FadeOut.duration( 160 )} key={visibleScenes[ safeSceneIndex ]} style={styles.scene}>
+          {renderScene()}
+        </Animated.View>
       </ScrollView>
 
-      {( isRevisit || step < readyStep ) && (
-        <View style={styles.bottomBar}>
-          <Button
-            title={isRevisit && step === 4 ? 'Save & Return' : 'Continue'}
-            onPress={() => void handleNext()}
-            variant="primary"
-            size="lg"
-            style={styles.fullWidth}
-          />
-        </View>
-      )}
+      <View style={[ styles.bottomBar, { borderTopColor: colors.borderSubtle } ]}>
+        {safeSceneIndex === visibleScenes.length - 1 ? (
+          !isRevisit ? (
+            <View style={styles.finishActions}>
+              <Button title="Continue as guest" onPress={() => void applyAndFinish()} variant="primary" size="lg" style={styles.primaryFinish} />
+              <Button title="I already have an account" onPress={async () => { await storage.saveOnboardingState( state ); await storage.setPendingOnboardingDailyGoal( state.dailyFocusMinutes ); router.push( '/(auth)/login' ); }} variant="outline" size="md" style={styles.primaryFinish} />
+            </View>
+          ) : null
+        ) : (
+          <Button title={state.quickPath && safeSceneIndex === visibleScenes.length - 2 ? 'Enter 7ask' : 'Continue'} onPress={goNext} variant="primary" size="lg" style={styles.primaryFinish} />
+        )}
+      </View>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create( {
   container: { flex: 1 },
-  topBar: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: Spacing.base,
-    paddingTop: Spacing.sm,
-    minHeight: 52,
-  },
-  topBtn: {
-    minWidth: 56,
-    minHeight: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  stepIndicator: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  dot: {
-    height: 8,
-    borderRadius: 4,
-  },
-  skipText: {
-    fontSize: Typography.fontSize.sm,
-    fontWeight: '600',
-  },
-  contentContainer: {
-    flexGrow: 1,
-    justifyContent: 'center',
-    paddingHorizontal: Spacing.xl,
-    paddingVertical: Spacing.lg,
-  },
-  slide: {
-    alignItems: 'center',
-    width: '100%',
-  },
-  heroBadge: {
-    width: 88,
-    height: 88,
-    borderRadius: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: Spacing.xl,
-  },
-  heroEmoji: {
-    fontSize: 44,
-  },
-  title: {
-    fontSize: Typography.fontSize[ '2xl' ],
-    fontWeight: '700',
-    textAlign: 'center',
-    marginBottom: Spacing.sm,
-  },
-  subtitle: {
-    fontSize: Typography.fontSize.sm,
-    textAlign: 'center',
-    lineHeight: 21,
-    marginBottom: Spacing.xl,
-    maxWidth: 320,
-  },
-  optionsList: {
-    width: '100%',
-    gap: Spacing.sm,
-  },
-  tourList: {
-    width: '100%',
-    gap: Spacing.sm,
-  },
-  tourRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.md,
-    paddingVertical: Spacing.xs,
-  },
-  tourIconWrap: {
-    width: 40,
-    height: 40,
-    borderRadius: BorderRadius.lg,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  tourCopy: {
-    flex: 1,
-  },
-  permissionList: {
-    width: '100%',
-  },
-  permissionGroup: {
-    paddingVertical: Spacing.md,
-    borderBottomWidth: 1,
-  },
-  permissionActionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: Spacing.sm,
-    marginTop: Spacing.sm,
-  },
-  permissionStatus: {
-    fontSize: Typography.fontSize.xs,
-    fontWeight: '600',
-    flex: 1,
-  },
-  optionCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    minHeight: 56,
-    padding: Spacing.base,
-    borderRadius: BorderRadius.xl,
-    borderWidth: 1.5,
-  },
-  optionIcon: {
-    fontSize: 22,
-    marginRight: Spacing.md,
-  },
-  optionLabel: {
-    fontSize: Typography.fontSize.sm,
-    fontWeight: '600',
-  },
-  optionDesc: {
-    fontSize: Typography.fontSize.xs,
-    marginTop: 2,
-  },
-  modeRow: {
-    flexDirection: 'row',
-    gap: Spacing.sm,
-    width: '100%',
-    marginBottom: Spacing.md,
-  },
-  modeBtn: {
-    flex: 1,
-    minHeight: 44,
-    borderRadius: BorderRadius.lg,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  themeGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: Spacing.sm,
-    width: '100%',
-  },
-  themeChip: {
-    flexBasis: '47%',
-    flexGrow: 1,
-    minHeight: 54,
-    padding: Spacing.md,
-    borderRadius: BorderRadius.lg,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.sm,
-  },
-  swatchPair: {
-    flexDirection: 'row',
-    gap: 4,
-  },
-  miniSwatch: {
-    width: 14,
-    height: 14,
-    borderRadius: 7,
-  },
-  themeName: {
-    fontSize: Typography.fontSize.xs,
-    fontWeight: '600',
-    flex: 1,
-  },
-  bottomBar: {
-    paddingHorizontal: Spacing.xl,
-    paddingBottom: Spacing.xl,
-    paddingTop: Spacing.sm,
-  },
-  fullWidth: {
-    width: '100%',
-  },
-  authButtons: {
-    width: '100%',
-    gap: Spacing.md,
-    marginTop: Spacing.lg,
-  },
+  topBar: { height: 58, flexDirection: 'row', alignItems: 'center', paddingHorizontal: Spacing.base, gap: Spacing.md },
+  iconButton: { minWidth: 48, height: 44, alignItems: 'center', justifyContent: 'center' },
+  progressTrack: { flex: 1, flexDirection: 'row', gap: 4 },
+  progressPart: { flex: 1, height: 5, borderRadius: 3 },
+  scrollContent: { flexGrow: 1, justifyContent: 'center', paddingVertical: Spacing.lg },
+  scene: { width: '100%', alignItems: 'center' },
+  bottomBar: { paddingHorizontal: Spacing.xl, paddingTop: Spacing.sm, paddingBottom: Spacing.base, borderTopWidth: StyleSheet.hairlineWidth },
+  primaryFinish: { width: '100%' },
+  finishActions: { width: '100%', gap: Spacing.sm },
+  finishButton: { width: '100%', marginTop: Spacing.lg },
+  quickStart: { minHeight: 44, justifyContent: 'center', marginTop: 4 },
+  brandMark: { width: 76, height: 76, borderRadius: 38, alignItems: 'center', justifyContent: 'center', marginBottom: Spacing.md },
+  characterWrap: { width: 210, height: 188, borderRadius: 24, borderWidth: 1, alignItems: 'center', justifyContent: 'center', marginBottom: Spacing.lg, overflow: 'hidden' },
+  title: { fontSize: Typography.fontSize[ '2xl' ], fontWeight: '800', textAlign: 'center', marginTop: Spacing.sm, marginBottom: Spacing.sm, maxWidth: 380 },
+  subtitle: { fontSize: Typography.fontSize.sm, lineHeight: 21, textAlign: 'center', maxWidth: 340, marginBottom: Spacing.lg },
+  eyebrow: { fontSize: 11, fontWeight: '800', letterSpacing: 1.2, marginBottom: Spacing.sm },
+  narration: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 22, borderWidth: 1, paddingHorizontal: 16 },
+  distractionScene: { width: 280, height: 210, alignItems: 'center', justifyContent: 'center' },
+  floatingIcon: { position: 'absolute', top: 18, width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
+  clockBadge: { position: 'absolute', right: 18, bottom: 18, borderRadius: 12, paddingHorizontal: 10, paddingVertical: 6 },
+  optionGrid: { width: '100%', flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: Spacing.sm },
+  choice: { width: '48%', minHeight: 58, borderRadius: BorderRadius.lg, borderWidth: 1.5, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 10 },
+  goalChoice: { width: '31%', minHeight: 92, borderRadius: BorderRadius.lg, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center', padding: 8 },
+  clockBlock: { height: 250, width: '100%', alignItems: 'center', justifyContent: 'center' },
+  clockStats: { position: 'absolute', alignItems: 'center' },
+  metric: { fontSize: 20, fontWeight: '800' },
+  metricSmall: { fontSize: 12, marginTop: 2 },
+  estimateLabel: { fontSize: 10, marginTop: 4 },
+  minuteRow: { flexDirection: 'row', gap: 6, marginVertical: Spacing.md },
+  minuteChip: { minWidth: 54, height: 44, borderRadius: 22, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  possibility: { textAlign: 'center', maxWidth: 320, marginBottom: Spacing.md },
+  companionControls: { width: '100%', flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: Spacing.sm },
+  avatarChoice: { width: '30%', minHeight: 74, borderRadius: BorderRadius.lg, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
+  previewPanel: { width: '100%', maxWidth: 390, height: 210, borderRadius: BorderRadius.xl, borderWidth: 1, padding: Spacing.base, alignItems: 'center', marginBottom: Spacing.md },
+  previewHeader: { width: '100%', flexDirection: 'row', alignItems: 'center', gap: 8 },
+  previewDot: { width: 10, height: 10, borderRadius: 5 },
+  previewRow: { width: '100%', height: 48, flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 10 },
+  previewBlock: { width: 44, height: 44, borderRadius: 8 },
+  previewLine: { width: 110, height: 8, borderRadius: 4, marginBottom: 8 },
+  previewLineShort: { width: 72, height: 6, borderRadius: 3 },
+  modeChoice: { width: '48%', minHeight: 76, borderRadius: BorderRadius.lg, borderWidth: 1.5, padding: 10 },
+  timerPreview: { width: '100%', maxWidth: 320, alignItems: 'center', marginVertical: Spacing.md },
+  timerText: { fontSize: 38, fontWeight: '800' },
+  timerTrack: { width: '100%', height: 8, borderRadius: 4, marginTop: 8, overflow: 'hidden' },
+  timerFill: { height: 8, borderRadius: 4 },
+  focusRow: { flexDirection: 'row', gap: 8, marginBottom: Spacing.md },
+  focusChoice: { width: 64, height: 48, borderRadius: 24, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
+  breakRow: { flexDirection: 'row', gap: 8 },
+  breakChoice: { minHeight: 44, borderRadius: 22, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
+  phone: { width: 220, height: 250, borderRadius: 28, borderWidth: 2, overflow: 'hidden', marginBottom: Spacing.sm },
+  phoneHeader: { height: 54, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 },
+  phoneTime: { fontSize: 11, fontWeight: '700', textAlign: 'center' },
+  phoneApps: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 12, paddingTop: 26 },
+  phoneApp: { width: 54, height: 54, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
+  phoneQuiet: { position: 'absolute', left: 28, right: 28, bottom: 24, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
+  demoButton: { width: '100%', maxWidth: 320 },
+  wellbeingChoices: { width: '100%', flexDirection: 'row', justifyContent: 'center', gap: 6, marginTop: Spacing.md },
+  planTimeline: { width: '100%', maxWidth: 360, minHeight: 190, borderWidth: 1, borderRadius: BorderRadius.xl, padding: Spacing.lg, marginBottom: Spacing.lg },
+  timelineLine: { position: 'absolute', left: 31, top: 38, bottom: 38, width: 3, borderRadius: 2 },
+  timelineItem: { flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 36 },
+  timelineDot: { width: 14, height: 14, borderRadius: 7, borderWidth: 2 },
+  summaryGrid: { width: '100%', flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  summaryItem: { width: '48%', minHeight: 72, borderRadius: BorderRadius.lg, padding: 10, justifyContent: 'center' },
 } );

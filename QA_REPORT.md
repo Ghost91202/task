@@ -1,5 +1,33 @@
 # 7ask — QA & Verification Report (`QA_REPORT.md`)
 
+## 19 December 2026 · Samsung study protection and Insights
+
+### Verified on Android device / emulator
+
+- Android 13 ARM64 emulator, offline. The optimized standard APK installed over the prior build and retained two guest sessions. [Overview](docs/after/Insights.png), 90-day history, subject filtering, search and Milestones rendered. Searching for math with Mathematics selected returned only the matching session.
+- Physical Samsung, Android 16, ARM64. Installed 7ask Shield QA under `com.anonymous.APP.shieldqa` with an isolated guest account. The phone owner accepted the disclosure and enabled Accessibility. Only Instagram was selected.
+- The first study attempt failed. Android showed the service bound with no event types and 7ask showed zero filtered targets. UI automation can interrupt an Accessibility service. The exact cause of this disconnect was not established. The native disconnect handler clears consent. After the owner reaffirmed consent, Android reported window state events. No permission was granted by shell.
+- Two successful study attempts returned Instagram to Home. 7ask reported [Strict Focus](docs/after/AndroidShieldStudy.png). Instagram remained foreground after each session ended, including between sessions with the service bound. The second session started with the service already bound. The optional one-minute test, detox and schedules were unused.
+- [Android Insights](docs/after/AndroidInsightsStudy.png) showed two completed guest sessions totaling 2m 59s on one day. The timer was idle after both checks. The owner requested that protection remain enabled. To disable it, use Focus → Wellbeing → Turn Off Advanced Protection.
+- A later read-only check showed the Android service still enabled and bound with an empty event mask. The next session cannot be assumed protected. The cause of the later state change is unconfirmed. Verify the active account, selected apps, consent and pause state before relying on blocking.
+- The Android captures linked here show the lower part of the QA window. No Instagram account screens were captured.
+
+### Verified on web only
+
+- Chrome at 390 × 880 in a fresh guest context. Switched ranges and tabs, opened export choices, completed a real seven-second session and verified the chart total, subject drill-down and notes editor.
+
+### Verified by static inspection / unit tests only
+
+- 123 tests passed. TypeScript and Expo lint passed. Regression coverage includes local midnight, multi-year totals, history exclusions, exports over 100 sessions, strict focus expiry and consent loss.
+- Added a recovery prompt for enabled services with cleared consent after the device run. It requires fresh agreement. The installed QA build predates this shortcut.
+- Optimized ARM64 standard release built with R8 and resource optimization. The 25,594,899-byte APK passed the packaged checks. The AAB passed ZIP, manifest, ABI and signature verification with a self-signed certificate warning. Both artifacts are locally debug-signed.
+- The standard ARM64 smoke APK passed the manifest, widget, DEX and signature checks in `scripts/checkStandardApk.py`. Local release variants use the debug keystore. Expo Doctor passed 19 of 20 checks with 21 package version differences.
+
+### Not verified
+
+- Recovery shortcut on Android, natural timer expiry on the phone, OEM power management, reboot persistence, other phone models, other target apps, scheduled or quota-based blocks, TalkBack usability, Play signing and distribution, paid flows and remote multi-account isolation.
+
+
 ## 19 December 2026 · Creative product experience
 
 ### Verified on Android device / emulator

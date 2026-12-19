@@ -37,9 +37,14 @@ export default function PlannerScreen() {
         >
           <Ionicons name="chevron-back" size={22} color={colors.text} />
         </TouchableOpacity>
-        <Text style={[styles.headerTitle, { color: colors.text }]} numberOfLines={1}>
-          Planner
-        </Text>
+        <View style={{ flex: 1, marginLeft: Spacing.xs }}>
+          <Text style={[styles.headerTitle, { color: colors.text, marginLeft: 0 }]} numberOfLines={1}>
+            Study Planner
+          </Text>
+          <Text style={{ color: colors.textSecondary, fontSize: Typography.fontSize.xs }} numberOfLines={1}>
+            Time blocks, goals &amp; deadlines
+          </Text>
+        </View>
         <View style={styles.headerActions}>
           <TouchableOpacity
             onPress={() => setFilterOpen(true)}

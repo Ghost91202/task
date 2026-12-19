@@ -3,6 +3,7 @@ import {
   FlatList,
   KeyboardAvoidingView,
   Platform,
+  ScrollView,
   StyleSheet,
   TextInput,
   TouchableOpacity,
@@ -30,6 +31,14 @@ import { Typography } from '../../../theme/typography';
 import type { PostComment, SocialPost } from '../../../types/social';
 
 type CommentSort = 'oldest' | 'latest' | 'top';
+
+const QUICK_SUPPORT_REPLIES = [
+  'Keep Going! 💪',
+  'Proud of You! 🌟',
+  "Let's Study Together! 🤝",
+  'Great Progress! 🔥',
+  'Helpful! ✅',
+];
 
 export default function PostCommentsScreen() {
   const { postId } = useLocalSearchParams<{ postId: string }>();
@@ -421,6 +430,34 @@ export default function PostCommentsScreen() {
           </View>
         )}
 
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={[
+            styles.quickRepliesRow,
+            { backgroundColor: colors.background, borderTopColor: colors.borderSubtle },
+          ]}
+        >
+          {QUICK_SUPPORT_REPLIES.map( ( phrase ) => (
+            <TouchableOpacity
+              key={phrase}
+              accessibilityRole="button"
+              accessibilityLabel={`Insert quick reply: ${ phrase }`}
+              onPress={() => {
+                setDraft( ( prev ) => ( prev.trim() ? `${ prev.trim() } ${ phrase }` : phrase ) );
+                inputRef.current?.focus();
+              }}
+              style={[
+                styles.quickReplyChip,
+                { backgroundColor: colors.surfaceSecondary, borderColor: colors.borderSubtle },
+              ]}
+            >
+              <Text style={[ styles.quickReplyText, { color: colors.text } ]}>{phrase}</Text>
+            </TouchableOpacity>
+          ) )}
+        </ScrollView>
+
         <View
           style={[
             styles.composer,
@@ -505,6 +542,21 @@ const styles = StyleSheet.create( {
     borderTopWidth: 1,
   },
   replyBannerText: { fontSize: Typography.fontSize.xs, flex: 1 },
+  quickRepliesRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: Spacing.sm,
+    paddingVertical: 6,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  quickReplyChip: {
+    borderRadius: BorderRadius.full,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  quickReplyText: { fontSize: 11, fontWeight: '600' },
   composer: {
     flexDirection: 'row',
     alignItems: 'flex-end',

@@ -29,6 +29,7 @@ import { ProgressRing } from '../../components/ui/ProgressRing';
 import { WeeklyBarChart } from '../../components/charts/WeeklyBarChart';
 import { HabitsGoalsSheet } from '../../components/home/HabitsGoalsSheet';
 import { DashboardEditSheet } from '../../components/home/DashboardEditSheet';
+import { CommunityPulseBar } from '../../components/home/CommunityPulseBar';
 import { QuickCaptureSheet } from '../../components/capture/QuickCaptureSheet';
 import { DailyWorkspace } from '../../components/avatar/DailyWorkspace';
 import { AvatarCompanionSheet } from '../../components/avatar/AvatarCompanionSheet';
@@ -187,11 +188,11 @@ export default function HomeDashboard() {
 
   useEffect( () => {
     firstFocus.current = true;
-    void init( userId, dailyGoalMinutes );
-    void loadSubjects( userId );
+    void init( userId, dailyGoalMinutes ).catch( () => {} );
+    void loadSubjects( userId ).catch( () => {} );
     const id = setTimeout( () => {
-      void loadHabitsAndTasks();
-      if ( !isGuest && user?.id ) void refreshNotifications( user.id );
+      void loadHabitsAndTasks().catch( () => {} );
+      if ( !isGuest && user?.id ) void refreshNotifications( user.id ).catch( () => {} );
     }, 0 );
     return () => clearTimeout( id );
   }, [ init, loadSubjects, loadHabitsAndTasks, userId, dailyGoalMinutes, isGuest, user?.id, refreshNotifications ] );
@@ -401,6 +402,114 @@ export default function HomeDashboard() {
   const renderWidget = ( widgetId: string ) => {
     switch ( widgetId ) {
       case 'focus_hero':
+        if ( illustrated ) {
+          return (
+            <StaggeredEntrance key="focus_hero" index={0} style={styles.section}>
+              <View style={{ flexDirection: 'row', gap: Spacing.sm }}>
+                <SpringPress
+                  haptic
+                  onPress={handleStartFocus}
+                  accessibilityLabel={status === 'running' || status === 'paused' ? 'Open active focus timer' : 'Start focus session'}
+                  style={{
+                    flex: 1.15,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: Spacing.sm,
+                    paddingVertical: 14,
+                    paddingHorizontal: 14,
+                    borderRadius: 20,
+                    backgroundColor: colors.surface,
+                    borderWidth: 1,
+                    borderColor: colors.borderSubtle,
+                  }}
+                >
+                  <ProgressRing
+                    size={52}
+                    strokeWidth={5}
+                    progress={progressRatio}
+                    color={colors.accent}
+                    backgroundColor={colors.surfaceSecondary}
+                  >
+                    <Text style={{ fontSize: 11, fontWeight: '700', color: colors.text }} tabularNums>
+                      {Math.round( progressRatio * 100 )}%
+                    </Text>
+                  </ProgressRing>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={{ fontSize: 10, fontWeight: '700', letterSpacing: 0.7, color: colors.textTertiary }}>
+                      {heroPrimaryMetric.eyebrow}
+                    </Text>
+                    <Text style={{ fontSize: 20, fontWeight: '800', color: colors.text, marginTop: 1 }} tabularNums numberOfLines={1}>
+                      {heroPrimaryMetric.value}
+                    </Text>
+                    <Text style={{ fontSize: 11, color: colors.textSecondary }} numberOfLines={1}>
+                      of {formatMinutes( dailyGoalMinutes )}
+                    </Text>
+                  </View>
+                </SpringPress>
+
+                <SpringPress
+                  haptic
+                  onPress={() => router.push( '/(tabs)/tasks' as never )}
+                  accessibilityLabel="Open today's plan"
+                  style={{
+                    flex: 0.85,
+                    justifyContent: 'center',
+                    paddingVertical: 14,
+                    paddingHorizontal: 14,
+                    borderRadius: 20,
+                    backgroundColor: colors.surface,
+                    borderWidth: 1,
+                    borderColor: colors.borderSubtle,
+                  }}
+                >
+                  <Text style={{ fontSize: 10, fontWeight: '700', letterSpacing: 0.7, color: colors.textTertiary }}>
+                    QUEUE
+                  </Text>
+                  <Text style={{ fontSize: 20, fontWeight: '800', color: colors.text, marginTop: 1 }} tabularNums>
+                    {allOpenTasks.length}
+                  </Text>
+                  <Text style={{ fontSize: 11, color: colors.textSecondary }} numberOfLines={1}>
+                    {allOpenTasks.length === 1 ? 'task open' : 'tasks open'}
+                  </Text>
+                </SpringPress>
+              </View>
+
+              {status === 'idle' && (
+                <View style={{ flexDirection: 'row', gap: Spacing.xs, marginTop: Spacing.sm }}>
+                  {( [
+                    { label: '15m Sprint', mins: 15 },
+                    { label: '25m Focus', mins: 25 },
+                    { label: '50m Deep', mins: 50 },
+                  ] as const ).map( ( q ) => (
+                    <SpringPress
+                      key={q.mins}
+                      haptic
+                      style={{
+                        flex: 1,
+                        minHeight: 44,
+                        borderRadius: 14,
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        backgroundColor: colors.accentLight,
+                      }}
+                      accessibilityLabel={`Start ${ q.mins } minute focus session`}
+                      onPress={() => {
+                        useTimerStore.getState().selectMode( 'custom', q.mins );
+                        void startTimer( userId );
+                        router.push( { pathname: '/(tabs)/timer', params: { view: 'timer' } } );
+                      }}
+                    >
+                      <Text style={{ fontSize: 12.5, fontWeight: '700', color: colors.accent }}>
+                        {q.label}
+                      </Text>
+                    </SpringPress>
+                  ) )}
+                </View>
+              )}
+            </StaggeredEntrance>
+          );
+        }
+
         return (
           <StaggeredEntrance key="focus_hero" index={0}>
           <FlowCard
@@ -452,7 +561,7 @@ export default function HomeDashboard() {
             </View>
 
             <View style={styles.heroCtaWrap}>
-              {!illustrated && <Button
+              <Button
                 title={status === 'running' || status === 'paused' ? 'Open focus timer' : 'Start focus'}
                 onPress={handleStartFocus}
                 variant="primary"
@@ -465,7 +574,7 @@ export default function HomeDashboard() {
                     color={colors.onAccent}
                   />
                 }
-              />}
+              />
               {status === 'idle' && (
                 <View style={{ flexDirection: 'row', gap: Spacing.xs, width: '100%', marginTop: Spacing.xs }}>
                   {( [
@@ -522,11 +631,10 @@ export default function HomeDashboard() {
               contentContainerStyle={{ gap: Spacing.sm, paddingVertical: 2 }}
             >
               {( [
-                { id: 'capture', label: 'Quick add', icon: 'add-circle-outline' as const, tint: colors.accent, bg: colors.accentLight, onPress: () => setQuickCaptureVisible( true ) },
-                { id: 'cards', label: dueFlashcardsCount > 0 ? `Cards (${ dueFlashcardsCount })` : 'Flashcards', icon: 'albums-outline' as const, tint: colors.secondary, bg: colors.surfaceSecondary, onPress: () => router.push( '/learn/cards' as never ) },
-                { id: 'exams', label: 'Exam plan', icon: 'school-outline' as const, tint: colors.warning, bg: colors.warningLight, onPress: () => router.push( '/learn/exams' as never ) },
+                { id: 'cards', label: dueFlashcardsCount > 0 ? `Cards (${ dueFlashcardsCount })` : 'Flashcards', icon: 'albums-outline' as const, tint: colors.accent, bg: colors.accentLight, onPress: () => router.push( '/learn/cards' as never ) },
+                { id: 'exams', label: 'Exams', icon: 'school-outline' as const, tint: colors.warning, bg: colors.warningLight, onPress: () => router.push( '/learn/exams' as never ) },
                 { id: 'wellbeing', label: 'Wellbeing', icon: 'shield-checkmark-outline' as const, tint: colors.success, bg: colors.successLight, onPress: () => router.push( { pathname: '/(tabs)/timer', params: { view: 'wellbeing' } } ) },
-                { id: 'rooms', label: 'Together', icon: 'people-outline' as const, tint: colors.accentMuted, bg: colors.surfaceSecondary, onPress: () => router.push( { pathname: '/(tabs)/timer', params: { view: 'rooms' } } ) },
+                { id: 'rooms', label: 'Focus rooms', icon: 'people-outline' as const, tint: colors.accent, bg: colors.accentLight, onPress: () => router.push( { pathname: '/(tabs)/timer', params: { view: 'rooms' } } ) },
               ] ).map( ( act ) => (
                 <SpringPress
                   key={act.id}
@@ -554,6 +662,9 @@ export default function HomeDashboard() {
                 </SpringPress>
               ) )}
             </ScrollView>
+            <View style={{ marginTop: Spacing.sm }}>
+              <CommunityPulseBar onPress={() => router.push( '/community' as never )} />
+            </View>
           </StaggeredEntrance>
         );
 
@@ -574,7 +685,7 @@ export default function HomeDashboard() {
                 style={styles.sectionAction}
                 accessibilityRole="button"
               >
-                <Text style={[ styles.linkText, { color: colors.accent } ]}>Tasks →</Text>
+                <Text style={[ styles.linkText, { color: colors.accent } ]}>Plan →</Text>
               </TouchableOpacity>
             </View>
 
@@ -739,6 +850,9 @@ export default function HomeDashboard() {
               </TouchableOpacity>
             </View>
 
+            {illustrated && !!dueHabits.length && <View style={{flexDirection:'row',gap:5,marginVertical:8}}>
+              {dueHabits.map(h=><View key={h.id} style={{flex:1,height:12,borderRadius:6,backgroundColor:completedTodaySet.has(h.id)?colors.accent:colors.border}}/>)}
+            </View>}
             {dueHabits.length === 0 ? (
               <ListRow
                 title="Daily study habits"
@@ -841,6 +955,14 @@ export default function HomeDashboard() {
           <View style={styles.headerActions}>
             <ExpandableGlobalSearch defaultCategory="all" placeholder="Search tasks, rooms, users…" />
             <TouchableOpacity
+              onPress={() => router.push( '/taskling' as never )}
+              accessibilityRole="button"
+              accessibilityLabel="Open Taskling companion"
+              style={styles.iconActionBtn}
+            >
+              <Ionicons name="sparkles-outline" size={20} color={colors.accent} />
+            </TouchableOpacity>
+            <TouchableOpacity
               onPress={() => router.push( '/notifications' as never )}
               accessibilityRole="button"
               accessibilityLabel="Notifications"
@@ -892,7 +1014,7 @@ export default function HomeDashboard() {
           </Text>
           {modeConfig.showStreaks && (
             <TouchableOpacity
-              onPress={() => router.push( '/insights' as never )}
+              onPress={() => router.push( '/(tabs)/growth' as never )}
               accessibilityRole="button"
               accessibilityLabel={currentStreak > 0 ? `${ currentStreak } day study streak` : 'Start your streak today'}
               style={[ styles.pillChip, { backgroundColor: colors.accentLight } ]}
@@ -912,14 +1034,14 @@ export default function HomeDashboard() {
           </TouchableOpacity>
         </View>
 
-        {illustrated && <DailyWorkspace
+        {illustrated && <DailyWorkspace key={userId}
           hour={new Date(renderNowMs).getHours()} tasks={dailyTasks} minutes={todayMinutes}
           active={status !== 'idle'} onFocus={handleStartFocus} onAdd={() => setQuickCaptureVisible(true)}
           onTap={() => dispatchAvatar({type:'user_tapped'},status==='running')}
           onCustomize={() => setAvatarSheetVisible(true)}
         />}
 
-        {contextualHomeEnabled && experienceMode !== 'minimal' && !(illustrated && status !== 'idle') && (
+        {contextualHomeEnabled && experienceMode !== 'minimal' && !illustrated && (
           <TouchableOpacity
             onPress={() => router.push( homeContext.primaryRoute as never )}
             activeOpacity={0.85}

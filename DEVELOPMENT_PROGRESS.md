@@ -1,5 +1,21 @@
 # Development Progress
 
+## 19 December 2026 · Wellbeing study protection
+
+Overview now lists the active profile, its subject filter, selected apps and the study switch. It checks the exact packages Android verified, including when two profiles have the same number of apps. The wizard separates the optional single-app test from the saved study setting. Starting or pausing the timer changes the study deadline without temporarily dropping the package filter.
+
+The in-place Shield QA update preserves previously granted disclosure consent when Android temporarily detaches a still-enabled service. Turning off protection in 7ask clears consent, and an account change clears the previous owner's configuration. Standard store builds continue to exclude the service.
+
+
+## 19 December 2026 · Insights and study protection
+
+Insights now uses the same local calendar window for the report, focus patterns, chart, history and exports. Tap a bar to inspect its interval or a subject to open matching sessions. Overview includes study rhythm and session length. History supports search, editing notes and confirmed deletion. Milestones contains rewards and achievement progress. CSV and JSON include all sessions in the requested period and preserve seconds.
+
+[Previous Android layout](docs/before/Insights.png) · [Mobile web with a completed guest session](docs/after/InsightsWeb.png)
+
+See [the QA log](QA_REPORT.md) for device coverage and outstanding checks.
+
+
 ## 19 December 2026 · Creative experience and Shield verification
 
 This pass continues the in-progress redesign. The current routes and test results below supersede older navigation and build notes.

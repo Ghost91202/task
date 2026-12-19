@@ -28,7 +28,7 @@ import Animated, {
 import * as Haptics from 'expo-haptics';
 import { AppText as Text } from '../../components/ui/AppText';
 import { Button } from '../../components/ui/Button';
-import { EmptyState } from '../../components/ui/EmptyState';
+import { AuraEmptySprig } from '../../components/illustrations/AuraIllustrations';
 import { useToastStore } from '../../components/ui/Toast';
 import { useLocalRefresh } from '../../components/useLocalRefresh';
 import { learningRepository } from '../../repositories/learningRepository';
@@ -432,7 +432,7 @@ export default function TasksScreen() {
     <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['top']}>
       <View style={styles.header}>
         <View style={{ flex: 1 }}>
-          <Text style={[styles.title, { color: colors.text }]}>Tasks</Text>
+          <Text style={[styles.title, { color: colors.text }]}>Plan</Text>
         </View>
         <TouchableOpacity
           onPress={() => setSearchOpen((open) => !open)}
@@ -502,14 +502,96 @@ export default function TasksScreen() {
             <Text style={{color:colors.accent, fontWeight:'700'}}>Undo</Text>
           </TouchableOpacity>
         </View>}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ gap: 8, paddingBottom: 14 }}
+        >
+          {Array.from({ length: 7 }, (_, i) => {
+            const d = new Date();
+            d.setDate(d.getDate() + i);
+            const isToday = i === 0;
+            const dayName = d.toLocaleDateString([], { weekday: 'short' }).slice(0, 3);
+            const dayNum = d.getDate();
+            return (
+              <TouchableOpacity
+                key={i}
+                accessibilityRole="button"
+                accessibilityLabel={isToday ? `Today, ${dayName} ${dayNum}` : `${dayName} ${dayNum}`}
+                onPress={() => router.push('/planner' as never)}
+                style={{
+                  width: 50,
+                  paddingVertical: 10,
+                  borderRadius: 16,
+                  alignItems: 'center',
+                  backgroundColor: isToday ? colors.accent : colors.surface,
+                  borderWidth: 1,
+                  borderColor: isToday ? colors.accent : colors.borderSubtle,
+                }}
+              >
+                <Text
+                  style={{
+                    fontSize: 10,
+                    fontWeight: '600',
+                    color: isToday ? colors.onAccent : colors.textTertiary,
+                    textTransform: 'uppercase',
+                  }}
+                >
+                  {dayName}
+                </Text>
+                <Text
+                  style={{
+                    fontSize: 16,
+                    fontWeight: '700',
+                    color: isToday ? colors.onAccent : colors.text,
+                    marginTop: 2,
+                  }}
+                >
+                  {dayNum}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
         {tasks.length === 0 ? (
-          <EmptyState
-            icon="✨"
-            title="Clear slate"
-            description="Add your first study task for today. Swipe or tap anytime to check it off."
-            actionLabel="Add first task"
-            onAction={() => router.push('/planner/task-editor' as never)}
-          />
+          <View
+            style={{
+              alignItems: 'center',
+              justifyContent: 'center',
+              paddingVertical: 44,
+              paddingHorizontal: 24,
+              borderRadius: 24,
+              backgroundColor: colors.surface,
+              borderWidth: 1,
+              borderColor: colors.borderSubtle,
+              gap: 12,
+            }}
+          >
+            <AuraEmptySprig
+              size={84}
+              accent={colors.accent}
+              secondary={colors.secondary}
+              highlight={colors.highlight}
+            />
+            <Text style={{ fontSize: 19, fontWeight: '700', color: colors.text }}>Clear slate</Text>
+            <Text
+              style={{
+                fontSize: 14,
+                lineHeight: 20,
+                color: colors.textSecondary,
+                textAlign: 'center',
+                maxWidth: 260,
+              }}
+            >
+              Add your first study block for today. Swipe any task to complete or reschedule.
+            </Text>
+            <Button
+              title="Add first task"
+              variant="primary"
+              onPress={() => router.push('/planner/task-editor' as never)}
+              style={{ marginTop: 4 }}
+            />
+          </View>
         ) : (
           <>
             {renderSection('today', 'Today', todayList)}

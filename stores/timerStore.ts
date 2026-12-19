@@ -1,3 +1,5 @@
+import {activity} from '../utils/companionEvents';
+import { tagSession } from '../repositories/studySpaces';
 import { create } from 'zustand';
 import * as Crypto from 'expo-crypto';
 import { AppState, Platform, type AppStateStatus } from 'react-native';
@@ -13,6 +15,7 @@ import { useStudyStore } from './studyStore';
 import { useAvatarStore } from './avatarStore';
 import { calculateElapsedSeconds } from '../utils/timeUtils';
 import { setStrictFocusUntil } from '../modules/digital-wellbeing';
+import { isStudyStorageTabConflictError } from '../utils/persistentDatabase';
 
 type PersistedTimerState = TimerState & {
   selectedSubjectId: string | null;
@@ -204,9 +207,9 @@ export const useTimerStore = create<TimerStoreState>( ( set, get ) => ( {
             } );
             get().tick();
           } else {
-            setStrictFocusUntil( !restored.isBreak && strictFocusEnabled
+            setStrictFocusUntil( strictFocusEnabled
               ? restored.startTimestamp + restored.durationSeconds * 1000
-              : 0, restored.subjectId );
+              : 0, restored.subjectId, restored.isBreak );
             set( {
               ...restored,
               strictFocusEnabled,
@@ -226,6 +229,7 @@ export const useTimerStore = create<TimerStoreState>( ( set, get ) => ( {
         }
       }
     } catch ( error ) {
+      if ( isStudyStorageTabConflictError( error ) ) return;
       console.error( '[Timer] Could not restore saved timer state:', error );
     }
   },
@@ -295,6 +299,8 @@ export const useTimerStore = create<TimerStoreState>( ( set, get ) => ( {
       : 0, selectedSubjectId );
 
 
+    activity(userId,'FOCUS_STARTED',sessionId,durationSeconds / 60);
+    void tagSession(userId, sessionId, nowMs).catch(() => {});
     const newState: TimerState = {
       userId,
       status: 'running',
@@ -399,6 +405,7 @@ export const useTimerStore = create<TimerStoreState>( ( set, get ) => ( {
       startTimestamp: null,
       pausedAt: nowMs,
     } );
+    activity(userId ?? 'guest_user','FOCUS_PAUSED');
     useAvatarStore.getState().dispatch( { type: 'focus_paused' }, false );
 
     await storage.saveTimerState( get() );
@@ -414,9 +421,9 @@ export const useTimerStore = create<TimerStoreState>( ( set, get ) => ( {
 
     const nowMs = Date.now();
     const isStopwatch = mode === 'stopwatch' && !isBreak;
-    setStrictFocusUntil( !isBreak && strictFocusEnabled
+    setStrictFocusUntil( strictFocusEnabled
       ? ( isStopwatch ? nowMs + 2 * 60 * 60 * 1000 : nowMs + remainingSeconds * 1000 )
-      : 0, get().subjectId );
+      : 0, get().subjectId, isBreak );
 
 
     set( {
@@ -613,10 +620,11 @@ export const useTimerStore = create<TimerStoreState>( ( set, get ) => ( {
 
   startBreak: async ( durationMinutes: number ) => {
     if ( get().status === 'running' || get().status === 'paused' || get().status === 'break' ) return;
-    setStrictFocusUntil( 0 );
     useAvatarStore.getState().dispatch({ type: 'break_started' });
+    activity(get().userId ?? 'guest_user','BREAK_STARTED',undefined,durationMinutes);
     const breakSecs = durationMinutes * 60;
     const nowMs = Date.now();
+    setStrictFocusUntil( get().strictFocusEnabled ? nowMs + breakSecs * 1000 : 0, get().subjectId, true );
 
     set( {
       status: 'break',

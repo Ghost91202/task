@@ -34,6 +34,13 @@ const SNIPPETS = [
   { label: 'Quote', prefix: '> ' },
 ];
 
+const REFLECTION_PROMPTS = [
+  { label: 'What I learned', block: '## What I learned today\n' },
+  { label: 'Went well', block: '## What went well\n' },
+  { label: 'Distractions', block: '## What distracted me\n' },
+  { label: 'Tomorrow', block: '## Improve tomorrow\n- [ ] ' },
+];
+
 export default function JournalEditorScreen() {
   const { id } = useLocalSearchParams<{ id?: string }>();
   const router = useRouter();
@@ -218,9 +225,28 @@ export default function JournalEditorScreen() {
       </View>
 
       <View style={styles.section}>
+        <Text style={[ styles.label, { color: colors.textSecondary } ]}>GUIDED REFLECTION PROMPTS</Text>
+        <View style={styles.toolbarRow}>
+          {REFLECTION_PROMPTS.map( ( p ) => (
+            <TouchableOpacity
+              key={p.label}
+              onPress={() => insertSnippet( p.block )}
+              accessibilityRole="button"
+              accessibilityLabel={`Insert ${ p.label } reflection prompt`}
+              style={[ styles.formatBtn, { backgroundColor: colors.accentLight, borderColor: colors.borderSubtle } ]}
+            >
+              <Text style={[ styles.formatBtnText, { color: colors.accent } ]}>+ {p.label}</Text>
+            </TouchableOpacity>
+          ) )}
+        </View>
+      </View>
+
+      <View style={styles.section}>
         <View style={styles.toolbarHeader}>
-          <Text style={[ styles.label, { color: colors.textSecondary } ]}>WRITING & FORMATTING</Text>
-          <Text style={[ styles.charCount, { color: colors.textTertiary } ]}>{content.length} chars</Text>
+          <Text style={[ styles.label, { color: colors.textSecondary } ]}>WRITING &amp; FORMATTING</Text>
+          <Text style={[ styles.charCount, { color: colors.textTertiary } ]}>
+            {content.trim() ? `${ content.trim().split( /\s+/ ).length } words · ~${ Math.max( 1, Math.ceil( content.trim().split( /\s+/ ).length / 200 ) ) }m read` : '0 words'}
+          </Text>
         </View>
         <View style={styles.toolbarRow}>
           {SNIPPETS.map( ( s ) => (

@@ -101,6 +101,7 @@ export const socialExtensionRepository = {
       preset: StudyStatusPreset | null;
       text?: string | null;
       expiresInHours?: number | null;
+      expiresAtIso?: string | null;
       visibility?: 'everyone' | 'followers' | 'friends' | 'nobody';
     }
   ): Promise<void> {
@@ -108,9 +109,28 @@ export const socialExtensionRepository = {
       throw new Error('Sign in and connect to update your Study Status.');
     }
     const expiresAt =
-      input.preset && input.expiresInHours && input.expiresInHours > 0
-        ? new Date(Date.now() + input.expiresInHours * 3600 * 1000).toISOString()
-        : null;
+      !input.preset
+        ? null
+        : input.expiresAtIso !== undefined
+          ? input.expiresAtIso
+          : input.expiresInHours && input.expiresInHours > 0
+            ? new Date(Date.now() + input.expiresInHours * 3600 * 1000).toISOString()
+            : null;
+
+    const { error: rpcError } = await supabase.rpc('set_my_study_status', {
+      p_preset: input.preset,
+      p_text: input.text?.trim() || null,
+      p_expires_at: expiresAt,
+      p_visibility: input.visibility ?? null,
+    });
+    if (!rpcError) return;
+
+    // Fallback to direct column update when migration RPC hasn't been deployed yet
+    const msg = rpcError.message || '';
+    if (!/function .*set_my_study_status/i.test(msg) && !isSchemaMissing(rpcError)) {
+      throw new Error(msg);
+    }
+
     const { error } = await supabase
       .from('profiles')
       .update({

@@ -27,12 +27,17 @@ export async function applyProfile(
   const accepted = await configureShield(owner, {
     targets: Object.fromEntries(profile.apps.map((app) => [app.packageName, app.stamp])),
     limits: profile.limits,
+    level: profile.level ?? 2,
+    mindfulSeconds: profile.mindfulSeconds ?? 0,
     temporary,
     subject: profile.subject,
+    style: profile.style ?? 'Calm',
+    manual: !!profile.manual && profile.apps.length > 0,
+    blockBreaks: !!profile.blockBreaks,
     schedules: profile.schedules.filter(validWindow).map((rule) => ({
       ...rule,
       timezone: 'LOCAL',
-      name: profile.name,
+      name: profile.goal ? profile.name + ' · ' + profile.goal : profile.name,
     })),
   });
   return withSelection(

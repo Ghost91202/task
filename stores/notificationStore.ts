@@ -15,6 +15,9 @@ interface NotificationState {
   lastLoadedAt: number;
   refresh: ( userId: string, force?: boolean ) => Promise<void>;
   markAllRead: ( userId: string ) => Promise<void>;
+  setRead: ( userId: string, notificationId: string, isRead: boolean ) => Promise<void>;
+  deleteOne: ( userId: string, notificationId: string ) => Promise<void>;
+  clearAll: ( userId: string ) => Promise<void>;
   respondFollowRequest: ( userId: string, requestId: string, accept: boolean ) => Promise<void>;
   reset: () => void;
 }
@@ -106,11 +109,68 @@ export const useNotificationStore = create<NotificationState>( ( set, get ) => (
     } );
     try {
       await communityRepository.markNotificationsRead( userId );
-    } catch {
+    } catch ( err ) {
       set( {
         notifications: prev,
         unreadCount: prev.filter( ( n ) => !n.is_read ).length + reqCount,
       } );
+      throw err;
+    }
+  },
+
+  setRead: async ( userId: string, notificationId: string, isRead: boolean ) => {
+    const prev = get().notifications;
+    const reqCount = get().followRequests.length;
+    const next = prev.map( ( n ) => ( n.id === notificationId ? { ...n, is_read: isRead } : n ) );
+    set( {
+      notifications: next,
+      unreadCount: next.filter( ( n ) => !n.is_read ).length + reqCount,
+    } );
+    try {
+      await communityRepository.setNotificationRead( userId, notificationId, isRead );
+    } catch ( err ) {
+      set( {
+        notifications: prev,
+        unreadCount: prev.filter( ( n ) => !n.is_read ).length + reqCount,
+      } );
+      throw err;
+    }
+  },
+
+  deleteOne: async ( userId: string, notificationId: string ) => {
+    const prev = get().notifications;
+    const reqCount = get().followRequests.length;
+    const next = prev.filter( ( n ) => n.id !== notificationId );
+    set( {
+      notifications: next,
+      unreadCount: next.filter( ( n ) => !n.is_read ).length + reqCount,
+    } );
+    try {
+      await communityRepository.deleteNotification( userId, notificationId );
+    } catch ( err ) {
+      set( {
+        notifications: prev,
+        unreadCount: prev.filter( ( n ) => !n.is_read ).length + reqCount,
+      } );
+      throw err;
+    }
+  },
+
+  clearAll: async ( userId: string ) => {
+    const prev = get().notifications;
+    const reqCount = get().followRequests.length;
+    set( {
+      notifications: [],
+      unreadCount: reqCount,
+    } );
+    try {
+      await communityRepository.clearAllNotifications( userId );
+    } catch ( err ) {
+      set( {
+        notifications: prev,
+        unreadCount: prev.filter( ( n ) => !n.is_read ).length + reqCount,
+      } );
+      throw err;
     }
   },
 

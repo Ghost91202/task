@@ -17,6 +17,11 @@ export class StudyStorageTabConflictError extends Error {
   }
 }
 
+export function isStudyStorageTabConflictError( error: unknown ): error is StudyStorageTabConflictError {
+  return error instanceof StudyStorageTabConflictError ||
+    ( error instanceof Error && error.name === 'StudyStorageTabConflictError' );
+}
+
 export function subscribeToStudyStorageTabConflict( listener: StorageConflictListener ): () => void {
   storageConflictListeners.add( listener );
   if ( storageConflictPending ) {
@@ -113,22 +118,35 @@ export async function openPersistentWebDatabase<T>(
     releaseLock = resolve;
   } );
 
-  void locks.request( DATABASE_LOCK_NAME, { mode: 'exclusive', ifAvailable: true }, async lock => {
-    if ( !lock ) {
-      notifyStorageTabConflict();
-      rejectDatabase( new StudyStorageTabConflictError() );
-      return;
-    }
+  const useDefaultLocks = locks === getWebDatabaseLockManager();
+  let lockAttempts = 0;
 
-    try {
-      const database = await openAndInitialize();
-      releaseOnPageHide( database, close, releaseLock );
-      resolveDatabase( database );
-      await lockLifetime;
-    } catch ( cause ) {
-      rejectDatabase( cause );
-    }
-  } ).catch( rejectDatabase );
+  const tryAcquireLock = (): void => {
+    void locks.request( DATABASE_LOCK_NAME, { mode: 'exclusive', ifAvailable: true }, async lock => {
+      if ( !lock ) {
+        if ( useDefaultLocks && lockAttempts < RETRY_DELAYS_MS.length ) {
+          const delayMs = RETRY_DELAYS_MS[ lockAttempts++ ];
+          await new Promise( resolve => setTimeout( resolve, delayMs ) );
+          tryAcquireLock();
+          return;
+        }
+        notifyStorageTabConflict();
+        rejectDatabase( new StudyStorageTabConflictError() );
+        return;
+      }
+
+      try {
+        const database = await openAndInitialize();
+        releaseOnPageHide( database, close, releaseLock );
+        resolveDatabase( database );
+        await lockLifetime;
+      } catch ( cause ) {
+        rejectDatabase( cause );
+      }
+    } ).catch( rejectDatabase );
+  };
+
+  tryAcquireLock();
 
   return databasePromise;
 }

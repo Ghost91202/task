@@ -1,10 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
+import { registerHooks } from 'node:module';
+registerHooks({
+  resolve(specifier, context, next) {
+    return next(specifier === './dateUtils' ? './dateUtils.ts' : specifier, context);
+  },
+});
+const {
   buildProductivityReport,
   getLevelProgress,
   getReportStart,
-} from "../utils/productivityReports.ts";
+} = await import("../utils/productivityReports.ts");
 import { calculateElapsedSeconds } from "../utils/timeUtils.ts";
 import { buildReminderSchedule } from "../utils/reminderSchedule.ts";
 import {
@@ -12,7 +18,7 @@ import {
   isRestrictionActiveAt,
 } from "../utils/digitalWellbeing.ts";
 
-const now = new Date("2025-01-08T12:00:00.000Z");
+const now = new Date("2025-01-08T12:00:00");
 
 function session(id, start, status, seconds, subject = null, type = "focus") {
   return {
@@ -29,10 +35,10 @@ test("report start includes the current date and spans the selected number of ca
   const start = getReportStart(7, now);
   assert.deepEqual(
     [
-      start.getUTCFullYear(),
-      start.getUTCMonth(),
-      start.getUTCDate(),
-      start.getUTCHours(),
+      start.getFullYear(),
+      start.getMonth(),
+      start.getDate(),
+      start.getHours(),
     ],
     [2025, 0, 2, 0],
   );
@@ -41,19 +47,19 @@ test("report start includes the current date and spans the selected number of ca
 
 test("report aggregates only in-range completed focus sessions and excludes breaks", () => {
   const sessions = [
-    session("recent", "2025-01-08T10:00:00.000Z", "completed", 900, "math"),
-    session("edge", "2025-01-02T01:00:00.000Z", "completed", 1800, "math"),
-    session("old", "2025-01-01T10:00:00.000Z", "completed", 3600),
-    session("cancelled", "2025-01-07T10:00:00.000Z", "cancelled", 300),
+    session("recent", "2025-01-08T10:00:00", "completed", 900, "math"),
+    session("edge", "2025-01-02T01:00:00", "completed", 1800, "math"),
+    session("old", "2025-01-01T10:00:00", "completed", 3600),
+    session("cancelled", "2025-01-07T10:00:00", "cancelled", 300),
     session(
       "break",
-      "2025-01-07T11:00:00.000Z",
+      "2025-01-07T11:00:00",
       "completed",
       600,
       null,
       "break",
     ),
-    session("active", "2025-01-07T12:00:00.000Z", "active", 1200),
+    session("active", "2025-01-07T12:00:00", "active", 1200),
   ];
   const dailyStats = [
     { stat_date: "2025-01-03", total_seconds: 900, goal_achieved: true },
@@ -225,4 +231,38 @@ test("overnight restriction schedules roll across midnight and disabled rules st
     ),
     false,
   );
+});
+
+test('local midnight, empty intervals and long histories conserve focus seconds', async () => {
+  const { insightTimeline, focusDuration, historyMatches } = await import('../utils/insightTimeline.ts');
+  const end = new Date(2026, 11, 19, 4);
+  const first = new Date(2026, 11, 13);
+  const rows = [session('a',first.toISOString(),'completed',23),session('b',new Date(+first-1).toISOString(),'completed',100),session('c',new Date(2022,0,1).toISOString(),'completed',99)];
+  for(const range of [7,30,90,'all']){
+    const report=buildProductivityReport(rows,[],[],0,range,end);
+    const graph=insightTimeline(report,range,end);
+    assert.equal(graph.bars.reduce((n,b)=>n+b.seconds,0),report.focusSeconds);
+    assert.equal(graph.recent.at(-1).seconds,0);
+    if(range===7)assert.deepEqual(report.dailyFocusSeconds,[{date:'2026-12-13',seconds:23}]);
+    if(range==='all')assert.equal(report.focusSeconds,222);
+  }
+  assert.equal(focusDuration(23),'23s');
+  assert.equal(historyMatches({...rows[0],notes:'Geometry'},'General','geo','unassigned'),true);
+  assert.equal(historyMatches({...rows[0],session_type:'break'},'General','',null),false);
+});
+
+test('CSV and JSON include every session and preserve sub-minute totals', async () => {
+  const { buildReportCsv, buildReportJson } = await import('../utils/reportExport.ts');
+  const sessions = Array.from({ length: 103 }, (_, i) =>
+    session(String(i), now.toISOString(), 'completed', 13));
+  const payload = {
+    sessions, range: 7, generatedAt: now, subjects: [], interruptionCount: 0,
+    report: buildProductivityReport(sessions, [], [], 0, 7, now),
+    focusInsights: {}, productivityScore: null,
+  };
+  const json = JSON.parse(buildReportJson(payload));
+  assert.equal(json.recentSessions.length, sessions.length);
+  assert.equal(json.recentSessions.at(-1).durationSeconds, 13);
+  assert.equal(json.summary.focusSeconds, 1339);
+  assert.equal(buildReportCsv(payload).split(now.toISOString()).length - 2, sessions.length);
 });

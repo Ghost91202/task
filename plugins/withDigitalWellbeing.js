@@ -285,6 +285,7 @@ function withDigitalWellbeing(config) {
           '        android:textSize="12sp"\n' +
           '        android:maxLines="2"\n' +
           '        android:ellipsize="end" />\n' +
+          '    <ProgressBar android:id="@+id/widget_progress" style="?android:attr/progressBarStyleHorizontal" android:layout_width="match_parent" android:layout_height="8dp" android:visibility="gone" android:progressTint="#59B997" />\n' +
           "</LinearLayout>\n",
       );
 

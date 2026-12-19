@@ -36,16 +36,21 @@ export default function JournalScreen() {
         >
           <Ionicons name="chevron-back" size={22} color={colors.text} />
         </TouchableOpacity>
-        <Text style={[styles.headerTitle, { color: colors.text }]} numberOfLines={1}>
-          Journal
-        </Text>
+        <View style={{ flex: 1, marginLeft: Spacing.xs }}>
+          <Text style={[styles.headerTitle, { color: colors.text, marginLeft: 0 }]} numberOfLines={1}>
+            Journal
+          </Text>
+          <Text style={{ color: colors.textSecondary, fontSize: Typography.fontSize.xs }} numberOfLines={1}>
+            Calm reflections &amp; study notes
+          </Text>
+        </View>
         <TouchableOpacity
           onPress={() => router.push('/journal/editor' as never)}
-          style={styles.iconBtn}
+          style={[styles.iconBtn, { backgroundColor: colors.accentLight, borderRadius: 22 }]}
           accessibilityRole="button"
           accessibilityLabel="Write note"
         >
-          <Ionicons name="add" size={24} color={colors.text} />
+          <Ionicons name="add" size={22} color={colors.accent} />
         </TouchableOpacity>
       </View>
 

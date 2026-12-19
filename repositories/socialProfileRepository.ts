@@ -199,6 +199,23 @@ export const socialProfileRepository = {
     if ( profileError && /column/i.test( profileError.message ) ) {
       ( { error: profileError } = await supabase.from( 'profiles' ).update( basePatch ).eq( 'id', userId ) );
     }
+    if ( profileError && /permission denied/i.test( profileError.message ) ) {
+      // Retry with only columns historically granted before 20261219000100_fix_profiles_update_grants.sql
+      const safePatch: Record<string, unknown> = {
+        bio: data.bio,
+        interests: data.interests,
+        education: data.education,
+        city: data.city,
+        country: data.country,
+        cover_url: data.cover_url,
+        is_private: data.is_private,
+        is_discoverable: data.is_discoverable,
+        study_buddy_opt_in: data.study_buddy_opt_in,
+        leaderboard_opt_in: data.leaderboard_opt_in,
+        location_opt_in: data.location_opt_in,
+      };
+      ( { error: profileError } = await supabase.from( 'profiles' ).update( safePatch ).eq( 'id', userId ) );
+    }
     if ( profileError ) throw new Error( profileError.message );
 
     const { error: visError } = await supabase

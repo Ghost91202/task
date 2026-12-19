@@ -28,6 +28,17 @@ import {
   type StoredReminderRecord,
 } from '../utils/reminderEngine';
 import { formatLocaleTime } from '../utils/i18n';
+import {
+  DEFAULT_SOUND_PREFERENCES,
+  getTonesForCategory,
+  loadCategorySoundPreferences,
+  previewBundledTone,
+  saveCategorySoundPreferences,
+  stopTonePreview,
+  type CategorySoundPreferences,
+  type SoundCategory,
+  type SoundToneId,
+} from '../utils/soundCatalog';
 import { BorderRadius, Spacing, TouchTarget } from '../theme/spacing';
 import { Typography } from '../theme/typography';
 
@@ -62,21 +73,60 @@ export default function NotificationsSettingsScreen() {
   const [ quietStartDraft, setQuietStartDraft ] = useState( quietHoursStart );
   const [ quietEndDraft, setQuietEndDraft ] = useState( quietHoursEnd );
   const [ dailyTimeDraft, setDailyTimeDraft ] = useState( dailyReminderTime );
+  const [ soundPrefs, setSoundPrefs ] = useState<CategorySoundPreferences>( DEFAULT_SOUND_PREFERENCES );
 
   const loadState = useCallback( async () => {
-    const [ list, status ] = await Promise.all( [
+    const [ list, status, loadedSounds ] = await Promise.all( [
       listUserReminders( userId ),
       getNotificationSystemStatus(),
+      loadCategorySoundPreferences( userId ),
     ] );
     setReminders( list );
     setSysStatus( status );
+    setSoundPrefs( loadedSounds );
   }, [ userId ] );
 
   useFocusEffect(
     useCallback( () => {
       void loadState();
+      return () => {
+        stopTonePreview();
+      };
     }, [ loadState ] )
   );
+
+  const selectTone = async ( category: SoundCategory, toneId: SoundToneId ) => {
+    const fieldMap: Record<SoundCategory, keyof Omit<CategorySoundPreferences, 'silentMode'>> = {
+      notification: 'notificationTone',
+      reminder: 'reminderTone',
+      alarm: 'alarmTone',
+      focus: 'focusTone',
+    };
+    const next: CategorySoundPreferences = {
+      ...soundPrefs,
+      [ fieldMap[ category ] ]: toneId,
+    };
+    setSoundPrefs( next );
+    await saveCategorySoundPreferences( userId, next );
+    if ( toneId === 'silent' ) {
+      stopTonePreview();
+    } else {
+      void previewBundledTone( toneId );
+    }
+    if ( category === 'alarm' && toneId === 'silent' ) {
+      void updateNotificationSettings( { defaultAlarmSound: 'silent' }, userId );
+    } else if ( category === 'alarm' ) {
+      void updateNotificationSettings( { defaultAlarmSound: 'standard' }, userId );
+    }
+  };
+
+  const restoreDefaultTones = async () => {
+    stopTonePreview();
+    setSoundPrefs( DEFAULT_SOUND_PREFERENCES );
+    await saveCategorySoundPreferences( userId, DEFAULT_SOUND_PREFERENCES );
+    await updateNotificationSettings( { defaultAlarmSound: 'standard', alarmVibrationEnabled: true }, userId );
+    useToastStore.getState().show( 'Default tones restored.', 'success' );
+  };
 
   const toggleCategory = async ( key: keyof typeof notificationCategories, val: boolean ) => {
     await updateNotificationSettings(
@@ -277,7 +327,7 @@ export default function NotificationsSettingsScreen() {
           ) )}
         </View>
 
-        <Text style={[ styles.sectionLabel, { color: colors.textSecondary } ]}>DEFAULT SNOOZE & ALARM SOUND</Text>
+        <Text style={[ styles.sectionLabel, { color: colors.textSecondary } ]}>DEFAULT SNOOZE & BUNDLED SOUNDS</Text>
         <View style={styles.chipRow}>
           {[ 5, 10, 15, 30 ].map( ( m ) => (
             <Chip
@@ -288,16 +338,52 @@ export default function NotificationsSettingsScreen() {
             />
           ) )}
         </View>
-        <View style={styles.chipRow}>
-          {( [ 'gentle', 'standard', 'strong', 'silent' ] as const ).map( ( snd ) => (
-            <Chip
-              key={snd}
-              label={snd[ 0 ].toUpperCase() + snd.slice( 1 )}
-              selected={defaultAlarmSound === snd}
-              onPress={() => void updateNotificationSettings( { defaultAlarmSound: snd }, userId )}
-            />
+        <Card variant="outlined" style={styles.sectionCard}>
+          <View style={styles.sectionHeaderRow}>
+            <Text style={[ styles.cardTitle, { color: colors.text } ]}>Bundled Notification & Alarm Tones</Text>
+            <TouchableOpacity onPress={() => void restoreDefaultTones()} accessibilityRole="button">
+              <Text style={{ color: colors.accent, fontSize: Typography.fontSize.xs, fontWeight: '700' }}>
+                Restore defaults
+              </Text>
+            </TouchableOpacity>
+          </View>
+          <SettingsRow
+            title="Silent Notifications"
+            subtitle="Mute all reminder & notification sounds locally"
+            value={soundPrefs.silentMode}
+            onValueChange={( val ) => {
+              const next = { ...soundPrefs, silentMode: val };
+              setSoundPrefs( next );
+              void saveCategorySoundPreferences( userId, next );
+              if ( val ) stopTonePreview();
+            }}
+          />
+          {( [
+            [ 'notification', 'Notification Tones', soundPrefs.notificationTone ],
+            [ 'reminder', 'Reminder Tones', soundPrefs.reminderTone ],
+            [ 'alarm', 'Alarm Tones', soundPrefs.alarmTone ],
+            [ 'focus', 'Focus Session Tones', soundPrefs.focusTone ],
+          ] as [ SoundCategory, string, SoundToneId ][] ).map( ( [ cat, heading, selectedTone ] ) => (
+            <View key={cat} style={{ gap: 6, marginTop: 4 }}>
+              <Text style={[ styles.sectionLabel, { color: colors.textSecondary } ]}>{heading.toUpperCase()}</Text>
+              <View style={styles.chipRow}>
+                {getTonesForCategory( cat ).map( ( tone ) => (
+                  <Chip
+                    key={tone.id}
+                    label={tone.label}
+                    selected={!soundPrefs.silentMode && ( selectedTone === tone.id || ( cat === 'alarm' && defaultAlarmSound !== 'silent' && selectedTone === tone.id ) )}
+                    onPress={() => void selectTone( cat, tone.id )}
+                  />
+                ) )}
+                <Chip
+                  label="Silent"
+                  selected={selectedTone === 'silent'}
+                  onPress={() => void selectTone( cat, 'silent' )}
+                />
+              </View>
+            </View>
           ) )}
-        </View>
+        </Card>
 
         <Text style={[ styles.sectionLabel, { color: colors.textSecondary } ]}>QUIET HOURS & DAILY DIGEST TIME</Text>
         <Card variant="outlined" style={styles.sectionCard}>

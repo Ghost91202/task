@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  FlatList,
+  FlatList, Linking, Alert,
   KeyboardAvoidingView,
   Platform,
   StyleSheet,
@@ -343,7 +343,7 @@ export default function RoomChatScreen() {
           ListEmptyComponent={
             <View style={styles.emptyWrap}>
               <Text style={[ styles.subtitle, { color: colors.textSecondary } ]}>
-                No room messages yet. Share a quick greeting or session goal!
+                No room messages yet. Share a goal or send a Google Meet or Jitsi link on its own to invite members.
               </Text>
             </View>
           }
@@ -401,7 +401,13 @@ export default function RoomChatScreen() {
                       isSelf={isMine}
                     />
                   ) : (
-                    <Text style={[ styles.msgText, { color: colors.text } ]}>{item.content}</Text>
+                    /^https:\/\/(meet\.google\.com\/[a-z]{3}-[a-z]{4}-[a-z]{3}|meet\.jit\.si\/[a-zA-Z0-9_-]{6,100})$/.test(item.content) ? (
+                      <TouchableOpacity accessibilityRole="link" onPress={() => Alert.alert('Open external study call?',
+                        item.content + '\nChoose audio or video in the meeting app. Leave the call there when finished.',
+                        [{text:'Cancel'}, {text:'Open meeting', onPress: () => void Linking.openURL(item.content).catch(() => Alert.alert('Could not open meeting'))}])}>
+                        <Text style={{color:colors.accent}}>Join audio or video · {item.content}</Text>
+                      </TouchableOpacity>
+                    ) : <Text style={[ styles.msgText, { color: colors.text } ]}>{item.content}</Text>
                   )}
 
                   <View style={styles.msgActionsRow}>
