@@ -448,7 +448,7 @@ class DigitalWellbeingModule : Module() {
       val pm = context.packageManager
       val roles = ProtectedApplicationPolicy.roles(context)
       val prefs = Shield.prefs(context)
-      val activeTargets = if (BuildConfig.ADVANCED_SHIELD && prefs.getBoolean("shield_opt_in", false)) {
+      val activeTargets = if (!BuildConfig.ADVANCED_SHIELD) SmartShieldService.verified else if (prefs.getBoolean("shield_opt_in", false)) {
         runCatching {
           JSONObject(prefs.getString("shield_targets", "{}") ?: "{}").keys().asSequence().toSet()
         }.getOrDefault(emptySet())

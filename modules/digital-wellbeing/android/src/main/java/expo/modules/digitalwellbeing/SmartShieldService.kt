@@ -33,16 +33,20 @@ class SmartShieldService : Service(), SharedPreferences.OnSharedPreferenceChange
   private lateinit var worker: Handler
   private val windows by lazy { getSystemService(WINDOW_SERVICE) as WindowManager }
   private val usage by lazy { getSystemService(USAGE_STATS_SERVICE) as UsageStatsManager }
-  private var panel: LinearLayout? = null
+  private var panel: View? = null
   private var current = ""
   private var label = ""
   private var expires = 0L
   private val clear = Runnable { hide() }
-  private val tick = Runnable {
-    val delay = runCatching { evaluate() }.getOrElse { main.post(clear); 2000L }
-    if (running) worker.postDelayed(tickAgain(), delay)
+  @Volatile private var generation = 0L
+  private val tick = object : Runnable {
+    override fun run() {
+      val epoch = generation
+      val delay = runCatching { evaluate(epoch) }.getOrElse { main.post(clear); 2000L }
+      if (running && epoch == generation) worker.postDelayed(this, delay)
+    }
   }
-  private fun tickAgain(): Runnable = tick
+
   private val screen = object : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
       hide()
@@ -89,6 +93,7 @@ class SmartShieldService : Service(), SharedPreferences.OnSharedPreferenceChange
     prefs.getBoolean("smart_enabled", false) && !prefs.getString("shield_owner", "").isNullOrBlank()
 
   private fun wake() {
+    generation++
     worker.removeCallbacks(tick)
     worker.post(tick)
   }
@@ -100,6 +105,7 @@ class SmartShieldService : Service(), SharedPreferences.OnSharedPreferenceChange
   }
 
   override fun onDestroy() {
+    generation++
     running = false
     verified = emptySet()
     prefs.unregisterOnSharedPreferenceChangeListener(this)
@@ -123,7 +129,7 @@ class SmartShieldService : Service(), SharedPreferences.OnSharedPreferenceChange
   private var usageName = ""
   private var used = 0L
 
-  private fun evaluate(): Long {
+  private fun evaluate(epoch: Long): Long {
     val now = System.currentTimeMillis()
     val ops = getSystemService(APP_OPS_SERVICE) as AppOpsManager
     val notifications = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
@@ -165,7 +171,7 @@ class SmartShieldService : Service(), SharedPreferences.OnSharedPreferenceChange
     // Do not retain a package after an ambiguous transition or a gap in observation.
     if (now - cursor !in 0..3000) {
       foreground = null
-      cursor = now - 3000
+      cursor = now - 60_000
     }
     val events = usage.queryEvents(cursor, now) ?: error("Usage unavailable")
     cursor = now
@@ -223,7 +229,7 @@ class SmartShieldService : Service(), SharedPreferences.OnSharedPreferenceChange
     }
     val checkedAt = SystemClock.elapsedRealtime()
     main.post {
-      if (!running || !enabled() || !unlocked() || !Settings.canDrawOverlays(this) ||
+      if (generation != epoch || !running || !enabled() || !unlocked() || !Settings.canDrawOverlays(this) ||
         prefs.getString("shield_targets", "") != raw || prefs.getLong("shield_break", 0) > System.currentTimeMillis() ||
         SystemClock.elapsedRealtime() - checkedAt > 500) hide()
       else runCatching { show(name, block, wait) }.onFailure { hide() }
@@ -274,7 +280,8 @@ class SmartShieldService : Service(), SharedPreferences.OnSharedPreferenceChange
     text(if (style == "Playful") "🌱  Taskling · Take a breath" else "7ask  /  Smart Shield", 16f)
     text(rule.ruleLabel, 26f)
     text(rule.reason, 18f)
-    if (rule.remainingMillis > 0) text("About ${(rule.remainingMillis + 59999) / 60000} min left", 15f)
+    val end = SystemClock.elapsedRealtime() + rule.remainingMillis
+    val remaining = if (rule.remainingMillis > 0) text("", 15f) else null
     button("Return home") {
       hide()
       runCatching { startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
@@ -291,18 +298,24 @@ class SmartShieldService : Service(), SharedPreferences.OnSharedPreferenceChange
     val params = WindowManager.LayoutParams(WindowManager.LayoutParams.MATCH_PARENT,
       WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
       WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.OPAQUE)
-    windows.addView(view, params)
-    panel = view
+    val scroll = ScrollView(this).apply {
+      isFillViewport = true
+      addView(view)
+    }
+    windows.addView(scroll, params)
+    panel = scroll
     current = name
     label = rule.ruleLabel
     main.postDelayed(clear, 1100)
     expires = SystemClock.elapsedRealtime() + delay * 1000L
     fun update() {
-      if (panel !== view) return
+      if (panel !== scroll) return
       val left = (expires - SystemClock.elapsedRealtime() + 999) / 1000
       proceed.isEnabled = left <= 0
       proceed.text = if (left > 0) "Breathe · ${left}s" else title
-      if (left > 0) main.postDelayed({ update() }, 1000)
+      val seconds = ((end - SystemClock.elapsedRealtime()) / 1000).coerceAtLeast(0)
+      remaining?.text = "%d:%02d remaining".format(seconds / 60, seconds % 60)
+      if (left > 0 || remaining != null) main.postDelayed({ update() }, 1000)
     }
     update()
     val now = System.currentTimeMillis()
