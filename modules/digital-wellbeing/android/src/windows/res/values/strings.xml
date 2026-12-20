@@ -1,0 +1,3 @@
+<resources>
+  <string name="window_shield_description">Optional. Android grants window access. 7ask matches selected app events to window IDs and sizes to cover restricted panes locally. No text, images or gestures. Some banks may require this service off.</string>
+</resources>

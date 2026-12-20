@@ -6,10 +6,12 @@ import * as Haptics from 'expo-haptics';
 import { AppText as Text } from '../ui/AppText';
 import { Chip } from '../ui/Chip';
 import { Button } from '../ui/Button';
+import { BottomSheet } from '../ui/BottomSheet';
 import { Card } from '../ui/Card';
-import { FlowCard } from '../ui/FlowCard';
 import { ProgressBar } from '../ui/ProgressBar';
+import { ProgressRing } from '../ui/ProgressRing';
 import { UnderlineTabs, type UnderlineTabOption } from '../ui/UnderlineTabs';
+import { FortressInsights } from './FortressInsights';
 import { AppIcon } from './AppIcon';
 import { PermissionCard } from './PermissionCard';
 import { ShieldSetup } from './ShieldSetup';
@@ -33,7 +35,6 @@ import {
 } from '../../repositories/shieldProfiles';
 import {
   countdownDuration,
-  countdownPresets,
   defaultProfiles,
   icons,
   palette,
@@ -94,13 +95,14 @@ function buildActiveDetoxState(minutes: number): ActiveDetoxState {
   };
 }
 
-type ShieldTab = 'Overview' | 'Applications' | 'Profiles' | 'Schedules';
+type ShieldTab = 'Overview' | 'Applications' | 'Profiles' | 'Schedules' | 'Insights';
 
 const tabOptions: UnderlineTabOption<ShieldTab>[] = [
   { id: 'Overview', label: 'Overview' },
   { id: 'Applications', label: 'Apps' },
-  { id: 'Profiles', label: 'Profiles' },
-  { id: 'Schedules', label: 'Schedules' },
+  { id: 'Profiles', label: 'Modes' },
+  { id: 'Schedules', label: 'Schedule' },
+  { id: 'Insights', label: 'Insights' },
 ];
 
 const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -134,10 +136,12 @@ export function WellbeingCenterPanel({ userId }: { userId: string }) {
   const [completed, setCompleted] = useState(0);
   const [permHistory, setPermHistory] = useState<WellbeingPermissionHistory>(emptyHistory);
   const [showPermissions, setShowPermissions] = useState(false);
+  const [settingsSheetOpen, setSettingsSheetOpen] = useState(false);
   const [now, setNow] = useState(Date.now);
   const saving = useRef(false);
   const changingCountdown = useRef(false);
   const [goal, setGoal] = useState('');
+  const [customAccess,setCustomAccess] = useState('');
   const [quickMinutes, setQuickMinutes] = useState('15');
   const refreshId = useRef(0);
   const lastWrittenUsage = useRef<Map<string, string>>(new Map());
@@ -353,6 +357,8 @@ export function WellbeingCenterPanel({ userId }: { userId: string }) {
   const countdownActive = ready && (health?.detoxUntil ?? 0) > now;
   const quickActive = ready && Object.values(health?.quickUntil ?? {}).some(end => end > now);
   const scheduled = ready && profile.schedules.some(item => isRestrictionActiveAt(item, new Date(now)));
+  const locked = smart && (profile.level ?? 2) >= 3 &&
+    (scheduled || countdownActive || quickActive || running);
   const manuallyBlocking = ready && !!health?.manualBlock;
   const statusColor = ready ? colors.accent : paused ? colors.warning : colors.textSecondary;
   const permInput = {
@@ -381,6 +387,10 @@ export function WellbeingCenterPanel({ userId }: { userId: string }) {
   };
 
   async function commit(next: ShieldState) {
+    if (locked) {
+      setError('This commitment is active. Request time from the blocked app or use Emergency exit.');
+      throw new Error('Active commitment');
+    }
     if (saving.current) throw new Error('Save in progress');
     saving.current = true;
     setError('');
@@ -477,72 +487,63 @@ export function WellbeingCenterPanel({ userId }: { userId: string }) {
 
   return (
     <View style={styles.stack}>
-      <FlowCard variant="contour" animated accentColor={profile.color} style={styles.heroCard}>
-        <View style={styles.heroTopRow}>
-          <View style={styles.heroTitleCol}>
-            <Text style={caption}>
-              {profile.icon} {profile.name}
-            </Text>
-            <Text style={[styles.heroStatus, { color: colors.text }]}>{manuallyBlocking ? 'Manual blocking' : countdownActive ? 'Countdown active' : quickActive ? 'Quick Block active' : scheduled ? 'Schedule active' : status}</Text>
+      <View
+        style={{
+          backgroundColor: colors.surface,
+          borderRadius: BorderRadius['2xl'],
+          padding: Spacing.lg,
+          alignItems: 'center',
+          gap: Spacing.sm,
+        }}
+      >
+        <ProgressRing
+          size={76}
+          strokeWidth={5}
+          progress={manuallyBlocking || countdownActive || quickActive || scheduled || running ? 1 : ready ? 0.65 : 0.15}
+          color={statusColor}
+          backgroundColor={colors.surfaceSecondary}
+        >
+          <View
+            style={{
+              width: 54,
+              height: 54,
+              borderRadius: 27,
+              backgroundColor: manuallyBlocking || countdownActive || quickActive || scheduled || running
+                ? colors.accentLight
+                : colors.surfaceSecondary,
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <Ionicons
+              name={manuallyBlocking || countdownActive || quickActive || scheduled || running ? 'shield-checkmark' : 'shield-outline'}
+              size={26}
+              color={statusColor}
+            />
           </View>
-          <View style={[styles.statusPill, { backgroundColor: colors.surfaceSecondary, borderColor: statusColor }]}>
-            <View style={[styles.statusDot, { backgroundColor: statusColor }]} />
-            <Text style={[styles.statusPillText, { color: statusColor }]}>
-              {manuallyBlocking || countdownActive || quickActive || scheduled ? 'Blocking' : running ? 'Studying' : paused ? 'Paused' : ready ? 'Ready' : 'Off'}
-            </Text>
-          </View>
-        </View>
-
-        <Text style={body}>
+        </ProgressRing>
+        <Text style={{ fontSize: 12, fontWeight: '600', color: colors.textSecondary, letterSpacing: 0.3 }}>
+          {profile.name} · {health?.mixedWindow ? 'Limited' : manuallyBlocking || countdownActive || quickActive || scheduled ? 'Blocking' : running ? 'Studying' : paused ? 'Paused' : ready ? 'Ready' : 'Off'}
+        </Text>
+        <Text style={{ fontSize: 24, fontWeight: '800', color: colors.text, textAlign: 'center', letterSpacing: -0.4 }}>
+          {manuallyBlocking ? 'Manual blocking' : countdownActive ? 'Countdown active' : quickActive ? 'Quick Block active' : scheduled ? 'Schedule active' : status}
+        </Text>
+        <Text style={[body, { textAlign: 'center' }]}>
           {profile.apps.length} selected · {health?.filterCount ?? 0} verified by Android
           {running ? ' · Study rule active.' : ready && strict
             ? ' · Starts with a matching focus session.' : ' · Study blocking is inactive.'}
         </Text>
 
-        {health?.smartAvailable && (
-          <View style={styles.stack}>
-            <Text style={sectionTitle}>Smart Shield · {smart ? paused ? 'Paused' : 'Running' : 'Off'}</Text>
-            <Text style={caption}>
-              Usage access checks which app is open. Appear on top shows a focus screen over selected apps.
-              Your activity stays on this device. Stop anytime from the notification. Keep Play Protect on.
-            </Text>
-            <Text style={caption}>
-              Split screen, pop-up windows and picture-in-picture can leave apps visible. For the most reliable blocking, use one app full screen.
-            </Text>
-            {!health.usageAccessEnabled && <Button title="Allow usage access" onPress={openUsageAccessSettings} />}
-            {!health.overlayAllowed && <Button title="Allow 7ask to appear on top" onPress={openOverlaySettings} />}
-            {!health.notificationEnabled && <Button title="Enable the stop notification" onPress={openNotificationSettings} />}
-            {!smart && !profile.apps.length && <Button title="Select apps" onPress={() => setTab('Applications')} />}
-            <Button title={smart ? 'Stop Smart Shield' : 'Start Smart Shield'}
-              disabled={!smart && (!idle || !profile.apps.length || !health.usageAccessEnabled || !health.overlayAllowed || !health.notificationEnabled)}
-              onPress={() => void toggleSmart(!smart)} />
-            {health.smartEnabled && !smart && <Button title="Cancel protection" onPress={() => void toggleSmart(false)} />}
-            <Text style={caption}>Stopping keeps your rules. If a payment app objects to overlays, stop Shield and revoke Appear on top in Android settings.</Text>
-          </View>
-        )}
-        {health && !health.smartAvailable && !health.advancedAvailable && (
-          <Text style={caption}>This build supports voluntary timers only. App blocking needs the shield-internal Android build.</Text>
-        )}
-        {available && !ready && profile.apps.length > 0 && (
-          <Button title="Reapply selected apps" onPress={() => {
-            void applyProfile(userId, profile).then(() => refresh())
-              .catch(() => setError('Check your selected apps and try again.'));
-          }} />
-        )}
-        {needsShieldConsent(health) && profile.apps.length > 0 && (
-          <Button
-            title="Review Accessibility consent"
-            onPress={() => setSetup('consent')}
-          />
-        )}
-        {(advanced || smart) && !paused && (
+        {!locked && (advanced || smart) && !paused && (
           <Button
             size="sm"
+            variant="secondary"
             title="Pause Distraction Shield"
             onPress={() => {
               emergencyExitFocus();
               void refresh();
             }}
+            style={{ marginTop: 4 }}
           />
         )}
         {(advanced || smart) && paused && (
@@ -553,34 +554,131 @@ export function WellbeingCenterPanel({ userId }: { userId: string }) {
               pauseShield(0);
               void refresh();
             }}
+            style={{ marginTop: 4 }}
           />
         )}
-        {(advanced || health?.accessibilityEnabled) && (
-          <View style={[styles.compatBox, { borderColor: colors.borderSubtle, backgroundColor: colors.surfaceSecondary }]}>
-            <Text style={caption}>
-              Pausing rules may not resolve banking or UPI app conflicts while Accessibility remains on.
-              Turn off 7ask Distraction Shield in Android Settings → Accessibility → Installed apps.
+      </View>
+
+      {/* Soft 3-column Elysium stat row (real state only) */}
+      <View style={{ flexDirection: 'row', gap: Spacing.sm }}>
+        {[
+          {
+            label: 'Screen time',
+            value: screen !== null ? `${Math.round(screen / 60000)}m` : 'Unavailable',
+            color: colors.text,
+          },
+          { label: 'Selected apps', value: String(profile.apps.length), color: colors.accent },
+          {
+            label: 'Shield state',
+            value: !native
+              ? 'Timers only'
+              : smart
+                ? paused ? 'Paused' : 'Active'
+                : ready ? 'Ready' : 'Setup',
+            color: !native ? colors.textSecondary : statusColor,
+          },
+        ].map((stat) => (
+          <View
+            key={stat.label}
+            style={{
+              flex: 1,
+              backgroundColor: colors.surface,
+              borderRadius: BorderRadius.xl,
+              paddingVertical: 14,
+              paddingHorizontal: 10,
+              alignItems: 'center',
+              gap: 2,
+            }}
+          >
+            <Text style={{ fontSize: 16, fontWeight: '800', color: stat.color }} tabularNums numberOfLines={1}>
+              {stat.value}
             </Text>
-            <View style={styles.actionRow}>
-              <Button
-                size="sm"
-                title="Turn Off Advanced Protection"
-                variant="outline"
-                onPress={() => {
-                  setAccessibilityConsent(false);
-                  void refresh();
-                }}
-              />
-              <Button
-                size="sm"
-                title="Accessibility settings"
-                variant="ghost"
-                onPress={openAccessibilitySettings}
-              />
-            </View>
+            <Text style={{ fontSize: 11, color: colors.textSecondary }} numberOfLines={1}>
+              {stat.label}
+            </Text>
           </View>
-        )}
-      </FlowCard>
+        ))}
+      </View>
+
+      {(health?.smartAvailable || (health && !health.smartAvailable && !health.advancedAvailable) || (available && !ready && profile.apps.length > 0) || (needsShieldConsent(health) && profile.apps.length > 0) || advanced || health?.accessibilityEnabled) && (
+        <View style={{ backgroundColor: colors.surface, borderRadius: BorderRadius.xl, padding: Spacing.base, gap: Spacing.sm }}>
+          {health?.smartAvailable && (
+            <View style={styles.stack}>
+              <Text style={sectionTitle}>Smart Shield · {smart ? paused ? 'Paused' : 'Running' : 'Off'}</Text>
+              <Text style={caption}>
+                Usage access checks which app is open. Appear on top shows a focus screen over selected apps.
+                Your activity stays on this device. Stop anytime from the notification. Keep Play Protect on.
+              </Text>
+              <Text style={caption}>
+                Mixed split screen and pop-ups can bypass blocking. Close floating video and use one app full screen.
+              </Text>
+              {health.mixedWindow && <Text style={[body,{color:colors.warning}]}>Multiple apps detected. Protection is limited to avoid covering allowed apps.</Text>}
+              {locked && <Text style={body}>Commitment active · Open a restricted app to request temporary access. Your schedule stays in place.</Text>}
+              {!health.usageAccessEnabled && <Button title="Allow usage access" onPress={openUsageAccessSettings} />}
+              {!health.overlayAllowed && <Button title="Allow 7ask to appear on top" onPress={openOverlaySettings} />}
+              {!health.notificationEnabled && <Button title="Enable the stop notification" onPress={openNotificationSettings} />}
+              {!smart && !profile.apps.length && <Button title="Select apps" onPress={() => setTab('Applications')} />}
+              <Button title={smart ? locked ? 'Emergency exit · Stop Shield' : 'Stop Smart Shield' : 'Start Smart Shield'}
+                disabled={!smart && (!idle || !profile.apps.length || !health.usageAccessEnabled || !health.overlayAllowed || !health.notificationEnabled)}
+                onPress={() => void toggleSmart(!smart)} />
+              {health.smartEnabled && !smart && <Button title="Cancel protection" onPress={() => void toggleSmart(false)} />}
+              <Text style={caption}>Stopping keeps your rules. If a payment app objects to overlays, stop Shield and revoke Appear on top in Android settings.</Text>
+            </View>
+          )}
+          {health && !health.smartAvailable && !health.advancedAvailable && (
+            <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: Spacing.sm }}>
+              <View style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: colors.surfaceSecondary, alignItems: 'center', justifyContent: 'center' }}>
+                <Ionicons name="information-circle-outline" size={18} color={colors.textSecondary} />
+              </View>
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text style={{ fontSize: 13.5, fontWeight: '700', color: colors.text }}>
+                  Voluntary Focus Timers Active
+                </Text>
+                <Text style={caption}>
+                  Native Android app blocking requires the shield-internal Android build. Focus sessions, schedules, and insights remain active on this device.
+                </Text>
+              </View>
+            </View>
+          )}
+          {available && !ready && profile.apps.length > 0 && (
+            <Button title="Reapply selected apps" onPress={() => {
+              void applyProfile(userId, profile).then(() => refresh())
+                .catch(() => setError('Check your selected apps and try again.'));
+            }} />
+          )}
+          {needsShieldConsent(health) && profile.apps.length > 0 && (
+            <Button
+              title="Review Accessibility consent"
+              onPress={() => setSetup('consent')}
+            />
+          )}
+          {(advanced || health?.accessibilityEnabled) && (
+            <View style={[styles.compatBox, { borderColor: colors.borderSubtle, backgroundColor: colors.surfaceSecondary }]}>
+              <Text style={caption}>
+                Pausing rules may not resolve banking or UPI app conflicts while Accessibility remains on.
+                Turn off 7ask Distraction Shield in Android Settings → Accessibility → Installed apps.
+              </Text>
+              <View style={styles.actionRow}>
+                <Button
+                  size="sm"
+                  title="Turn Off Advanced Protection"
+                  variant="outline"
+                  onPress={() => {
+                    setAccessibilityConsent(false);
+                    void refresh();
+                  }}
+                />
+                <Button
+                  size="sm"
+                  title="Accessibility settings"
+                  variant="ghost"
+                  onPress={openAccessibilitySettings}
+                />
+              </View>
+            </View>
+          )}
+        </View>
+      )}
 
       <UnderlineTabs
         options={tabOptions}
@@ -598,10 +696,11 @@ export function WellbeingCenterPanel({ userId }: { userId: string }) {
         </View>
       )}
 
+      {tab === 'Insights' && <FortressInsights key={userId} owner={userId} />}
       {tab === 'Overview' && health?.smartAvailable && (
         <Card variant="outlined" style={styles.listCard}>
           <Text style={sectionTitle}>Before opening · {profile.name}</Text>
-          <Text style={body}>Pause before every selected app, even outside a study session. Continuing grants five minutes.</Text>
+          <Text style={body}>Pause before every selected app, even outside a study session. Access uses your remaining time passes.</Text>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
             {[0, 5, 10, 15, 30, 60].map(seconds => (
               <Chip key={seconds} label={seconds ? seconds + 's' : 'Off'}
@@ -626,61 +725,165 @@ export function WellbeingCenterPanel({ userId }: { userId: string }) {
             </View>
           ))}
           <Text style={caption}>Estimates use Android activity events. Switching screens inside an app can affect the count.</Text>
-          <Text style={sectionTitle}>Break delay</Text>
-          <Text style={body}>During a block, wait before taking a one-minute break. Emergency exit stays available.</Text>
+          <Text style={sectionTitle}>Commitment</Text>
+          <Text style={body}>Choose a wait before access. Strict and Fortress lock profile edits during active commitments. Emergency exit stays available.</Text>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-            {['Gentle · 0s', 'Balanced · 5s', 'Strict · 15s', 'Fortress · 60s'].map((label, i) => (
+            {['Flexible · 0s', 'Balanced · 5s', 'Strict · 15s', 'Fortress · 60s'].map((label, i) => (
               <Chip key={label} label={label} selected={(profile.level ?? 2) === i + 1}
                 onPress={() => idle && edit({ level: i + 1 })} />
             ))}
           </View>
         </Card>
+        )}
+      {tab === 'Overview' && health?.smartAvailable && health.allowance && (
+        <Card variant="outlined" style={styles.listCard}>
+          <Text style={sectionTitle}>Time passes</Text>
+          <Text style={body}>{health.allowance.requests} of {profile.accessRequests ?? 3} used · {Math.max(0,(profile.accessDaily ?? 900)-health.allowance.seconds)}s left today</Text>
+          <Text style={caption}>Charged when granted, even if you leave early. All groups share today’s usage. Resets at local midnight. Changing groups changes the cap.</Text>
+          {health.allowance.next > now && <Text style={caption}>Next request after {new Date(health.allowance.next).toLocaleTimeString()}</Text>}
+          {([
+            ['accessMax','Maximum per pass (seconds)',[30,60,120,300,600,900,1800],300],
+            ['accessDaily','Daily budget (minutes)',[1,5,10,15,30,60],900],
+            ['accessRequests','Requests per day',[1,2,3,5,10],3],
+            ['accessCooldown','Cooldown after a pass (minutes)',[0,5,15,30,60],1800],
+          ] as const).map(([key,label,values,fallback])=><View key={key} style={styles.stackTight}>
+            <Text style={body}>{label}</Text>
+            <View style={styles.chipRow}>{values.map(value=>{
+              const n = key==='accessDaily'||key==='accessCooldown' ? value*60 : value;
+              return <Chip key={value} disabled={locked} label={String(value)} selected={(profile[key]??fallback)===n} onPress={()=>edit({[key]:n})}/>;
+            })}</View>
+          </View>)}
+          <TextInput style={field} editable={!locked} keyboardType="numeric" maxLength={4} placeholderTextColor={colors.textSecondary}
+            placeholder={'Custom maximum · '+(profile.accessMax??300)+' seconds'} accessibilityLabel="Custom pass maximum in seconds"
+            value={customAccess} onChangeText={setCustomAccess}/>
+          {!!customAccess && <Button title="Save maximum" size="sm" disabled={locked || !/^\d+$/.test(customAccess) || +customAccess<30 || +customAccess>1800}
+            onPress={()=>{edit({accessMax:+customAccess});setCustomAccess('');}}/>}
+          <View style={styles.switchRow}><Text style={body}>Allow the whole group</Text>
+            <Switch disabled={locked} value={!!profile.accessGroup} onValueChange={accessGroup=>edit({accessGroup})}/></View>
+        </Card>
       )}
       {tab === 'Overview' && (
         <View style={styles.sectionStack}>
-          <Card variant="outlined" style={styles.listCard}>
-            <View style={styles.switchRow}>
-              <View style={{ flex: 1 }}>
-                <Text style={sectionTitle}>Block during study</Text>
-                <Text style={caption}>{subjectName} · {profile.name}</Text>
+          {/* Selected Apps + Protection Settings Summary Row */}
+          <View style={{ backgroundColor: colors.surface, borderRadius: BorderRadius.xl, padding: Spacing.base, gap: Spacing.md }}>
+            <View style={styles.cardHeaderRow}>
+              <Text style={sectionTitle}>Selected apps</Text>
+              <TouchableOpacity
+                accessibilityRole="button"
+                onPress={() => setTab('Applications')}
+              >
+                <Text style={{ fontSize: 13, fontWeight: '600', color: colors.accent }}>
+                  {profile.apps.length > 0 ? 'Manage' : 'Select apps'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+            {profile.apps.length > 0 ? (
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                {profile.apps.slice(0, 6).map((app) => (
+                  <AppIcon key={app.packageName} packageName={app.packageName} size={34} />
+                ))}
+                {profile.apps.length > 6 && (
+                  <View style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: colors.surfaceSecondary, alignItems: 'center', justifyContent: 'center' }}>
+                    <Text style={{ fontSize: 11, fontWeight: '700', color: colors.textSecondary }}>
+                      +{profile.apps.length - 6}
+                    </Text>
+                  </View>
+                )}
               </View>
-              <Switch accessibilityLabel="Block during study" value={strict}
-                disabled={!idle || !(health?.advancedAvailable || health?.smartAvailable)}
-                onValueChange={value => void setStrict(value, userId)}
-                trackColor={{ false: colors.surfaceSecondary, true: colors.accent }} />
-            </View>
-            <View style={styles.switchRow}>
-              <Text style={[sectionTitle, { flex: 1 }]}>Keep blocking during breaks</Text>
-              <Switch accessibilityLabel="Keep blocking during breaks" value={!!profile.blockBreaks}
-                disabled={!strict || !idle} onValueChange={blockBreaks => edit({ blockBreaks })} />
-            </View>
-            <View style={styles.switchRow}>
-              <View style={{ flex: 1 }}>
-                <Text style={sectionTitle}>Manual blocking</Text>
-                <Text style={caption}>Block this group until you switch it off or pause Shield.</Text>
-              </View>
-              <Switch accessibilityLabel="Manual blocking" value={!!profile.manual}
-                disabled={!ready && !profile.manual} onValueChange={manual => edit({ manual })} />
-            </View>
-            <Text style={body}>{profile.apps.map(app => app.label).join(', ') || 'No apps selected'}</Text>
-            <Text style={caption}>
-              {idle ? 'All selected apps follow the study timer. Countdown, Quick Block, schedules and limits run separately.'
-                : 'End your session to change study blocking.'}
-            </Text>
-            <View style={styles.actionRow}>
-              <Button title="Edit apps" variant="outline" size="sm" disabled={!native} onPress={() => setSetup('picker')} />
-              <Button title="Refresh status" variant="ghost" size="sm" onPress={() => void refresh()} />
-            </View>
-          </Card>
-          <View style={styles.metricGrid}>
-            <Card variant="outlined" style={styles.metricCard}>
-              <Text style={caption}>Today’s screen time</Text>
-              <Text style={[styles.metricValue, { color: colors.text }]}>
-                {screen === null ? '—' : `${Math.floor(screen / 60000)}m`}
+            ) : (
+              <Text style={caption}>
+                No apps selected yet. Choose distracting apps to pause during focus sessions.
               </Text>
-              <Text style={caption}>{screen === null ? 'Usage access off' : 'Local estimate'}</Text>
-            </Card>
-            <Card variant="outlined" style={styles.metricCard}>
+            )}
+            <TouchableOpacity
+              accessibilityRole="button"
+              onPress={() => setSettingsSheetOpen(true)}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                paddingTop: Spacing.sm,
+                borderTopWidth: StyleSheet.hairlineWidth,
+                borderTopColor: colors.borderSubtle,
+              }}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                <Ionicons name="options-outline" size={18} color={colors.accent} />
+                <View>
+                  <Text style={{ fontSize: 14, fontWeight: '600', color: colors.text }}>Protection settings</Text>
+                  <Text style={caption}>
+                    {strict ? 'Block during study on' : 'Study blocking off'} · {profile.name}
+                  </Text>
+                </View>
+              </View>
+              <Ionicons name="chevron-forward" size={16} color={colors.textTertiary} />
+            </TouchableOpacity>
+          </View>
+
+          <BottomSheet
+            visible={settingsSheetOpen}
+            onClose={() => setSettingsSheetOpen(false)}
+            title="Protection settings"
+            subtitle={`${profile.name} · ${subjectName}`}
+          >
+            <View style={{ gap: Spacing.md, paddingBottom: Spacing.md }}>
+              <View style={styles.switchRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={sectionTitle}>Block during study</Text>
+                  <Text style={caption}>{subjectName} · {profile.name}</Text>
+                </View>
+                <Switch
+                  accessibilityLabel="Block during study"
+                  value={strict}
+                  disabled={!idle || !(health?.advancedAvailable || health?.smartAvailable)}
+                  onValueChange={(value) => void setStrict(value, userId)}
+                  trackColor={{ false: colors.surfaceSecondary, true: colors.accent }}
+                />
+              </View>
+              <View style={styles.switchRow}>
+                <Text style={[sectionTitle, { flex: 1 }]}>Keep blocking during breaks</Text>
+                <Switch
+                  accessibilityLabel="Keep blocking during breaks"
+                  value={!!profile.blockBreaks}
+                  disabled={!strict || !idle}
+                  onValueChange={(blockBreaks) => edit({ blockBreaks })}
+                />
+              </View>
+              <View style={styles.switchRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={sectionTitle}>Manual blocking</Text>
+                  <Text style={caption}>Block selected apps until switched off or paused.</Text>
+                </View>
+                <Switch
+                  accessibilityLabel="Manual blocking"
+                  value={!!profile.manual}
+                  disabled={!ready && !profile.manual}
+                  onValueChange={(manual) => edit({ manual })}
+                />
+              </View>
+              <View style={styles.actionRow}>
+                <Button
+                  title="Edit apps"
+                  variant="secondary"
+                  size="sm"
+                  disabled={!native}
+                  onPress={() => {
+                    setSettingsSheetOpen(false);
+                    setSetup('picker');
+                  }}
+                />
+                <Button
+                  title="Refresh status"
+                  variant="ghost"
+                  size="sm"
+                  onPress={() => void refresh()}
+                />
+              </View>
+            </View>
+          </BottomSheet>
+
+          <View style={styles.metricGrid}>
+            <View style={[styles.metricCard, { backgroundColor: colors.surface, borderRadius: BorderRadius.xl }]}>
               <Text style={caption}>Upcoming window</Text>
               <Text numberOfLines={2} style={[styles.metricSchedule, { color: colors.text }]}>
                 {upcoming
@@ -688,7 +891,12 @@ export function WellbeingCenterPanel({ userId }: { userId: string }) {
                   : 'None scheduled'}
               </Text>
               <Text style={caption}>{profile.schedules.filter((s) => s.enabled).length} enabled</Text>
-            </Card>
+            </View>
+            <View style={[styles.metricCard, { backgroundColor: colors.surface, borderRadius: BorderRadius.xl }]}>
+              <Text style={caption}>Completed countdowns</Text>
+              <Text style={[styles.metricValue, { color: colors.text }]}>{completed}</Text>
+              <Text style={caption}>{ready ? `${getBlockedAttemptsCount()} blocked today` : 'Timer mode'}</Text>
+            </View>
           </View>
 
           {native ? (
@@ -784,7 +992,8 @@ export function WellbeingCenterPanel({ userId }: { userId: string }) {
               </View>
               <Button
                 size="sm"
-                title="5m break"
+                disabled={locked}
+                title={locked ? "Committed" : "5m break"}
                 variant="outline"
                 onPress={() => {
                   pauseShield(Date.now() + 300_000);
@@ -812,7 +1021,8 @@ export function WellbeingCenterPanel({ userId }: { userId: string }) {
                 />
                 <Button
                   size="sm"
-                  title="End countdown"
+                  disabled={locked}
+                  title={locked ? "Commitment active" : "End countdown"}
                   variant="outline"
                   onPress={() => void finish(detox, false).catch(() => setError('Could not save history.'))}
                 />
@@ -820,28 +1030,27 @@ export function WellbeingCenterPanel({ userId }: { userId: string }) {
             ) : (
               <View style={styles.stackTight}>
                 <View style={styles.chipRow}>
-                  {countdownPresets.map((value) => (
+                  {[15, 30, 60, 120].map((value) => (
                     <Chip
                       key={value}
-                      label={value % 60 === 0 ? (value / 60) + 'h' : value + 'm'}
+                      label={value % 60 === 0 ? `${value / 60}h` : `${value}m`}
                       selected={String(value) === minutes}
                       onPress={() => setMinutes(String(value))}
                     />
                   ))}
                 </View>
-                <Text style={caption}>Choose 1–1440 minutes. The countdown runs independently of study sessions.</Text>
                 <View style={styles.detoxInputRow}>
                   <TextInput
                     style={[field, styles.detoxField]}
-                    accessibilityLabel="Detox minutes"
+                    accessibilityLabel="Custom countdown minutes"
                     keyboardType="numeric"
-                    placeholder="Minutes"
+                    placeholder="Custom min (1–1440)"
                     placeholderTextColor={colors.textTertiary}
                     value={minutes}
                     onChangeText={setMinutes}
                   />
                   <Button
-                    title={ready ? 'Start countdown' : 'Start timer only'}
+                    title={ready ? 'Start block' : 'Start timer'}
                     disabled={!countdownDuration(minutes)}
                     onPress={() => void startDetox(+minutes)}
                   />
@@ -872,7 +1081,7 @@ export function WellbeingCenterPanel({ userId }: { userId: string }) {
 
           <View style={styles.cardHeaderRow}>
             <Text style={sectionTitle}>Selected applications · {profile.apps.length}</Text>
-            {!!profile.apps.length && (
+            {!!profile.apps.length && !locked && (
               <TouchableOpacity
                 accessibilityRole="button"
                 accessibilityLabel="Remove all restrictions"
@@ -981,7 +1190,7 @@ export function WellbeingCenterPanel({ userId }: { userId: string }) {
                         <Chip
                           label={quickEnd > now ? 'End Quick Block · ' + Math.ceil((quickEnd - now) / 60000) + 'm'
                             : 'Quick Block · ' + quickMinutes + 'm'}
-                          disabled={quickEnd <= now && !countdownDuration(quickMinutes)}
+                          disabled={locked || (quickEnd <= now && !countdownDuration(quickMinutes))}
                           onPress={() => {
                             const until = quickEnd > now ? 0 : Date.now() + countdownDuration(quickMinutes);
                             void applyProfile(userId, profile, { [pkg]: until })
@@ -1092,7 +1301,7 @@ export function WellbeingCenterPanel({ userId }: { userId: string }) {
               </View>
               <Switch
                 value={strict}
-                disabled={!idle}
+                disabled={locked || !idle}
                 onValueChange={(value) => void setStrict(value, userId)}
                 trackColor={{ false: colors.surfaceSecondary, true: colors.accent }}
                 accessibilityLabel="Use during focus sessions"

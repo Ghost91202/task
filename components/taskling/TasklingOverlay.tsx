@@ -108,20 +108,24 @@ export const TasklingOverlay: React.FC<TasklingOverlayProps> = ({ owner }) => {
   // Hide floating overlay on routes where Taskling is already integrated inline
   // or where primary focus/editing controls occupy the screen edges.
   const isIntegratedHomeRoute = pathname === '/' || pathname === '/(tabs)' || pathname === '/(tabs)/index';
-  const isPrimaryTabRoute =
-    pathname === '/timer' ||
-    pathname === '/(tabs)/timer' ||
-    pathname === '/tasks' ||
-    pathname === '/(tabs)/tasks' ||
-    pathname === '/subjects' ||
-    pathname === '/(tabs)/subjects' ||
-    pathname === '/growth' ||
-    pathname === '/(tabs)/growth';
+  const isTimerActiveRoute =
+    (pathname === '/timer' || pathname === '/(tabs)/timer') && status === 'running';
   const hiddenByRoute =
     isIntegratedHomeRoute ||
-    isPrimaryTabRoute ||
+    isTimerActiveRoute ||
     pathname.startsWith('/taskling') ||
     pathname.startsWith('/(tabs)/taskling') ||
+    pathname.startsWith('/community') ||
+    pathname.startsWith('/(tabs)/community') ||
+    pathname.startsWith('/planner') ||
+    pathname.startsWith('/rooms') ||
+    pathname.startsWith('/preferences') ||
+    pathname.startsWith('/settings') ||
+    pathname.startsWith('/profile') ||
+    pathname.startsWith('/subjects') ||
+    pathname.startsWith('/exams') ||
+    pathname.startsWith('/journal') ||
+    pathname.startsWith('/groups') ||
     pathname.startsWith('/(auth)') ||
     pathname.startsWith('/(onboarding)') ||
     pathname === '/messages' ||
@@ -134,6 +138,7 @@ export const TasklingOverlay: React.FC<TasklingOverlayProps> = ({ owner }) => {
     Boolean(identity?.controls.enabled) &&
     Boolean(identity?.controls.overlayVisible) &&
     presenceMode !== 'hidden' &&
+    keyboardHeight === 0 &&
     !hiddenByRoute;
 
   const hour = new Date().getHours();
@@ -175,23 +180,19 @@ export const TasklingOverlay: React.FC<TasklingOverlayProps> = ({ owner }) => {
     }
   },[enabled,group,learning.paused,identity?.learningMode,identity?.controls.hiddenScreens,pathname]);
 
-  // Bounded autonomous screen-mate roaming across registered safe surfaces
+  // Bounded autonomous screen-mate roaming across registered safe surfaces;
+  // stay cleanly docked at the bottom-right safe edge on dense tool/tab screens.
   useEffect(() => {
     if (!shouldRender || !identity || !sceneMotion || identity.controls.lowBatteryMode) return;
-    if (keyboardHeight > 0 || (isFocusActive && identity.controls.focusSessionSilence)) {
-      const surfaces = surfaceRegistry.getSurfacesForScreen(
-        pathname,
-        width,
-        height,
-        insets.top,
-        insets.bottom,
-        keyboardHeight
-      );
-      const nav = surfaces.find((s) => s.kind === 'nav_bar') ?? surfaces[0];
-      if (nav) {
-        posX.set(withTiming(Math.max(12, width - avatarSize - 16), { duration: 400 }));
-        posY.set(withTiming(nav.y - avatarSize, { duration: 400 }));
-      }
+    const isDenseScreen =
+      pathname.includes('timer') ||
+      pathname.includes('subjects') ||
+      pathname.includes('growth') ||
+      pathname.includes('tasks') ||
+      pathname.includes('insights');
+    if (isDenseScreen || keyboardHeight > 0 || (isFocusActive && identity.controls.focusSessionSilence)) {
+      posX.set(withTiming(safeRightX, { duration: 300 }));
+      posY.set(withTiming(safeBottomY, { duration: 300 }));
       return;
     }
 
@@ -240,6 +241,8 @@ export const TasklingOverlay: React.FC<TasklingOverlayProps> = ({ owner }) => {
     posX,
     posY,
     presenceMode,
+    safeBottomY,
+    safeRightX,
     sceneMotion,
     shouldRender,
     width,
@@ -352,7 +355,10 @@ export const TasklingOverlay: React.FC<TasklingOverlayProps> = ({ owner }) => {
               {
                 width: avatarSize,
                 height: avatarSize,
-                opacity: quietNow || (isFocusActive && identity.controls.focusSessionSilence) ? 0.72 : 1,
+                borderRadius: avatarSize / 2,
+                backgroundColor: colors.surface,
+                borderColor: isFocusActive ? colors.accent : colors.border,
+                opacity: quietNow || (isFocusActive && identity.controls.focusSessionSilence) ? 0.8 : 1,
               },
               avatarAnimatedStyle,
             ]}
@@ -364,10 +370,26 @@ export const TasklingOverlay: React.FC<TasklingOverlayProps> = ({ owner }) => {
               appearance={identity.appearance}
               stage={visualStage}
               animation={activeAnim}
-              size={avatarSize}
+              size={Math.max(40, Math.round(avatarSize * 0.84))}
               facing={facing}
               lowBattery={identity.controls.lowBatteryMode}
               nightMode={hour >= 23 || hour < 5}
+            />
+            <View
+              pointerEvents="none"
+              style={[
+                styles.moodDot,
+                {
+                  borderColor: colors.surface,
+                  backgroundColor: isFocusActive
+                    ? colors.accent
+                    : isBreakActive
+                      ? colors.warning ?? '#F5A524'
+                      : quietNow || presenceMode === 'rest'
+                        ? colors.textTertiary ?? colors.textSecondary
+                        : colors.success,
+                },
+              ]}
             />
           </Animated.View>
         </GestureDetector>
@@ -413,6 +435,23 @@ const styles = StyleSheet.create({
     top: 0,
     left: 0,
     zIndex: 45,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.22,
+    shadowRadius: 12,
+    elevation: 6,
+  },
+  moodDot: {
+    position: 'absolute',
+    top: 3,
+    right: 3,
+    width: 11,
+    height: 11,
+    borderRadius: 6,
+    borderWidth: 2,
   },
   miniDot: {
     position: 'absolute',

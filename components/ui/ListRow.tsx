@@ -33,13 +33,13 @@ export const ListRow: React.FC<ListRowProps> = ( {
   accessibilityLabel,
   style,
 } ) => {
-  const { colors } = useSettingsStore();
+  const colors = useSettingsStore( ( s ) => s.colors );
 
   const body = (
     <View
       style={[
         styles.row,
-        showDivider && { borderBottomWidth: 1, borderBottomColor: colors.border },
+        showDivider && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.borderSubtle },
         style,
       ]}
     >
@@ -94,9 +94,9 @@ const styles = StyleSheet.create( {
     gap: Spacing.md,
   },
   tileIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: BorderRadius.lg,
+    width: 38,
+    height: 38,
+    borderRadius: BorderRadius.full,
     alignItems: 'center',
     justifyContent: 'center',
   },

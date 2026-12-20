@@ -7,7 +7,10 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
-import zipfile
+import argparse
+import hashlib
+import tempfile
+from checkStandardApk import check
 import re
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,10 +47,68 @@ CASES = [
     ('Restore', 'Restore original settings and remove test rules. Confirm normal navigation.'),
 ]
 
+RULES = {
+    "manual": "manual block",
+    "timer": "independent timer without study",
+    "study": "strict study",
+    "schedule": "active schedule",
+    "daily": "exhausted per-app daily limit",
+    "shared": "exhausted shared daily budget",
+    "hourly": "exhausted shared hourly budget",
+    "opens": "exceeded opening limit",
+}
+ROUTES = {
+    "Home": "home icon",
+    "Recents": "Recents quick switch",
+    "Edge": "Samsung Edge panel",
+    "Search": "Finder result",
+    "Link": "benign app link",
+    "Notification": "test notification",
+    "Share": "share chooser without sending",
+    "Shortcut": "launcher long-press shortcut",
+}
+WINDOWS = {
+    "Full": "full screen",
+    "Split first": "target first, then allowed pane",
+    "Split second": "allowed pane first, then target",
+    "Both blocked": "two restricted panes, then swap sides",
+    "Exception": "a restricted pane beside a temporarily exempt pane",
+    "Pair": "saved split pair restored from Recents",
+    "Float front": "floating target above allowed app",
+    "Float behind": "allowed floating window above target",
+    "Bubble": "minimized pop-up reopened from its bubble",
+    "PiP": "PiP started before the rule, then expanded",
+    "Rotate": "split view rotated and resized",
+    "Return": "close allowed pane while leaving target open",
+}
+
+
+def matrix(rules):
+    for key in rules:
+        for route, launch in ROUTES.items():
+            for mode, layout in WINDOWS.items():
+                yield (f"{key}/{route}/{mode}",
+                       f"Use only {RULES[key]}. Test {launch} with {layout}. "
+                       "Fail if restricted content is usable or keeps playing, or allowed input is blocked. "
+                       "Skip unavailable combinations.")
+
+
 def run(*args):
     return subprocess.check_output([ADB, *args], text=True, timeout=45).strip()
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--preflight", action="store_true")
+    parser.add_argument("--build-install", action="store_true")
+    parser.add_argument("--production-sha256", help="Expected production signing certificate digest")
+    parser.add_argument("--matrix", choices=["all", *RULES])
+    parser.add_argument("--list", action="store_true")
+    args = parser.parse_args()
+    cases = list(matrix(RULES if args.matrix == "all" else [args.matrix])) if args.matrix else CASES
+    if args.list:
+        for name, prompt in cases:
+            print(name, prompt, sep=" — ")
+        return
     try:
         devices = [line.split()[0] for line in run('devices').splitlines()[1:] if line.endswith('\tdevice')]
     except (OSError, subprocess.SubprocessError):
@@ -61,17 +122,17 @@ def main():
     if phone('shell', 'getprop', 'ro.kernel.qemu') == '1' or prop('manufacturer').lower() != 'samsung':
         sys.exit('This matrix requires a physical Samsung phone.')
     print('Device:', prop('model'), 'Android', phone('shell', 'getprop', 'ro.build.version.release'))
-    if '--preflight' in sys.argv:
+    if args.preflight:
         return
-    if '--build-install' in sys.argv:
+    tools = SDK / "build-tools/37.0.0"
+    expected = None
+    if args.build_install:
         env = dict(os.environ, ANDROID_HOME=str(SDK), SEVENASK_SHIELD='standard', EXPO_NO_TELEMETRY='1')
         env.setdefault('JAVA_HOME', '/Applications/Android Studio.app/Contents/jbr/Contents/Home')
         subprocess.run(['./gradlew', ':app:assembleRelease'], cwd=ROOT / 'android', env=env, check=True)
         apk = ROOT / 'android/app/build/outputs/apk/release/app-release.apk'
-        with zipfile.ZipFile(apk) as z:
-            manifest = z.read('AndroidManifest.xml')
-            if not any('SmartShieldService'.encode(enc) in manifest for enc in ('utf8','utf-16le')):
-                sys.exit('Expected Smart Shield service missing from APK.')
+        check(apk, tools, args.production_sha256)
+        expected = hashlib.sha256(apk.read_bytes()).hexdigest()
         print('Local release-mode APK. Existing data will be retained. No uninstall or downgrade.')
         if 'Success' not in phone('install', '-r', str(apk)):
             sys.exit('Install failed. Check signing compatibility. No data was cleared.')
@@ -79,24 +140,40 @@ def main():
     if 'versionCode=' not in info:
         sys.exit('7ask is missing. Use --build-install for a local device build.')
     print('Installed version:', re.search(r'versionCode=(\d+)',info).group(1))
+    paths = phone("shell", "pm", "path", PACKAGE).splitlines()
+    if len(paths) != 1 or not paths[0].startswith("package:"):
+        sys.exit("This runner requires a single APK. Split installs need separate validation.")
+    with tempfile.TemporaryDirectory() as tmp:
+        installed = Path(tmp) / "installed.apk"
+        phone("pull", paths[0][8:], str(installed))
+        check(installed, tools, args.production_sha256)
+        digest = hashlib.sha256(installed.read_bytes()).hexdigest()
+        if expected and digest != expected:
+            sys.exit("Installed APK differs from the local build.")
     path = Path.cwd() / ('samsung-results-' + datetime.datetime.now().strftime('%Y%m%d-%H%M%S') + '.csv')
     print('Use only non-sensitive test content. No screenshots or screen text are collected.')
     print('Record a bypass as fail. Skip unsupported modes. Stop on any payment or emergency interference.')
     print('Saving observations to', path)
     with path.open('x', newline='') as out:
         writer = csv.writer(out)
-        writer.writerow(['model','scenario','observed_result','service_running_at_entry'])
+        writer.writerow(['model','scenario','observed_result','service_running_at_entry','apk_sha256','signer_pinned'])
         model = prop('model')
-        for name, prompt in CASES:
+        for name, prompt in cases:
             running = 'SmartShieldService' in phone('shell', 'dumpsys', 'activity', 'services', PACKAGE)
             print(name, prompt, sep=' — ')
             answer = ''
             while answer not in ('pass','fail','skip','stop'):
                 answer = input('pass / fail / skip / stop > ').lower().strip()
-            writer.writerow([model,name,answer,running])
+            writer.writerow([model,name,answer,running,digest,bool(args.production_sha256)])
             out.flush()
-            if answer == 'stop' or (answer == 'fail' and name == 'Safety'):
-                break
+            if answer == 'stop' or (answer == 'fail' and name in ('Safety', 'Emergency stop', 'Notification stop', 'Permission loss')):
+                sys.exit('Run stopped. Review the recorded safety result before continuing.')
+    with path.open() as saved:
+        results = list(csv.DictReader(saved))
+    passed = sum(row["observed_result"] == "pass" for row in results)
+    print(f"{passed}/{len(cases)} passed. Restore test settings and remove temporary rules.")
+    if passed != len(cases):
+        sys.exit("Incomplete or failed physical run.")
 
 if __name__ == '__main__':
     main()

@@ -1,0 +1,14 @@
+Sun Dec 20 06:22:08 IST 2026
+Status: ok
+Activity: com.sec.android.app.popupcalculator/.Calculator
+time 06:22:09
+    topResumedActivity=ActivityRecord{248493536 u0 com.sec.android.app.popupcalculator/.Calculator t594}
+    Resumed: ActivityRecord{248493536 u0 com.sec.android.app.popupcalculator/.Calculator t594}
+overlay=0
+service=0
+Status: ok
+time 06:22:11
+    topResumedActivity=ActivityRecord{239549571 u0 com.anonymous.APP/.MainActivity t590}
+    Resumed: ActivityRecord{239549571 u0 com.anonymous.APP/.MainActivity t590}
+overlay=0
+service=0

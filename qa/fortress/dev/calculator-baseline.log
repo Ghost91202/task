@@ -1,0 +1,7 @@
+Sun Dec 20 04:43:38 IST 2026
+Status: ok
+LaunchState: COLD
+Activity: com.sec.android.app.popupcalculator/.Calculator
+TotalTime: 556
+WaitTime: 559
+    topResumedActivity=ActivityRecord{211444958 u0 com.sec.android.app.popupcalculator/.Calculator t580}

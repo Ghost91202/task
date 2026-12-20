@@ -1,0 +1,38 @@
+Sun Dec 20 06:09:34 IST 2026
+Starting: Intent { cmp=com.sec.android.app.popupcalculator/.Calculator }
+Warning: Activity not started, its current task has been brought to the front
+Status: ok
+LaunchState: HOT
+Activity: com.sec.android.app.popupcalculator/.Calculator
+TotalTime: 435
+WaitTime: 444
+Complete
+time 06:09:37
+    topResumedActivity=ActivityRecord{248493536 u0 com.sec.android.app.popupcalculator/.Calculator t594}
+    Resumed: ActivityRecord{248493536 u0 com.sec.android.app.popupcalculator/.Calculator t594}
+overlay=1
+service=1
+      topResumedActivity=ActivityRecord{141716328 u0 com.sec.android.app.launcher/.activities.LauncherActivity t519}
+time 06:09:54
+overlay=0
+service=1
+Starting: Intent { cmp=com.sec.android.app.popupcalculator/.Calculator }
+Warning: Activity not started, its current task has been brought to the front
+Status: ok
+LaunchState: HOT
+Activity: com.sec.android.app.popupcalculator/.Calculator
+TotalTime: 106
+WaitTime: 117
+Complete
+time 06:09:56
+    topResumedActivity=ActivityRecord{248493536 u0 com.sec.android.app.popupcalculator/.Calculator t594}
+    Resumed: ActivityRecord{248493536 u0 com.sec.android.app.popupcalculator/.Calculator t594}
+overlay=1
+service=1
+           TOTAL PSS:   216035            TOTAL RSS:   284356       TOTAL SWAP PSS:    45151
+time 06:10:35
+    topResumedActivity=ActivityRecord{248493536 u0 com.sec.android.app.popupcalculator/.Calculator t594}
+    Resumed: ActivityRecord{248493536 u0 com.sec.android.app.popupcalculator/.Calculator t594}
+overlay=0
+service=1
+Sun Dec 20 06:10:36 IST 2026

@@ -1,0 +1,59 @@
+11:55:27
+com.sec.android.app.popupcalculator
+overlay=0
+service=1
+      * Task{83497d #611 type=standard A=10252:com.google.android.youtube U=0 rootTaskId=3 visible=true visibleRequested=true mode=multi-window stage=side/bottom translucent=f
+      * Task{31ae099 #594 type=standard A=10318:com.sec.android.app.popupcalculator U=0 rootTaskId=3 visible=true visibleRequested=true mode=multi-window stage=main/top transl
+          * Task{83497d #611 type=standard A=10252:com.google.android.youtube U=0 rootTaskId=3 visible=true visibleRequested=true mode=multi-window stage=side/bottom transluce
+          * Task{31ae099 #594 type=standard A=10318:com.sec.android.app.popupcalculator U=0 rootTaskId=3 visible=true visibleRequested=true mode=multi-window stage=main/top tr
+11:55:31
+com.google.android.youtube
+com.sec.android.app.popupcalculator
+overlay=0
+service=1
+limitedWarning=1
+      * Task{83497d #611 type=standard A=10252:com.google.android.youtube U=0 rootTaskId=3 visible=true visibleRequested=true mode=multi-window stage=side/top translucent=fals
+      * Task{31ae099 #594 type=standard A=10318:com.sec.android.app.popupcalculator U=0 rootTaskId=3 visible=true visibleRequested=true mode=multi-window stage=main/bottom tra
+          * Task{83497d #611 type=standard A=10252:com.google.android.youtube U=0 rootTaskId=3 visible=true visibleRequested=true mode=multi-window stage=side/top translucent=
+          * Task{31ae099 #594 type=standard A=10318:com.sec.android.app.popupcalculator U=0 rootTaskId=3 visible=true visibleRequested=true mode=multi-window stage=main/bottom
+11:55:34
+com.google.android.youtube
+com.sec.android.app.popupcalculator
+overlay=0
+service=1
+limitedWarning=1
+  * Task{83497d #611 type=standard A=10252:com.google.android.youtube U=0 visible=true visibleRequested=true mode=fullscreen translucent=false sz=1}
+      * Task{83497d #611 type=standard A=10252:com.google.android.youtube U=0 visible=true visibleRequested=true mode=fullscreen translucent=false sz=1}
+11:55:37
+com.google.android.youtube
+overlay=1
+service=1
+limitedWarning=0
+  * Task{83497d #611 type=standard A=10252:com.google.android.youtube U=0 visible=true visibleRequested=true mode=freeform translucent=false sz=1}
+  * Task{31ae099 #594 type=standard A=10318:com.sec.android.app.popupcalculator U=0 visible=true visibleRequested=true mode=fullscreen translucent=false sz=1}
+      * Task{83497d #611 type=standard A=10252:com.google.android.youtube U=0 visible=true visibleRequested=true mode=freeform translucent=false sz=1}
+      * Task{31ae099 #594 type=standard A=10318:com.sec.android.app.popupcalculator U=0 visible=true visibleRequested=true mode=fullscreen translucent=false sz=1}
+11:55:41
+com.google.android.youtube
+com.sec.android.app.popupcalculator
+overlay=0
+service=1
+limitedWarning=1
+    mBounds=Rect(100, 320 - 810, 1250)
+  * Task{83497d #611 type=standard A=10252:com.google.android.youtube U=0 visible=true visibleRequested=true mode=freeform translucent=false sz=1}
+  * Task{31ae099 #594 type=standard A=10318:com.sec.android.app.popupcalculator U=0 visible=true visibleRequested=true mode=fullscreen translucent=false sz=1}
+      * Task{83497d #611 type=standard A=10252:com.google.android.youtube U=0 visible=true visibleRequested=true mode=freeform translucent=false sz=1}
+      * Task{31ae099 #594 type=standard A=10318:com.sec.android.app.popupcalculator U=0 visible=true visibleRequested=true mode=fullscreen translucent=false sz=1}
+11:55:44
+com.google.android.youtube
+com.sec.android.app.popupcalculator
+overlay=0
+service=1
+limitedWarning=1
+  * Task{83497d #611 type=standard A=10252:com.google.android.youtube U=0 visible=true visibleRequested=true mode=fullscreen translucent=false sz=1}
+      * Task{83497d #611 type=standard A=10252:com.google.android.youtube U=0 visible=true visibleRequested=true mode=fullscreen translucent=false sz=1}
+11:55:49
+com.google.android.youtube
+overlay=1
+service=1
+limitedWarning=0

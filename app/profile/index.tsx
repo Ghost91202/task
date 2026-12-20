@@ -13,16 +13,18 @@ import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppText as Text } from '../../components/ui/AppText';
 import { Badge } from '../../components/ui/Badge';
+import { BottomSheet } from '../../components/ui/BottomSheet';
 import { Button } from '../../components/ui/Button';
-import { Card } from '../../components/ui/Card';
 import { Chip } from '../../components/ui/Chip';
 import { EmptyState } from '../../components/ui/EmptyState';
-import { FlowCard } from '../../components/ui/FlowCard';
 import { ListRow } from '../../components/ui/ListRow';
 import { ProgressBar } from '../../components/ui/ProgressBar';
+import { ProgressRing } from '../../components/ui/ProgressRing';
+import { SearchInput } from '../../components/ui/SearchInput';
 import { UnderlineTabs } from '../../components/ui/UnderlineTabs';
 import { HeatmapChart } from '../../components/charts/HeatmapChart';
 import { ExpandableGlobalSearch } from '../../components/search/ExpandableGlobalSearch';
+import { CommunityPost } from '../../components/community/CommunityPost';
 import { formatStudyStatusLabel, StudyStatusSheet } from '../../components/social/StudyStatusSheet';
 import { ACHIEVEMENTS } from '../../constants/achievements';
 import { achievementRepository } from '../../repositories/achievementRepository';
@@ -40,10 +42,9 @@ import { useStudyStore } from '../../stores/studyStore';
 import { fetchWithCache, invalidateCachePrefix } from '../../utils/queryCache';
 import { formatMinutes, stripMarkdownPreview, toWholeFocusMinutes } from '../../utils/timeUtils';
 import { computeBloomGrowthStage } from '../../utils/avatarEngine';
-import { formatStreakCopy } from '../../theme/ageProfiles';
 import { BorderRadius, Spacing, TouchTarget } from '../../theme/spacing';
 import { Typography } from '../../theme/typography';
-import type { DailyStatistic, LearningNote, StudyPlan } from '../../types';
+import type { DailyStatistic, LearningNote, StudyPlan, StudyTask } from '../../types';
 import type { EditableSocialProfile, SocialPost } from '../../types/social';
 import type { VisibleStudyStatus } from '../../types/messaging';
 
@@ -56,6 +57,13 @@ const PROFILE_TABS: { id: ProfileSection; label: string }[] = [
   { id: 'journals', label: 'Journals' },
   { id: 'plans', label: 'Plans' },
 ];
+
+function getBadgeVectorIcon(type: string): keyof typeof Ionicons.glyphMap {
+  if (type === 'streak') return 'flame';
+  if (type === 'hours' || type === 'deep_work') return 'timer';
+  if (type === 'daily_goal' || type === 'weekly_goal') return 'trophy';
+  return 'ribbon';
+}
 
 export default function ProfileScreen() {
   const router = useRouter();
@@ -81,6 +89,11 @@ export default function ProfileScreen() {
   const [ownPosts, setOwnPosts] = useState<SocialPost[]>([]);
   const [notes, setNotes] = useState<LearningNote[]>([]);
   const [plans, setPlans] = useState<StudyPlan[]>([]);
+  const [planTasks, setPlanTasks] = useState<StudyTask[]>([]);
+  const [journalQuery, setJournalQuery] = useState('');
+  const [journalFilter, setJournalFilter] = useState<'all' | 'private' | 'pinned'>('all');
+  const [pinnedNoteIds, setPinnedNoteIds] = useState<string[]>([]);
+  const [selectedBadgeId, setSelectedBadgeId] = useState<string | null>(null);
   const [myStatus, setMyStatus] = useState<VisibleStudyStatus | null>(null);
   const [statusOpen, setStatusOpen] = useState(false);
 
@@ -129,8 +142,14 @@ export default function ProfileScreen() {
         const loaded = await learningRepository.getNotes(userId);
         if (current) setNotes(loaded);
       } else if (section === 'plans') {
-        const loaded = await learningRepository.getPlans(userId);
-        if (current) setPlans(loaded);
+        const [loadedPlans, loadedTasks] = await Promise.all([
+          learningRepository.getPlans(userId),
+          learningRepository.getTasks(userId),
+        ]);
+        if (current) {
+          setPlans(loadedPlans);
+          setPlanTasks(loadedTasks);
+        }
       } else if (section === 'posts' && !isGuest && isSupabaseConfigured) {
         const result = await fetchWithCache({
           userId, namespace: 'own_posts', staleTimeMs: 90_000,
@@ -245,28 +264,77 @@ export default function ProfileScreen() {
           </View>
         </View>
 
-        {/* Flat Identity Header */}
-        <View style={styles.identityHeader}>
-          <View style={styles.identityRow}>
-            {avatarUrl && avatarUrl.startsWith('https://') ? (
-              <Image source={{ uri: avatarUrl }} style={styles.avatarImage} />
-            ) : avatarEnabled ? (
-              <TouchableOpacity
-                onPress={() => router.push('/taskling' as never)}
-                accessibilityRole="button"
-                accessibilityLabel="Open Tasklings companion"
-              >
-                <CompanionAvatar personaId={avatarId} state="greeting" size={72} />
-              </TouchableOpacity>
-            ) : (
-              <View style={[styles.avatarFallback, { backgroundColor: colors.accentLight }]}>
-                <Text style={[styles.avatarInitial, { color: colors.accent }]}>
-                  {displayName.charAt(0).toUpperCase()}
+        {/* Botanical Cover & Identity Header */}
+        <View style={[styles.identityHeader, { backgroundColor: colors.surface, borderRadius: BorderRadius['2xl'], overflow: 'hidden', marginBottom: Spacing.sm }]}>
+          <View style={{ height: 96, width: '100%', position: 'relative' }}>
+            <Image
+              source={require('../../assets/elysium/today_sanctuary.png')}
+              style={{ width: '100%', height: '100%' }}
+              resizeMode="cover"
+            />
+            <View style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: 'rgba(16, 23, 20, 0.36)' }} />
+            <View style={{ position: 'absolute', top: 10, right: 12, flexDirection: 'row', gap: 6 }}>
+              {!isGuest && (
+                <>
+                  <TouchableOpacity
+                    onPress={() => router.push('/profile/edit' as never)}
+                    accessibilityRole="button"
+                    accessibilityLabel="Edit profile"
+                    style={{ paddingHorizontal: 12, paddingVertical: 6, borderRadius: BorderRadius.full, backgroundColor: 'rgba(16,23,20,0.72)' }}
+                  >
+                    <Text style={{ color: '#F3F0E7', fontSize: 11.5, fontWeight: '600' }}>Edit</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={handleShareProfile}
+                    accessibilityRole="button"
+                    accessibilityLabel="Share profile"
+                    style={{ width: 30, height: 30, borderRadius: 15, backgroundColor: 'rgba(16,23,20,0.72)', alignItems: 'center', justifyContent: 'center' }}
+                  >
+                    <Ionicons name="share-outline" size={14} color="#F3F0E7" />
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={() => router.push(`/profile/public?preview=1&userId=${userId}` as never)}
+                    accessibilityRole="button"
+                    accessibilityLabel="Preview public profile"
+                    style={{ width: 30, height: 30, borderRadius: 15, backgroundColor: 'rgba(16,23,20,0.72)', alignItems: 'center', justifyContent: 'center' }}
+                  >
+                    <Ionicons name="eye-outline" size={14} color="#F3F0E7" />
+                  </TouchableOpacity>
+                </>
+              )}
+            </View>
+          </View>
+
+          <View style={{ paddingHorizontal: Spacing.base, paddingBottom: Spacing.base, marginTop: -34 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: Spacing.sm }}>
+              <View style={{ borderRadius: 42, padding: 3, backgroundColor: colors.surface }}>
+                {avatarUrl && avatarUrl.startsWith('https://') ? (
+                  <Image source={{ uri: avatarUrl }} style={{ width: 76, height: 76, borderRadius: 38 }} />
+                ) : avatarEnabled ? (
+                  <TouchableOpacity
+                    onPress={() => router.push('/taskling' as never)}
+                    accessibilityRole="button"
+                    accessibilityLabel="Open Tasklings companion"
+                  >
+                    <CompanionAvatar personaId={avatarId} state="greeting" size={76} />
+                  </TouchableOpacity>
+                ) : (
+                  <View style={[styles.avatarFallback, { width: 76, height: 76, borderRadius: 38, backgroundColor: colors.accentLight }]}>
+                    <Text style={[styles.avatarInitial, { color: colors.accent }]}>
+                      {displayName.charAt(0).toUpperCase()}
+                    </Text>
+                  </View>
+                )}
+              </View>
+              <View style={{ paddingHorizontal: 10, paddingVertical: 5, borderRadius: BorderRadius.full, backgroundColor: colors.accentLight }}>
+                <Text style={{ color: colors.accent, fontSize: 11, fontWeight: '700' }}>
+                  Lv. {levelNum} · {totalXp} XP
                 </Text>
               </View>
-            )}
-            <View style={styles.identityCopy}>
-              <Text style={[styles.displayName, { color: colors.text }]} numberOfLines={1}>
+            </View>
+
+            <View style={{ marginTop: Spacing.xs, gap: 2 }}>
+              <Text style={[styles.displayName, { color: colors.text, fontSize: 21 }]} numberOfLines={1}>
                 {displayName}
               </Text>
               <Text style={[styles.handleText, { color: colors.accent }]}>
@@ -286,77 +354,48 @@ export default function ProfileScreen() {
                 </Text>
               ) : null}
               {!isGuest && (
-                <TouchableOpacity onPress={() => setStatusOpen(true)} style={{ marginTop: 4 }}>
-                  <Text style={[styles.handleText, { color: colors.accent }]} numberOfLines={1}>
+                <TouchableOpacity onPress={() => setStatusOpen(true)} style={{ alignSelf: 'flex-start', marginTop: 6, paddingHorizontal: 10, paddingVertical: 4, borderRadius: BorderRadius.full, backgroundColor: colors.surfaceSecondary }}>
+                  <Text style={{ color: colors.textSecondary, fontSize: 11.5, fontWeight: '600' }} numberOfLines={1}>
                     {formatStudyStatusLabel(myStatus) || '+ Set study status'}
                   </Text>
                 </TouchableOpacity>
               )}
             </View>
-          </View>
 
-          {!isGuest && (
-            <View style={[styles.countsRow, { borderColor: colors.borderSubtle }]}>
-              <TouchableOpacity
-                onPress={() => router.push('/social/connections?tab=followers' as never)}
-                accessibilityRole="button"
-                style={styles.countBtn}
-              >
-                <Text style={[styles.countValue, { color: colors.text }]}>{followersCount}</Text>
-                <Text style={[styles.countLabel, { color: colors.textSecondary }]}>Followers</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                onPress={() => router.push('/social/connections?tab=following' as never)}
-                accessibilityRole="button"
-                style={styles.countBtn}
-              >
-                <Text style={[styles.countValue, { color: colors.text }]}>{followingCount}</Text>
-                <Text style={[styles.countLabel, { color: colors.textSecondary }]}>Following</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                onPress={() => router.push('/social/connections?tab=friends' as never)}
-                accessibilityRole="button"
-                style={styles.countBtn}
-              >
-                <Text style={[styles.countValue, { color: colors.text }]}>{friendsCount}</Text>
-                <Text style={[styles.countLabel, { color: colors.textSecondary }]}>Friends</Text>
-              </TouchableOpacity>
-            </View>
-          )}
-
-          <View style={styles.heroActions}>
             {isGuest ? (
               <Button
                 title="Sign In / Create 7ask Account"
                 size="sm"
                 onPress={() => router.push('/(auth)/login')}
-                style={{ flex: 1 }}
+                style={{ marginTop: Spacing.md }}
               />
             ) : (
-              <>
-                <Button
-                  title="Edit profile"
-                  size="sm"
-                  variant="outline"
-                  onPress={() => router.push('/profile/edit' as never)}
-                  style={{ flex: 1 }}
-                />
-                <Button
-                  title="Share"
-                  size="sm"
-                  variant="outline"
-                  onPress={handleShareProfile}
-                  style={{ flex: 1 }}
-                />
+              <View style={[styles.countsRow, { borderColor: colors.borderSubtle, borderBottomWidth: 0, marginTop: Spacing.md, paddingBottom: 0 }]}>
                 <TouchableOpacity
-                  onPress={() => router.push(`/profile/public?preview=1&userId=${userId}` as never)}
+                  onPress={() => router.push('/social/connections?tab=followers' as never)}
                   accessibilityRole="button"
-                  accessibilityLabel="Preview public profile"
-                  style={[styles.moreBtn, { borderColor: colors.borderSubtle, backgroundColor: colors.surface }]}
+                  style={styles.countBtn}
                 >
-                  <Ionicons name="ellipsis-horizontal" size={18} color={colors.text} />
+                  <Text style={[styles.countValue, { color: colors.text }]}>{followersCount}</Text>
+                  <Text style={[styles.countLabel, { color: colors.textSecondary }]}>Followers</Text>
                 </TouchableOpacity>
-              </>
+                <TouchableOpacity
+                  onPress={() => router.push('/social/connections?tab=following' as never)}
+                  accessibilityRole="button"
+                  style={styles.countBtn}
+                >
+                  <Text style={[styles.countValue, { color: colors.text }]}>{followingCount}</Text>
+                  <Text style={[styles.countLabel, { color: colors.textSecondary }]}>Following</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={() => router.push('/social/connections?tab=friends' as never)}
+                  accessibilityRole="button"
+                  style={styles.countBtn}
+                >
+                  <Text style={[styles.countValue, { color: colors.text }]}>{friendsCount}</Text>
+                  <Text style={[styles.countLabel, { color: colors.textSecondary }]}>Friends</Text>
+                </TouchableOpacity>
+              </View>
             )}
           </View>
         </View>
@@ -369,28 +408,63 @@ export default function ProfileScreen() {
 
         {section === 'overview' && (
           <View style={styles.sectionStack}>
-            <View style={styles.twoColGrid}>
-              <View style={[styles.gridCell, { backgroundColor: colors.surface, borderColor: colors.borderSubtle }]}>
-                <Text style={[styles.gridLabel, { color: colors.textSecondary }]}>Level</Text>
-                <Text style={[styles.gridValue, { color: colors.text }]}>
-                  {String(levelNum).padStart(2, '0')}
-                </Text>
+            <View
+              style={{
+                borderRadius: BorderRadius.xl,
+                backgroundColor: colors.surface,
+                borderWidth: 1,
+                borderColor: colors.borderSubtle,
+                padding: Spacing.base,
+                gap: Spacing.md,
+              }}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                <View>
+                  <Text style={{ fontSize: 11, fontWeight: '600', color: colors.textTertiary, letterSpacing: 0.4 }}>
+                    Elysium Passport
+                  </Text>
+                  <Text style={{ fontSize: 18, fontWeight: '700', color: colors.text, marginTop: 2 }}>
+                    Level {String(levelNum).padStart(2, '0')} · {totalXp} XP
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  accessibilityLabel="Share passport"
+                  onPress={() => router.push('/profile/passport' as never)}
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 5,
+                    paddingHorizontal: 12,
+                    paddingVertical: 7,
+                    borderRadius: BorderRadius.full,
+                    backgroundColor: colors.surfaceSecondary,
+                  }}
+                >
+                  <Ionicons name="share-outline" size={14} color={colors.text} />
+                  <Text style={{ fontSize: 12, fontWeight: '600', color: colors.text }}>Share</Text>
+                </TouchableOpacity>
               </View>
-              <View style={[styles.gridCell, { backgroundColor: colors.surface, borderColor: colors.borderSubtle }]}>
-                <Text style={[styles.gridLabel, { color: colors.textSecondary }]}>Focus time</Text>
-                <Text style={[styles.gridValue, { color: colors.text }]}>
-                  {formatMinutes(totalFocusMinutes)}
-                </Text>
-              </View>
-              <View style={[styles.gridCell, { backgroundColor: colors.surface, borderColor: colors.borderSubtle }]}>
-                <Text style={[styles.gridLabel, { color: colors.textSecondary }]}>Streak</Text>
-                <Text style={[styles.gridValue, { color: colors.text }]}>
-                  {currentStreak > 0 ? `${currentStreak} ${currentStreak === 1 ? 'day' : 'days'}` : formatStreakCopy(0)}
-                </Text>
-              </View>
-              <View style={[styles.gridCell, { backgroundColor: colors.surface, borderColor: colors.borderSubtle }]}>
-                <Text style={[styles.gridLabel, { color: colors.textSecondary }]}>XP</Text>
-                <Text style={[styles.gridValue, { color: colors.accent }]}>{totalXp}</Text>
+
+              <View style={{ flexDirection: 'row', gap: Spacing.sm }}>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: 20, fontWeight: '800', color: colors.text }} tabularNums>
+                    {formatMinutes(totalFocusMinutes)}
+                  </Text>
+                  <Text style={{ fontSize: 11, color: colors.textSecondary, marginTop: 2 }}>Total focus</Text>
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: 20, fontWeight: '800', color: colors.highlight }} tabularNums>
+                    {currentStreak > 0 ? `${currentStreak}d` : '0d'}
+                  </Text>
+                  <Text style={{ fontSize: 11, color: colors.textSecondary, marginTop: 2 }}>Streak</Text>
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: 20, fontWeight: '800', color: colors.accent }} tabularNums>
+                    {Math.min(100, Math.round((xpIntoLevel / 500) * 100))}%
+                  </Text>
+                  <Text style={{ fontSize: 11, color: colors.textSecondary, marginTop: 2 }}>Level progress</Text>
+                </View>
               </View>
             </View>
 
@@ -456,7 +530,7 @@ export default function ProfileScreen() {
             </View>
 
             <Text style={[styles.sectionTitle, { color: colors.text }]}>Study journey</Text>
-            <View>
+            <View style={{ backgroundColor: colors.surface, borderRadius: BorderRadius.xl, paddingHorizontal: Spacing.md }}>
               <ListRow
                 icon="analytics-outline"
                 title="Personal insights"
@@ -517,18 +591,27 @@ export default function ProfileScreen() {
                 onAction={() => router.push('/community/post-editor' as never)}
               />
             ) : (
-              ownPosts.map((post) => (
-                <View key={post.id} style={[styles.flatItem, { borderBottomColor: colors.borderSubtle }]}>
-                  <View style={styles.rowBetween}>
-                    <Text style={[styles.cardTitle, { color: colors.text }]} numberOfLines={1}>
-                      {post.title || post.post_type.replace('_', ' ')}
-                    </Text>
-                    <Badge label={post.visibility} color={colors.accent} backgroundColor={colors.accentLight} />
-                  </View>
-                  <Text style={[styles.bodyText, { color: colors.textSecondary }]} numberOfLines={3}>
-                    {post.content}
-                  </Text>
-                </View>
+              ownPosts.map((post, idx) => (
+                <CommunityPost
+                  key={post.id}
+                  post={{
+                    ...post,
+                    author_display_name: post.author_display_name || displayName,
+                    author_username: post.author_username || username,
+                    author_avatar_url: post.author_avatar_url || avatarUrl,
+                  }}
+                  currentUserId={userId}
+                  currentUserDisplayName={displayName}
+                  isLast={idx === ownPosts.length - 1}
+                  onPressAuthor={() => {}}
+                  onPressOptions={() => router.push(`/community/comments/${post.id}` as never)}
+                  onToggleLike={() => {}}
+                  onToggleReaction={() => {}}
+                  onPollVote={() => {}}
+                  onPressComments={() => router.push(`/community/comments/${post.id}` as never)}
+                  onToggleSave={() => {}}
+                  onPressShare={() => handleShareProfile()}
+                />
               ))
             )}
           </View>
@@ -536,21 +619,35 @@ export default function ProfileScreen() {
 
         {section === 'achievements' && (
           <View style={styles.sectionStack}>
-            <FlowCard variant="aurora" radius="standard">
-              <View style={styles.rowBetween}>
-                <View style={styles.flexOne}>
-                  <Text style={[styles.cardTitle, { color: colors.text }]}>Study Milestones</Text>
-                  <Text style={[styles.bodyText, { color: colors.textSecondary, marginTop: 2 }]}>
-                    {earnedCatalog.length} of {ACHIEVEMENTS.length} unlocked · Tap any earned badge to pin to showcase
-                  </Text>
-                </View>
-                <Badge
-                  label={`${Math.round((earnedCatalog.length / Math.max(1, ACHIEVEMENTS.length)) * 100)}%`}
-                  color={colors.accent}
-                  backgroundColor={colors.accentLight}
-                />
+            <View
+              style={{
+                backgroundColor: colors.surface,
+                borderRadius: BorderRadius.xl,
+                padding: Spacing.base,
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: Spacing.md,
+              }}
+            >
+              <ProgressRing
+                size={68}
+                strokeWidth={6}
+                progress={earnedCatalog.length / Math.max(1, ACHIEVEMENTS.length)}
+              >
+                <Text style={{ fontSize: 15, fontWeight: '800', color: colors.text }} tabularNums>
+                  {Math.round((earnedCatalog.length / Math.max(1, ACHIEVEMENTS.length)) * 100)}%
+                </Text>
+              </ProgressRing>
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text style={{ fontSize: 16, fontWeight: '700', color: colors.text }}>
+                  {earnedCatalog.length} of {ACHIEVEMENTS.length} Unlocked
+                </Text>
+                <Text style={{ fontSize: 12, color: colors.textSecondary }}>
+                  Tier: {earnedCatalog.length >= 10 ? 'Master' : earnedCatalog.length >= 5 ? 'Scholar' : 'Seedling'} · Tap any badge for details
+                </Text>
               </View>
-            </FlowCard>
+            </View>
+
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.xs }}>
               {( [
                 ['all', 'All'],
@@ -566,113 +663,335 @@ export default function ProfileScreen() {
                 />
               ))}
             </View>
-            {ACHIEVEMENTS.filter((ach) => {
-              if (badgeCategory === 'all') return true;
-              if (badgeCategory === 'focus') return ach.achievement_type === 'sessions' || ach.achievement_type === 'hours' || ach.achievement_type === 'deep_work';
-              if (badgeCategory === 'consistency') return ach.achievement_type === 'streak';
-              return ach.achievement_type === 'daily_goal' || ach.achievement_type === 'weekly_goal';
-            }).map((ach) => {
-              const unlocked = earnedIds.includes(ach.id);
-              const pinned = pinnedBadgeIds.includes(ach.id);
-              const progressHint =
-                !unlocked && ach.id === 'first_session'
-                  ? `${Math.min(1, completedSessionsCount)} of 1 session`
-                  : !unlocked && ach.id === 'sessions_5'
-                    ? `${Math.min(5, completedSessionsCount)} of 5 sessions`
-                    : !unlocked && ach.id === 'streak_3'
-                      ? `${Math.min(3, currentStreak)} of 3 days`
-                      : !unlocked && ach.id === 'streak_7'
-                        ? `${Math.min(7, currentStreak)} of 7 days`
-                        : null;
-              return (
-                <TouchableOpacity
-                  key={ach.id}
-                  disabled={!unlocked}
-                  onPress={() => togglePinBadge(ach.id)}
-                  accessibilityRole={unlocked ? 'button' : 'none'}
-                  style={[styles.flatAchRow, { borderBottomColor: colors.borderSubtle }]}
-                >
-                  <Text style={styles.achIcon}>{ach.icon}</Text>
-                  <View style={styles.flexOne}>
-                    <Text style={[styles.cardTitle, { color: colors.text }]}>{ach.title}</Text>
-                    <Text style={[styles.caption, { color: colors.textSecondary }]}>
-                      {ach.description}
-                      {progressHint ? ` · ${progressHint}` : ''}
+
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm }}>
+              {ACHIEVEMENTS.filter((ach) => {
+                if (badgeCategory === 'all') return true;
+                if (badgeCategory === 'focus') return ach.achievement_type === 'sessions' || ach.achievement_type === 'hours' || ach.achievement_type === 'deep_work';
+                if (badgeCategory === 'consistency') return ach.achievement_type === 'streak';
+                return ach.achievement_type === 'daily_goal' || ach.achievement_type === 'weekly_goal';
+              }).map((ach) => {
+                const unlocked = earnedIds.includes(ach.id);
+                const pinned = pinnedBadgeIds.includes(ach.id);
+                const ratio =
+                  ach.id === 'first_session'
+                    ? Math.min(1, completedSessionsCount / 1)
+                    : ach.id === 'sessions_5'
+                      ? Math.min(1, completedSessionsCount / 5)
+                      : ach.id === 'streak_3'
+                        ? Math.min(1, currentStreak / 3)
+                        : ach.id === 'streak_7'
+                          ? Math.min(1, currentStreak / 7)
+                          : unlocked ? 1 : 0;
+                const progressLabel =
+                  !unlocked && ach.id === 'first_session'
+                    ? `${Math.min(1, completedSessionsCount)} / 1`
+                    : !unlocked && ach.id === 'sessions_5'
+                      ? `${Math.min(5, completedSessionsCount)} / 5`
+                      : !unlocked && ach.id === 'streak_3'
+                        ? `${Math.min(3, currentStreak)} / 3d`
+                        : !unlocked && ach.id === 'streak_7'
+                          ? `${Math.min(7, currentStreak)} / 7d`
+                          : null;
+
+                return (
+                  <TouchableOpacity
+                    key={ach.id}
+                    onPress={() => setSelectedBadgeId(ach.id)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${ach.title}, ${unlocked ? 'Unlocked' : 'Locked'}`}
+                    style={{
+                      width: '48.2%',
+                      backgroundColor: colors.surface,
+                      borderRadius: BorderRadius.xl,
+                      padding: Spacing.md,
+                      gap: 8,
+                      opacity: unlocked ? 1 : 0.72,
+                    }}
+                  >
+                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                      <View
+                        style={{
+                          width: 42,
+                          height: 42,
+                          borderRadius: 21,
+                          backgroundColor: unlocked ? colors.accentLight : colors.surfaceSecondary,
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                      >
+                        <Ionicons
+                          name={unlocked ? getBadgeVectorIcon(ach.achievement_type) : 'lock-closed-outline'}
+                          size={20}
+                          color={unlocked ? colors.accent : colors.textTertiary}
+                        />
+                      </View>
+                      {pinned ? (
+                        <View style={{ paddingHorizontal: 8, paddingVertical: 2, borderRadius: BorderRadius.full, backgroundColor: colors.warningLight }}>
+                          <Text style={{ fontSize: 10, fontWeight: '700', color: colors.highlight }}>Pinned</Text>
+                        </View>
+                      ) : unlocked ? (
+                        <Ionicons name="checkmark-circle" size={16} color={colors.success} />
+                      ) : null}
+                    </View>
+                    <Text style={{ fontSize: 14, fontWeight: '700', color: colors.text }} numberOfLines={1}>
+                      {ach.title}
                     </Text>
-                  </View>
-                  <Badge
-                    label={pinned ? 'Pinned' : unlocked ? 'Earned' : 'Locked'}
-                    color={pinned ? colors.accent : unlocked ? colors.success : colors.textSecondary}
-                    backgroundColor={pinned || unlocked ? colors.accentLight : colors.surfaceSecondary}
-                  />
-                </TouchableOpacity>
-              );
-            })}
+                    <Text style={{ fontSize: 11.5, color: colors.textSecondary, lineHeight: 15 }} numberOfLines={2}>
+                      {ach.description}
+                    </Text>
+                    {!unlocked && progressLabel ? (
+                      <View style={{ gap: 4, marginTop: 2 }}>
+                        <ProgressBar progress={ratio} height={4} />
+                        <Text style={{ fontSize: 10, fontWeight: '600', color: colors.textTertiary }} tabularNums>
+                          {progressLabel}
+                        </Text>
+                      </View>
+                    ) : null}
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
           </View>
         )}
 
         {section === 'journals' && (
           <View style={styles.sectionStack}>
-            <Button
-              title="Open Journal in Learn"
-              size="sm"
-              onPress={() => router.push('/learn/journal' as never)}
-            />
-            {notes.length === 0 ? (
-              <EmptyState
-                icon="📓"
-                title="No Journal Entries Yet"
-                description="Private by default — write and manage entries in Learn → Journal."
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: Spacing.sm }}>
+              <View style={{ flex: 1 }}>
+                <SearchInput
+                  value={journalQuery}
+                  onChangeText={setJournalQuery}
+                  placeholder="Search journals & reflections…"
+                />
+              </View>
+              <Button
+                title="+ New"
+                size="sm"
+                onPress={() => router.push('/journal/editor' as never)}
               />
-            ) : (
-              notes.slice(0, 20).map((note) => (
-                <TouchableOpacity
-                  key={note.id}
-                  onPress={() => router.push(`/journal/editor?id=${note.id}` as never)}
-                  style={[styles.flatItem, { borderBottomColor: colors.borderSubtle }]}
-                >
-                  <Text style={[styles.cardTitle, { color: colors.text }]} numberOfLines={1}>
-                    {note.title}
-                  </Text>
-                  <Text style={[styles.caption, { color: colors.textSecondary }]} numberOfLines={2}>
-                    {stripMarkdownPreview(note.content)}
-                  </Text>
-                </TouchableOpacity>
-              ))
-            )}
+            </View>
+
+            <View style={{ flexDirection: 'row', gap: Spacing.xs }}>
+              {( [
+                ['all', 'All'],
+                ['pinned', 'Pinned'],
+                ['private', 'Private'],
+              ] as const ).map(([fId, fLabel]) => (
+                <Chip
+                  key={fId}
+                  label={fLabel}
+                  selected={journalFilter === fId}
+                  onPress={() => setJournalFilter(fId)}
+                />
+              ))}
+            </View>
+
+            {(() => {
+              const filteredNotes = notes.filter((n) => {
+                if (journalFilter === 'pinned' && !pinnedNoteIds.includes(n.id)) return false;
+                if (journalQuery.trim()) {
+                  const q = journalQuery.trim().toLowerCase();
+                  return n.title.toLowerCase().includes(q) || n.content.toLowerCase().includes(q);
+                }
+                return true;
+              });
+
+              if (filteredNotes.length === 0) {
+                return (
+                  <EmptyState
+                    icon="📓"
+                    title={notes.length === 0 ? 'Your Knowledge Library Awaits' : 'No Matching Journals'}
+                    description="Private by default — capture calm study reflections and notes."
+                    actionLabel="Create Journal"
+                    onAction={() => router.push('/journal/editor' as never)}
+                  />
+                );
+              }
+
+              return filteredNotes.slice(0, 20).map((note) => {
+                const isPinned = pinnedNoteIds.includes(note.id);
+                return (
+                  <TouchableOpacity
+                    key={note.id}
+                    onPress={() => router.push(`/journal/editor?id=${note.id}` as never)}
+                    activeOpacity={0.85}
+                    style={{
+                      backgroundColor: colors.surface,
+                      borderRadius: BorderRadius.xl,
+                      padding: Spacing.base,
+                      gap: 6,
+                    }}
+                  >
+                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+                        <Ionicons name="lock-closed-outline" size={13} color={colors.textTertiary} />
+                        <Text style={{ fontSize: 15, fontWeight: '700', color: colors.text, flex: 1 }} numberOfLines={1}>
+                          {note.title}
+                        </Text>
+                      </View>
+                      <TouchableOpacity
+                        onPress={() =>
+                          setPinnedNoteIds((prev) =>
+                            prev.includes(note.id) ? prev.filter((id) => id !== note.id) : [...prev, note.id]
+                          )
+                        }
+                        hitSlop={8}
+                        accessibilityRole="button"
+                        accessibilityLabel={isPinned ? 'Unpin journal' : 'Pin journal'}
+                      >
+                        <Ionicons
+                          name={isPinned ? 'pin' : 'pin-outline'}
+                          size={16}
+                          color={isPinned ? colors.accent : colors.textTertiary}
+                        />
+                      </TouchableOpacity>
+                    </View>
+                    <Text style={{ fontSize: 13, color: colors.textSecondary, lineHeight: 18 }} numberOfLines={2}>
+                      {stripMarkdownPreview(note.content)}
+                    </Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 }}>
+                      {note.mood ? (
+                        <View style={{ paddingHorizontal: 8, paddingVertical: 2, borderRadius: BorderRadius.full, backgroundColor: colors.accentLight }}>
+                          <Text style={{ fontSize: 10.5, fontWeight: '600', color: colors.accent }}>{note.mood}</Text>
+                        </View>
+                      ) : null}
+                      <Text style={{ fontSize: 11, color: colors.textTertiary }}>
+                        {new Date(note.updated_at || note.created_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+                      </Text>
+                    </View>
+                  </TouchableOpacity>
+                );
+              });
+            })()}
           </View>
         )}
 
         {section === 'plans' && (
           <View style={styles.sectionStack}>
-            <Button
-              title="Open Study Planner"
-              size="sm"
-              onPress={() => router.push('/planner' as never)}
-            />
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+              <Text style={{ fontSize: 16, fontWeight: '700', color: colors.text }}>
+                Goal Roadmaps ({plans.length})
+              </Text>
+              <Button
+                title="+ New plan"
+                size="sm"
+                onPress={() => router.push('/planner' as never)}
+              />
+            </View>
             {plans.length === 0 ? (
               <EmptyState
                 icon="🗺️"
                 title="No Study Plans Yet"
-                description="Build structured plans and goals inside the canonical Planner."
-                actionLabel="Open Planner"
+                description="Turn big goals into structured milestone roadmaps."
+                actionLabel="Create Plan"
                 onAction={() => router.push('/planner' as never)}
               />
             ) : (
-              plans.map((plan) => (
-                <Card key={plan.id} variant="flat" style={styles.flatPlanCard}>
-                  <Text style={[styles.cardTitle, { color: colors.text }]}>{plan.title}</Text>
-                  {plan.description ? (
-                    <Text style={[styles.caption, { color: colors.textSecondary }]} numberOfLines={2}>
-                      {plan.description}
-                    </Text>
-                  ) : null}
-                </Card>
-              ))
+              plans.map((plan) => {
+                const tasksForPlan = planTasks.filter((t) => t.plan_id === plan.id && !t.parent_task_id);
+                const doneCount = tasksForPlan.filter((t) => Boolean(t.completed_at)).length;
+                const totalCount = tasksForPlan.length;
+                const pct = totalCount > 0 ? doneCount / totalCount : 0;
+
+                return (
+                  <TouchableOpacity
+                    key={plan.id}
+                    onPress={() => router.push('/planner' as never)}
+                    activeOpacity={0.85}
+                    style={{
+                      backgroundColor: colors.surface,
+                      borderRadius: BorderRadius.xl,
+                      padding: Spacing.base,
+                      gap: Spacing.sm,
+                    }}
+                  >
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: Spacing.md }}>
+                      <ProgressRing size={50} strokeWidth={5} progress={pct}>
+                        <Text style={{ fontSize: 11, fontWeight: '700', color: colors.text }} tabularNums>
+                          {Math.round(pct * 100)}%
+                        </Text>
+                      </ProgressRing>
+                      <View style={{ flex: 1, gap: 2 }}>
+                        <Text style={{ fontSize: 16, fontWeight: '700', color: colors.text }} numberOfLines={1}>
+                          {plan.title}
+                        </Text>
+                        {plan.description ? (
+                          <Text style={{ fontSize: 12, color: colors.textSecondary }} numberOfLines={1}>
+                            {plan.description}
+                          </Text>
+                        ) : null}
+                        <Text style={{ fontSize: 11.5, color: colors.accent, fontWeight: '600' }}>
+                          {totalCount > 0 ? `${doneCount} of ${totalCount} milestones done` : 'Tap to add milestones →'}
+                        </Text>
+                      </View>
+                      <Ionicons name="chevron-forward" size={18} color={colors.textTertiary} />
+                    </View>
+                  </TouchableOpacity>
+                );
+              })
             )}
           </View>
         )}
       </ScrollView>
+
+      {(() => {
+        const selectedAch = ACHIEVEMENTS.find((a) => a.id === selectedBadgeId);
+        if (!selectedAch) return null;
+        const unlocked = earnedIds.includes(selectedAch.id);
+        const pinned = pinnedBadgeIds.includes(selectedAch.id);
+        return (
+          <BottomSheet
+            visible
+            onClose={() => setSelectedBadgeId(null)}
+            title={selectedAch.title}
+            subtitle={unlocked ? 'Unlocked achievement' : 'Locked milestone'}
+          >
+            <View style={{ alignItems: 'center', gap: Spacing.md, paddingBottom: Spacing.md }}>
+              <View
+                style={{
+                  width: 72,
+                  height: 72,
+                  borderRadius: 36,
+                  backgroundColor: unlocked ? colors.accentLight : colors.surfaceSecondary,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <Ionicons
+                  name={unlocked ? getBadgeVectorIcon(selectedAch.achievement_type) : 'lock-closed-outline'}
+                  size={34}
+                  color={unlocked ? colors.accent : colors.textTertiary}
+                />
+              </View>
+              <Text style={{ fontSize: 14, color: colors.textSecondary, textAlign: 'center', lineHeight: 20 }}>
+                {selectedAch.description}
+              </Text>
+              {unlocked ? (
+                <View style={{ flexDirection: 'row', gap: Spacing.sm, width: '100%' }}>
+                  <Button
+                    title={pinned ? 'Unpin from showcase' : 'Pin to profile'}
+                    variant="secondary"
+                    onPress={() => {
+                      togglePinBadge(selectedAch.id);
+                      setSelectedBadgeId(null);
+                    }}
+                    style={{ flex: 1 }}
+                  />
+                  <Button
+                    title="Share"
+                    onPress={() => {
+                      setSelectedBadgeId(null);
+                      handleShareProfile();
+                    }}
+                    style={{ flex: 1 }}
+                  />
+                </View>
+              ) : null}
+            </View>
+          </BottomSheet>
+        );
+      })()}
 
       <StudyStatusSheet
         visible={statusOpen}
@@ -777,8 +1096,8 @@ const styles = StyleSheet.create({
   gridLabel: { fontSize: Typography.fontSize.xs },
   gridValue: { fontSize: Typography.fontSize.lg, fontWeight: '700', fontVariant: ['tabular-nums'] },
   levelStrip: {
-    borderRadius: BorderRadius.lg,
-    borderWidth: 1,
+    borderRadius: BorderRadius.xl,
+    borderWidth: 0,
     padding: Spacing.md,
   },
   levelTitle: { fontSize: Typography.fontSize.sm, fontWeight: '600' },

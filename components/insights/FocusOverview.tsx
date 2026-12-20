@@ -43,8 +43,8 @@ export function FocusOverview({
   const today = recent[recent.length - 1];
   const metric = (label: string, value: string) => (
     <View style={{ flex: 1, gap: 4 }}>
-      <Text style={{ color: '#fff', fontSize: 18, fontWeight: '700' }}>{value}</Text>
-      <Text style={s.caption}>{label}</Text>
+      <Text style={{ color: c.text, fontSize: 18, fontWeight: '700' }}>{value}</Text>
+      <Text style={[s.caption,{color:c.textSecondary}]}>{label}</Text>
     </View>
   );
   const track = (ratio: number, color: string) => (
@@ -56,25 +56,25 @@ export function FocusOverview({
   );
   return (
     <>
-      <View style={s.hero}>
+      <View style={[s.hero,{backgroundColor:c.surface}]}>
         <View style={s.row}>
-          <Text style={s.caption}>FOCUS TIME</Text>
-          <Text style={s.caption}>
+          <Text style={[s.caption,{color:c.textSecondary}]}>Focus trend</Text>
+          <Text style={[s.caption,{color:c.textSecondary}]}>
             {range === 'all' ? 'All time' : recent[0].label + ' – ' + today.label}
           </Text>
         </View>
-        <Text tabularNums style={s.total}>
+        <Text tabularNums style={[s.total,{color:c.text}]}>
           {focusDuration(report.focusSeconds)}
         </Text>
         {change !== null && (
-          <Text style={{ color: '#9df1d8' }}>
+          <Text style={{ color: c.accent }}>
             {change > 0 ? '+' : ''}
-            {change}% vs. previous {range} days
+            {change}% vs. previous {range} {range===1?'day':'days'}
           </Text>
         )}
         {active ? (
           <>
-            <Text accessibilityLiveRegion="polite" style={s.caption}>
+            <Text accessibilityLiveRegion="polite" style={[s.caption,{color:c.textSecondary}]}>
               {selected.caption} · {focusDuration(selected.seconds)}
             </Text>
             <ScrollView
@@ -91,22 +91,22 @@ export function FocusOverview({
                   onPress={() => select(b.key)}
                   style={s.column}
                 >
-                  <View style={s.rail}>
+                  <View style={[s.rail,{backgroundColor:c.surfaceSecondary}]}>
                     <View
                       style={{
                         height: b.seconds ? Math.max(5, (b.seconds / max) * 96) : 0,
-                        backgroundColor: b === selected ? '#8DEBD1' : '#AEA5FF',
+                        backgroundColor: b === selected ? c.highlight : c.accent,
                         borderRadius: 9,
                       }}
                     />
                   </View>
-                  <Text style={{ fontSize: 11, color: b === selected ? '#8DEBD1' : '#E2E1FC' }}>
+                  <Text style={{ fontSize: 11, color: b === selected ? c.accent : c.textSecondary }}>
                     {b.label}
                   </Text>
                 </TouchableOpacity>
               ))}
             </ScrollView>
-            <View style={[s.row, { borderTopWidth: 1, borderColor: '#48466D', paddingTop: 14 }]}>
+            <View style={[s.row, { borderTopWidth: 1, borderColor: c.borderSubtle, paddingTop: 14 }]}>
               {metric('Sessions', String(report.completedSessions))}
               {metric('Active days', String(report.activeDays))}
               {metric('Average', focusDuration(report.focusSeconds / report.completedSessions))}
@@ -114,10 +114,10 @@ export function FocusOverview({
           </>
         ) : (
           <>
-            <Text style={s.caption}>Complete a focus session to see your study time and trends here.</Text>
-            <TouchableOpacity accessibilityRole="button" style={s.start} onPress={start}>
-              <Ionicons name="play" size={16} color="#212044" />
-              <Text style={{ fontWeight: '700', color: '#212044' }}>Start focus</Text>
+            <Text style={[s.caption,{color:c.textSecondary}]}>Complete a focus session to see your study time and trends here.</Text>
+            <TouchableOpacity accessibilityRole="button" style={[s.start,{backgroundColor:c.accent}]} onPress={start}>
+              <Ionicons name="play" size={16} color={c.onAccent} />
+              <Text style={{ fontWeight: '700', color: c.onAccent }}>Start focus</Text>
             </TouchableOpacity>
           </>
         )}

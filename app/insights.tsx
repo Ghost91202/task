@@ -14,7 +14,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, usePathname, useRouter } from 'expo-router';
-import { AuraGrowthHorizon } from '../components/illustrations/AuraIllustrations';
+import { ProgressRing } from '../components/ui/ProgressRing';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '../stores/authStore';
 import { useSettingsStore } from '../stores/settingsStore';
@@ -386,7 +386,7 @@ function Insights() {
       onPress={press}
       style={[
         styles.chip,
-        { flexGrow: 1, backgroundColor: selected ? (tab ? colors.surface : colors.accent) : 'transparent' },
+        { flexGrow: 1, backgroundColor: selected ? (tab ? colors.surface : colors.accent) : colors.surfaceSecondary },
       ]}
     >
       <Text
@@ -401,12 +401,12 @@ function Insights() {
     </TouchableOpacity>
   );
   return (
-    <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
+    <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={isGrowthTab ? [] : ['top']}>
       <View style={styles.line}>
         {!isGrowthTab && action('arrow-back', 'Back', () => (router.canGoBack() ? router.back() : router.replace('/')))}
         <Text
           accessibilityRole="header"
-          style={{ flex: 1, fontSize: 24, fontWeight: '800', color: colors.text }}
+          style={{ flex: 1, fontSize: 26, fontWeight: '700', color: colors.text, letterSpacing: -0.4 }}
         >
           Growth
         </Text>
@@ -414,7 +414,25 @@ function Insights() {
         {exportingReport ? (
           <ActivityIndicator />
         ) : (
-          action('share-outline', 'Export report', () => setSheet(true))
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel="Share or export report"
+            onPress={() => setSheet(true)}
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 6,
+              paddingHorizontal: 14,
+              paddingVertical: 8,
+              borderRadius: 999,
+              backgroundColor: colors.surface,
+              borderWidth: 1,
+              borderColor: colors.borderSubtle,
+            }}
+          >
+            <Ionicons name="share-outline" size={14} color={colors.text} />
+            <Text style={{ fontSize: 12, fontWeight: '600', color: colors.text }}>Share card</Text>
+          </TouchableOpacity>
         )}
       </View>
       <View style={[styles.tabs, { backgroundColor: colors.surfaceSecondary }]}>
@@ -423,14 +441,14 @@ function Insights() {
         {chip('Milestones', activeTab === 'achievements', () => setActiveTab('achievements'), true)}
       </View>
       {activeTab !== 'achievements' && (
-        <View style={styles.line}>
-          {([7, 30, 90, 'all'] as const).map((r) =>
-            chip(r === 'all' ? 'All time' : r + ' days', reportRange === r, () => {
+        <View><ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{paddingHorizontal:16,gap:6,paddingVertical:8}}>
+          {([1, 7, 30, 365, 90, 'all'] as const).map((r) =>
+            chip(({1:'Day',7:'Week',30:'Month',365:'Year',90:'90 days',all:'All time'})[r], reportRange === r, () => {
               setReportRange(r);
               setFilterSubjectId(null);
             }),
           )}
-        </View>
+        </ScrollView></View>
       )}
       {loadError && (
         <TouchableOpacity onPress={onRefresh}>
@@ -512,55 +530,27 @@ function Insights() {
         <ScrollView key={activeTab} contentContainerStyle={styles.content} refreshControl={refresh}>
           {activeTab === 'analytics' ? (
             <>
-              <AuraGrowthHorizon
-                height={104}
-                accent={colors.accent}
-                secondary={colors.secondary}
-                highlight={colors.highlight}
-                surface={colors.surfaceSecondary}
-              />
-              <StudySpaces key={userId} owner={userId} mode="report" sessions={exportSessions} events={reportInterruptions} />
-              <FocusOverview
-                key={reportRange}
-                range={reportRange}
-                now={reportNow}
-                report={report}
-                insights={focusInsights}
-                subjects={subjects}
-                goal={dailyGoalMinutes}
-                change={focusChangePercent}
-                history={history}
-                start={() => router.push('/(tabs)/timer')}
-              />
-              <TouchableOpacity
-                accessibilityRole="button"
-                style={[
-                  styles.between,
-                  { backgroundColor: colors.accentLight, padding: 16, borderRadius: 16 },
-                ]}
-                onPress={() => router.push('/insights/weekly-recap' as never)}
-              >
-                <Text style={{ fontWeight: '700', color: colors.accent }}>Weekly recap</Text>
-                <Ionicons name="arrow-forward" color={colors.accent} size={19} />
-              </TouchableOpacity>
               {!hideProductivityScore && (
                 <Card variant="outlined" style={styles.reportCard}>
                   <View style={styles.scoreHeaderRow}>
-                    <View style={{ flex: 1 }}>
-                      <Text style={[styles.chartTitle, { color: colors.text, marginTop: 0 }]}>
-                        Productivity Score
-                      </Text>
-                      <Text style={[styles.cardSubtitle, { color: colors.textSecondary }]}>
-                        {productivityScore.summary}
-                      </Text>
-                    </View>
-                    <View style={[styles.scoreBadge, { backgroundColor: colors.accentLight }]}>
-                      <Text style={[styles.scoreBadgeValue, { color: colors.accent }]}>
-                        {productivityScore.score === null ? '—' : productivityScore.score}
-                      </Text>
-                      <Text style={[styles.scoreBadgeTier, { color: colors.accent }]}>
-                        {productivityScore.tier}
-                      </Text>
+                    <ProgressRing size={104} strokeWidth={6} progress={(productivityScore.score??0)/100}>
+                      <ProgressRing size={86} strokeWidth={5} progress={report.consistencyPercent/100} color={colors.highlight}>
+                        <ProgressRing size={70} strokeWidth={5} progress={(report.completionRate??0)/100} color={colors.secondary}>
+                          <Text style={{fontSize:20,fontWeight:'700',color:colors.text}}>{productivityScore.score??'—'}</Text>
+                          <Text style={{fontSize:11,color:colors.textSecondary}}>Score</Text>
+                        </ProgressRing>
+                      </ProgressRing>
+                    </ProgressRing>
+                    <View style={{flex:1,gap:9}}>
+                      {[
+                        ['Focus time',focusDuration(report.focusSeconds),colors.accent],
+                        ['Consistency',report.consistencyPercent+'%',colors.highlight],
+                        ['Completion',report.completionRate===null?'—':report.completionRate+'%',colors.secondary],
+                      ].map(([label,value,tint])=><View key={label} style={{flexDirection:'row',alignItems:'center',flexWrap:'wrap',gap:5}}>
+                        <View style={{width:7,height:7,backgroundColor:tint,borderRadius:4}}/>
+                        <Text style={{fontSize:12,color:colors.textSecondary,flexGrow:1}}>{label}</Text>
+                        <Text style={{fontSize:13,color:colors.text,fontWeight:'600'}}>{value}</Text>
+                      </View>)}
                     </View>
                   </View>
                   <TouchableOpacity
@@ -574,6 +564,7 @@ function Insights() {
                   </TouchableOpacity>
                   {details && (
                     <View style={styles.scoreFactorsList}>
+                      <Text style={{color:colors.textSecondary}}>{productivityScore.tier} · {productivityScore.summary}</Text>
                       {productivityScore.factors.map((factor) => (
                         <View key={factor.key} style={styles.scoreFactorRow}>
                           <View style={{ flex: 1 }}>
@@ -598,6 +589,36 @@ function Insights() {
                   )}
                 </Card>
               )}
+              {focusInsights.bestStartWindow && (
+                <View style={{padding:16,borderRadius:20,backgroundColor:colors.surfaceSecondary,gap:5}}>
+                  <Text style={{fontWeight:'700',color:colors.text}}>Peak window · {focusInsights.bestStartWindow}</Text>
+                  <Text style={{color:colors.textSecondary}}>Based on {focusInsights.sessionCount} sessions in this period.</Text>
+                </View>
+              )}
+              <FocusOverview
+                key={reportRange}
+                range={reportRange}
+                now={reportNow}
+                report={report}
+                insights={focusInsights}
+                subjects={subjects}
+                goal={dailyGoalMinutes}
+                change={focusChangePercent}
+                history={history}
+                start={() => router.push('/(tabs)/timer')}
+              />
+              <TouchableOpacity
+                accessibilityRole="button"
+                style={[
+                  styles.between,
+                  { backgroundColor: colors.accentLight, padding: 16, borderRadius: 16 },
+                ]}
+                onPress={() => router.push('/insights/weekly-recap' as never)}
+              >
+                <Text style={{ fontWeight: '700', color: colors.accent }}>Weekly recap</Text>
+                <Ionicons name="arrow-forward" color={colors.accent} size={19} />
+              </TouchableOpacity>
+              <StudySpaces key={userId} owner={userId} mode="report" sessions={exportSessions} events={reportInterruptions} />
             </>
           ) : (
             <>
@@ -796,7 +817,7 @@ function Insights() {
         visible={sheet}
         onClose={() => setSheet(false)}
         title="Export report"
-        subtitle={reportRange === 'all' ? 'All time' : 'Last ' + reportRange + ' days'}
+        subtitle={reportRange === 1 ? 'Today' : reportRange === 'all' ? 'All time' : 'Last ' + reportRange + ' days'}
       >
         {(['pdf', 'csv', 'json'] as const).map((f) => (
           <TouchableOpacity

@@ -1,16 +1,60 @@
 -- Merging decision tree log ---
 manifest
-ADDED from /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/build/intermediates/tmp/ProcessLibraryManifest/release/tempAndroidManifest15592622519538566003.xml:2:13-83
-INJECTED from /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/build/intermediates/tmp/ProcessLibraryManifest/release/tempAndroidManifest15592622519538566003.xml:2:13-83
+ADDED from /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/AndroidManifest.xml:1:1-19:12
+INJECTED from /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/AndroidManifest.xml:1:1-19:12
 	package
-		INJECTED from /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/build/intermediates/tmp/ProcessLibraryManifest/release/tempAndroidManifest15592622519538566003.xml
+		INJECTED from /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/AndroidManifest.xml
 	xmlns:android
-		ADDED from /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/build/intermediates/tmp/ProcessLibraryManifest/release/tempAndroidManifest15592622519538566003.xml:2:23-81
+		ADDED from /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/AndroidManifest.xml:1:11-69
+uses-permission#android.permission.SYSTEM_ALERT_WINDOW
+ADDED from /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/AndroidManifest.xml:2:3-75
+	android:name
+		ADDED from /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/AndroidManifest.xml:2:20-73
+uses-permission#android.permission.FOREGROUND_SERVICE
+ADDED from /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/AndroidManifest.xml:3:3-74
+	android:name
+		ADDED from /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/AndroidManifest.xml:3:20-72
+uses-permission#android.permission.FOREGROUND_SERVICE_SPECIAL_USE
+ADDED from /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/AndroidManifest.xml:4:3-86
+	android:name
+		ADDED from /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/AndroidManifest.xml:4:20-84
+uses-permission#android.permission.POST_NOTIFICATIONS
+ADDED from /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/AndroidManifest.xml:5:3-74
+	android:name
+		ADDED from /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/AndroidManifest.xml:5:20-72
+queries
+ADDED from /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/AndroidManifest.xml:6:3-11:13
+intent#action:name:android.intent.action.VIEW+data:scheme:upi
+ADDED from /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/AndroidManifest.xml:7:5-10:14
+action#android.intent.action.VIEW
+ADDED from /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/AndroidManifest.xml:8:7-58
+	android:name
+		ADDED from /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/AndroidManifest.xml:8:15-56
+data
+ADDED from /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/AndroidManifest.xml:9:7-35
+	android:scheme
+		ADDED from /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/AndroidManifest.xml:9:13-33
+application
+ADDED from /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/AndroidManifest.xml:12:3-18:17
+service#expo.modules.digitalwellbeing.SmartShieldService
+ADDED from /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/AndroidManifest.xml:13:5-17:15
+	android:exported
+		ADDED from /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/AndroidManifest.xml:13:49-73
+	android:foregroundServiceType
+		ADDED from /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/AndroidManifest.xml:14:7-49
+	android:name
+		ADDED from /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/AndroidManifest.xml:13:14-48
+property#android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE
+ADDED from /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/AndroidManifest.xml:15:7-16:111
+	android:value
+		ADDED from /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/AndroidManifest.xml:16:9-109
+	android:name
+		ADDED from /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/AndroidManifest.xml:15:17-76
 uses-sdk
-INJECTED from /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/build/intermediates/tmp/ProcessLibraryManifest/release/tempAndroidManifest15592622519538566003.xml reason: use-sdk injection requested
-INJECTED from /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/build/intermediates/tmp/ProcessLibraryManifest/release/tempAndroidManifest15592622519538566003.xml
-INJECTED from /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/build/intermediates/tmp/ProcessLibraryManifest/release/tempAndroidManifest15592622519538566003.xml
+INJECTED from /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/AndroidManifest.xml reason: use-sdk injection requested
+INJECTED from /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/AndroidManifest.xml
+INJECTED from /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/AndroidManifest.xml
 	android:targetSdkVersion
-		INJECTED from /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/build/intermediates/tmp/ProcessLibraryManifest/release/tempAndroidManifest15592622519538566003.xml
+		INJECTED from /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/AndroidManifest.xml
 	android:minSdkVersion
-		INJECTED from /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/build/intermediates/tmp/ProcessLibraryManifest/release/tempAndroidManifest15592622519538566003.xml
+		INJECTED from /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/AndroidManifest.xml

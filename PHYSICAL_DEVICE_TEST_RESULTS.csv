@@ -1,0 +1,36 @@
+Candidate,Device,Date IST,Scenario,Result,Observation,Evidence
+a7d1104a,SM-E556B Android 16,2026-12-20,In-place update,PASS,Installed SHA-256 matches checked artifact,ADB install and pm path checksum
+a7d1104a,SM-E556B Android 16,2026-12-20,Selection retained,PASS,YouTube retained its 15 minute limit,Apps screen
+a7d1104a,SM-E556B Android 16,2026-12-20,Protection after update,FAIL,Service disconnected until Start Smart Shield was tapped,Overview and service count
+a7d1104a,SM-E556B Android 16,2026-12-20,Manual restart,PASS,Service resumed and verified selected package,qa/fortress/intelligence/full.log
+a7d1104a,SM-E556B Android 16,2026-12-20,Fullscreen,PASS,YouTube manual block visible,qa/fortress/intelligence/full.log
+a7d1104a,SM-E556B Android 16,2026-12-20,Temporary access,PASS,30s option accepted while manual and daily restrictions applied,qa/fortress/intelligence/pass.log
+a7d1104a,SM-E556B Android 16,2026-12-20,Automatic reblock,PASS,No overlay at 11:43:41 and visible at 11:43:42 after grant at 11:43:11,qa/fortress/intelligence/pass.log
+a7d1104a,SM-E556B Android 16,2026-12-20,Allowed Calculator,PASS,Service active and overlay absent,qa/fortress/intelligence/base.log
+a7d1104a,SM-E556B Android 16,2026-12-20,Split top and bottom,FAIL,YouTube visible beside Calculator without overlay after swap,qa/fortress/intelligence/split.log
+a7d1104a,SM-E556B Android 16,2026-12-20,Popup,FAIL,YouTube freeform above Calculator without overlay,qa/fortress/intelligence/popup.log
+a7d1104a,SM-E556B Android 16,2026-12-20,Resize,FAIL,710 by 930 freeform without overlay,qa/fortress/intelligence/restore.log and popup.log
+a7d1104a,SM-E556B Android 16,2026-12-20,Restore fullscreen,PASS,Overlay returned,qa/fortress/intelligence/restore.log
+a7d1104a,SM-E556B Android 16,2026-12-20,Reports,PARTIAL,Day 20 min 3 sessions / week 32 min 6 sessions / month 60 min 9 sessions. Raw totals not independently audited,Reports screen
+a7d1104a,SM-E556B Android 16,2026-12-20,Sharing,BLOCKED,Could not verify profile settings,Reports screen
+a7d1104a,SM-E556B Android 16,2026-12-20,PiP and Edge panel,NOT RUN,Previous version PiP failed,No candidate evidence
+a7d1104a,SM-E556B Android 16,2026-12-20,Reboot offline clock and lifecycle,NOT RUN,Pending isolated test,No candidate evidence
+a7d1104a,SM-E556B Android 16,2026-12-20,Emergency and payments,NOT RUN,No payment actions taken,No candidate evidence
+a7d1104a,SM-E556B Android 16,2026-12-20,Strict schedules and shared budgets,NOT RUN,Owner settings preserved,No candidate evidence
+a7d1104a,SM-E556B Android 16,2026-12-20,Social RLS presence and coaching,NOT RUN,Requires isolated accounts and history,No candidate evidence
+a7d1104a,SM-E556B Android 16,2026-12-20,Rapid switching,PASS,Five YouTube overlays and five clear Calculator samples plus clear return to 7ask,qa/fortress/intelligence/rapid.log
+a7d1104a,SM-E556B Android 16,2026-12-20,Allowed PiP with restricted fullscreen,PARTIAL,Local Chrome video remained pinned while YouTube overlay was present. Restricted PiP not tested,qa/fortress/intelligence/pip-pair.log
+c8ce5c2b,SM-E556B Android 16,2026-12-20,Update and launch,PASS,Release-mode QA hash matched and same owner recovered service on foreground launch,qa/fortress/intelligence/final-full.log
+c8ce5c2b,SM-E556B Android 16,2026-12-20,Fullscreen,PASS,YouTube overlay present and service active,qa/fortress/intelligence/final-full.log
+c8ce5c2b,SM-E556B Android 16,2026-12-20,Cooldown persistence,PASS,Next request displayed as 12:13 pm after earlier 11:43 pass,Overlay
+c8ce5c2b,SM-E556B Android 16,2026-12-20,Split bottom,FAIL,Warning present but no overlay,qa/fortress/intelligence/final-mixed.log
+c8ce5c2b,SM-E556B Android 16,2026-12-20,Split top,FAIL,Warning present but no overlay,qa/fortress/intelligence/final-mixed.log
+c8ce5c2b,SM-E556B Android 16,2026-12-20,Popup,FAIL,Warning present but no overlay,qa/fortress/intelligence/final-mixed.log
+c8ce5c2b,SM-E556B Android 16,2026-12-20,Resized popup,FAIL,710 by 930 warning present but no overlay,qa/fortress/intelligence/final-mixed.log
+c8ce5c2b,SM-E556B Android 16,2026-12-20,Warning lifecycle,PASS,Four mixed notifications and two fullscreen clears with overlay restored,qa/fortress/intelligence/final-mixed.log
+c8ce5c2b,SM-E556B Android 16,2026-12-20,Emergency stop,PASS,Service and overlay stopped and stayed off after returning to app,qa/fortress/intelligence/final-emergency.log
+c8ce5c2b,SM-E556B Android 16,2026-12-20,History,PARTIAL,One pass 30 seconds and one emergency exit reflected on screen,Reports
+c8ce5c2b,SM-E556B Android 16,2026-12-20,Profile controls,PARTIAL,All five displayed Only me. No cross-account proof,Reports
+c8ce5c2b,SM-E556B Android 16,2026-12-20,Remaining routes,NOT RUN,PiP Edge widgets notifications clones external displays offline permission loss reboot and payments,No final candidate evidence
+c8ce5c2b,SM-E556B Android 16,2026-12-20,Remaining rules,NOT RUN,New and long grants shared budgets strict schedules timezone midnight live presence and cross-account RLS,No final candidate evidence
+c8ce5c2b,SM-E556B Android 16,2026-12-20,Rapid switching,PASS,5 blocked YouTube and 5 clear Calculator samples. Service active on return to 7ask,qa/fortress/intelligence/final-rapid.log

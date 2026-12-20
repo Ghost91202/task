@@ -38,6 +38,8 @@ export interface AndroidPermissionHealth {
 	accessibilityEnabled: boolean;
 	accessibilityConnected: boolean;
 	accessibilityConsent?: boolean;
+  mixedWindow?: boolean;
+  allowance?: {seconds:number;requests:number;next:number;options:number[]};
   smartAvailable?: boolean;
   smartEnabled?: boolean;
   smartRunning?: boolean;
@@ -66,7 +68,8 @@ interface DigitalWellbeingNativeModule {
 	hasAccessibilityAccess(): boolean;
 	hasUsageAccess(): boolean;
 	isIgnoringBatteryOptimizations(): boolean;
-	getPermissionHealth(): AndroidPermissionHealth;
+	getAllowanceHistory?(owner: string): Promise<string>;
+  getPermissionHealth(): AndroidPermissionHealth;
 	setAccessibilityConsent(consented: boolean): void;
 	openAccessibilitySettings(): void;
 	openAppInfoSettings(): void;
@@ -213,3 +216,9 @@ export async function getMostUsedApps(days = 1): Promise<MostUsedAppSnapshot[]> 
 
 export const workspacePreview = async () => nativeModule?.workspacePreview?.() ?? null;
 export const studyArea = async () => nativeModule?.studyArea?.() ?? null;
+
+
+export async function allowanceHistory(owner: string) {
+  const raw = await nativeModule?.getAllowanceHistory?.(owner);
+  return raw ? JSON.parse(raw) as import('../../utils/fortressInsights').History : null;
+}

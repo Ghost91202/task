@@ -491,10 +491,12 @@ export default function ConversationScreen() {
                   <View
                     style={[
                       styles.bubble,
-                      {
-                        backgroundColor: isMine ? colors.accentLight : colors.surface,
-                        borderColor: item.delivery_state === 'failed' ? colors.danger : isMine ? activeAccent : colors.borderSubtle,
-                      },
+                      isMine
+                        ? { backgroundColor: colors.accentLight, borderBottomRightRadius: 6 }
+                        : { backgroundColor: colors.surface, borderBottomLeftRadius: 6 },
+                      item.delivery_state === 'failed'
+                        ? { borderWidth: 1, borderColor: colors.danger }
+                        : { borderWidth: 0 },
                     ]}
                   >
                     {!isMine && conv?.kind === 'group' && (
@@ -549,7 +551,7 @@ export default function ConversationScreen() {
                           typeof item.metadata?.duration_seconds === 'number' ? item.metadata.duration_seconds : 5
                         }
                         waveform={Array.isArray( item.metadata?.waveform ) ? ( item.metadata.waveform as number[] ) : []}
-                        isSelf={false}
+                        isSelf={isMine}
                         allowAutoDownload={
                           manualLoadedIds[ item.id ] ||
                           canAutoDownloadAttachment( mediaDownloadMode, connectionType, item.attachment_size_bytes )
@@ -642,15 +644,17 @@ export default function ConversationScreen() {
                         </View>
                       )}
 
-                    <Text
-                      style={[
-                        styles.msgText,
-                        { color: isDeleted ? colors.textTertiary : colors.text },
-                        isDeleted && { fontStyle: 'italic' },
-                      ]}
-                    >
-                      {isDeleted ? 'This message was deleted.' : item.content}
-                    </Text>
+                    {( isDeleted || ( item.message_type !== 'voice' && item.message_type !== 'poll' && item.message_type !== 'study_event' ) ) && (
+                      <Text
+                        style={[
+                          styles.msgText,
+                          { color: isDeleted ? colors.textTertiary : colors.text },
+                          isDeleted && { fontStyle: 'italic' },
+                        ]}
+                      >
+                        {isDeleted ? 'This message was deleted.' : item.content}
+                      </Text>
+                    )}
 
                     <View style={styles.msgFooter}>
                       {!isDeleted && (
@@ -828,59 +832,72 @@ export default function ConversationScreen() {
             />
           </View>
         ) : (
-          <View style={[ styles.composer, { backgroundColor: colors.surface, borderTopColor: colors.borderSubtle } ]}>
-            <TouchableOpacity
-              onPress={() => {
-                setReactionTargetMsg( null );
-                setEmojiOpen( true );
+          <View style={[ styles.composer, { backgroundColor: colors.background, borderTopWidth: 0, paddingHorizontal: Spacing.md, paddingBottom: Spacing.sm } ]}>
+            <View
+              style={{
+                flex: 1,
+                flexDirection: 'row',
+                alignItems: 'flex-end',
+                backgroundColor: colors.surface,
+                borderRadius: 24,
+                paddingHorizontal: 8,
+                paddingVertical: 4,
+                gap: 4,
               }}
-              accessibilityRole="button"
-              accessibilityLabel="Open emoji picker"
-              style={styles.iconBtn}
             >
-              <Ionicons name="happy-outline" size={22} color={colors.textSecondary} />
-            </TouchableOpacity>
-            <TouchableOpacity
-              onPress={() => {
-                void Promise.all( [
-                  learningRepository.getPlans( userId ).then( setMyPlans ),
-                  learningRepository.getDecks( userId ).then( setMyDecks ),
-                  learningRepository.getTasks( userId ).then( setMyTasks ),
-                ] ).catch( () => { } );
-                setAttachOpen( true );
-              }}
-              accessibilityRole="button"
-              accessibilityLabel="Attach file or study action"
-              style={styles.iconBtn}
-            >
-              <Ionicons name="add-circle-outline" size={24} color={colors.textSecondary} />
-            </TouchableOpacity>
-            <TextInput
-              value={draft}
-              onChangeText={( val ) => {
-                setDraft( val );
-                if ( conversationId ) {
-                  sendTypingSignal(
-                    conversationId,
-                    userId,
-                    user?.display_name || 'Someone',
-                    showTypingSetting,
-                    Boolean( val.trim() )
-                  );
-                }
-              }}
-              placeholder="Write a message…"
-              placeholderTextColor={colors.textTertiary}
-              multiline
-              maxLength={4000}
-              style={[ styles.input, { color: colors.text, backgroundColor: colors.surfaceSecondary } ]}
-            />
+              <TouchableOpacity
+                onPress={() => {
+                  void Promise.all( [
+                    learningRepository.getPlans( userId ).then( setMyPlans ),
+                    learningRepository.getDecks( userId ).then( setMyDecks ),
+                    learningRepository.getTasks( userId ).then( setMyTasks ),
+                  ] ).catch( () => { } );
+                  setAttachOpen( true );
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Attach file or study action"
+                style={[ styles.iconBtn, { minWidth: 36, minHeight: 36 } ]}
+              >
+                <Ionicons name="add" size={22} color={colors.textSecondary} />
+              </TouchableOpacity>
+              <TextInput
+                value={draft}
+                onChangeText={( val ) => {
+                  setDraft( val );
+                  if ( conversationId ) {
+                    sendTypingSignal(
+                      conversationId,
+                      userId,
+                      user?.display_name || 'Someone',
+                      showTypingSetting,
+                      Boolean( val.trim() )
+                    );
+                  }
+                }}
+                placeholder="Type a message…"
+                placeholderTextColor={colors.textTertiary}
+                multiline
+                maxLength={4000}
+                style={[ styles.input, { color: colors.text, backgroundColor: 'transparent', paddingHorizontal: 4 } ]}
+              />
+              <TouchableOpacity
+                onPress={() => {
+                  setReactionTargetMsg( null );
+                  setEmojiOpen( true );
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Open emoji picker"
+                style={[ styles.iconBtn, { minWidth: 36, minHeight: 36 } ]}
+              >
+                <Ionicons name="happy-outline" size={20} color={colors.textSecondary} />
+              </TouchableOpacity>
+            </View>
             {draft.trim() ? (
               <TouchableOpacity
                 onPress={() => void handleSend()}
                 accessibilityRole="button"
                 accessibilityLabel="Send message"
-                style={[ styles.sendBtn, { backgroundColor: activeAccent } ]}
+                style={[ styles.sendBtn, { backgroundColor: activeAccent, width: 44, height: 44, borderRadius: 22 } ]}
               >
                 <Ionicons name="send" size={18} color={colors.onAccent} />
               </TouchableOpacity>
@@ -889,9 +906,9 @@ export default function ConversationScreen() {
                 onPress={() => setRecordingVoice( true )}
                 accessibilityRole="button"
                 accessibilityLabel="Record voice note"
-                style={[ styles.sendBtn, { backgroundColor: colors.surfaceSecondary } ]}
+                style={[ styles.sendBtn, { backgroundColor: colors.surface, width: 44, height: 44, borderRadius: 22 } ]}
               >
-                <Ionicons name="mic-outline" size={19} color={activeAccent} />
+                <Ionicons name="mic-outline" size={20} color={activeAccent} />
               </TouchableOpacity>
             )}
           </View>

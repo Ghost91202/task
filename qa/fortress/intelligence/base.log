@@ -1,0 +1,25 @@
+    splitscreen
+      moveToSideStage <taskId> <SideStagePosition>
+        Move a task with given id in split-screen mode.
+      setSideStagePosition <SideStagePosition>
+        Sets the position of the side-stage.
+      switchSplitPosition
+        Reverses the split.
+      exitSplitScreen <taskId>
+        Exits split screen and leaves the provided split task on top.
+    transitions
+    help
+        Print this help text.
+  * Task{83497d #611 type=standard A=10252:com.google.android.youtube U=0 visible=true visibleRequested=true mode=fullscreen translucent=false sz=1}
+      * Task{83497d #611 type=standard A=10252:com.google.android.youtube U=0 visible=true visibleRequested=true mode=fullscreen translucent=false sz=1}
+11:43:56
+com.google.android.youtube
+overlay=1
+service=1
+Status: ok
+  * Task{31ae099 #594 type=standard A=10318:com.sec.android.app.popupcalculator U=0 visible=true visibleRequested=true mode=fullscreen translucent=false sz=1}
+      * Task{31ae099 #594 type=standard A=10318:com.sec.android.app.popupcalculator U=0 visible=true visibleRequested=true mode=fullscreen translucent=false sz=1}
+11:43:57
+com.sec.android.app.popupcalculator
+overlay=0
+service=1

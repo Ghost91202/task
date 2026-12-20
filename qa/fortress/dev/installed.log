@@ -1,0 +1,13 @@
+3db1c49c9d84a30e6e9ca97de1305c1e51926e752d0d06cfc96bb31de740bbef  /tmp/7ask-current/installed.apk
+      A: android:name(0x01010003)="android.permission.SYSTEM_ALERT_WINDOW" (Raw: "android.permission.SYSTEM_ALERT_WINDOW")
+            A: android:scheme(0x01010027)="focus" (Raw: "focus")
+            A: android:scheme(0x01010027)="exp+7ask" (Raw: "exp+7ask")
+        A: android:name(0x01010003)="expo.modules.digitalwellbeing.SmartShieldService" (Raw: "expo.modules.digitalwellbeing.SmartShieldService")
+Starting: Intent { cmp=com.anonymous.APP/.MainActivity }
+Warning: Activity not started, its current task has been brought to the front
+Status: ok
+LaunchState: HOT
+Activity: com.anonymous.APP/.MainActivity
+TotalTime: 703
+WaitTime: 706
+Complete

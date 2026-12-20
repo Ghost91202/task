@@ -1,0 +1,17 @@
+GET_USAGE_STATS: allow
+No operations.
+Default mode: default
+        android.permission.POST_NOTIFICATIONS: granted=true, flags=[ USER_SET|USER_SENSITIVE_WHEN_GRANTED|USER_SENSITIVE_WHEN_DENIED]
+        android.permission.POST_NOTIFICATIONS: granted=false, flags=[ USER_SENSITIVE_WHEN_GRANTED|USER_SENSITIVE_WHEN_DENIED]
+           TOTAL PSS:   219039            TOTAL RSS:   318140       TOTAL SWAP PSS:    14987
+Total frames rendered: 3596
+Janky frames: 174 (4.84%)
+Janky frames (legacy): 1703 (47.36%)
+50th percentile: 9ms
+90th percentile: 15ms
+95th percentile: 17ms
+99th percentile: 81ms
+50th gpu percentile: 3ms
+90th gpu percentile: 5ms
+95th gpu percentile: 6ms
+99th gpu percentile: 8ms

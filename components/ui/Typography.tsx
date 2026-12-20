@@ -74,6 +74,71 @@ export const Caption: React.FC<CustomTextProps> = ({ children, style, color, ali
   );
 };
 
+export const ScreenTitle: React.FC<CustomTextProps> = ({ children, style, color, align = 'left', ...props }) => {
+  const { colors } = useSettingsStore();
+  return (
+    <Text
+      style={[
+        styles.screenTitle,
+        { color: color || colors.text, textAlign: align },
+        style,
+      ]}
+      {...props}
+    >
+      {children}
+    </Text>
+  );
+};
+
+export const SectionTitle: React.FC<CustomTextProps> = ({ children, style, color, align = 'left', ...props }) => {
+  const { colors } = useSettingsStore();
+  return (
+    <Text
+      style={[
+        styles.sectionTitle,
+        { color: color || colors.text, textAlign: align },
+        style,
+      ]}
+      {...props}
+    >
+      {children}
+    </Text>
+  );
+};
+
+export const Metadata: React.FC<CustomTextProps> = ({ children, style, color, align = 'left', ...props }) => {
+  const { colors } = useSettingsStore();
+  return (
+    <Text
+      style={[
+        styles.metadata,
+        { color: color || colors.textSecondary, textAlign: align },
+        style,
+      ]}
+      {...props}
+    >
+      {children}
+    </Text>
+  );
+};
+
+export const NumericStat: React.FC<CustomTextProps> = ({ children, style, color, align = 'left', ...props }) => {
+  const { colors } = useSettingsStore();
+  return (
+    <Text
+      tabularNums
+      style={[
+        styles.numericStat,
+        { color: color || colors.text, textAlign: align },
+        style,
+      ]}
+      {...props}
+    >
+      {children}
+    </Text>
+  );
+};
+
 export const Monospace: React.FC<CustomTextProps> = ({ children, style, color, align = 'center', ...props }) => {
   const { colors } = useSettingsStore();
   return (
@@ -108,6 +173,29 @@ const styles = StyleSheet.create({
     fontSize: Typo.fontSize.xs,
     lineHeight: Typo.fontSize.xs * 1.4,
     letterSpacing: Typo.letterSpacing.wide,
+  },
+  screenTitle: {
+    fontSize: 24,
+    lineHeight: 30,
+    fontWeight: '700',
+    letterSpacing: -0.4,
+  },
+  sectionTitle: {
+    fontSize: 17,
+    lineHeight: 22,
+    fontWeight: '700',
+    letterSpacing: -0.2,
+  },
+  metadata: {
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: '500',
+  },
+  numericStat: {
+    fontSize: 22,
+    lineHeight: 26,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
   monospace: {
     fontSize: Typo.fontSize['5xl'],

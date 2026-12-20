@@ -683,27 +683,90 @@ export default function ActiveStudyRoomScreen() {
           </View>
         )}
 
-        {/* Participant Avatar Strip */}
-        <TouchableOpacity
-          onPress={() => setParticipantsSheetOpen( true )}
-          accessibilityRole="button"
-          accessibilityLabel={`View ${ members.length } participants`}
-          style={styles.avatarStrip}
-        >
-          {visibleAvatars.map( ( m ) => (
-            <Avatar
-              key={m.user_id}
-              name={m.display_name || m.username || 'P'}
-              uri={m.avatar_url}
-              size={36}
-            />
-          ) )}
-          {overflowMembers > 0 && (
-            <View style={[ styles.moreAvatar, { backgroundColor: colors.surfaceSecondary } ]}>
-              <Text style={[ styles.moreAvatarText, { color: colors.textSecondary } ]}>+{overflowMembers}</Text>
-            </View>
-          )}
-        </TouchableOpacity>
+        {/* Visual Coworking Desk Grid */}
+        <View style={{ width: '100%', gap: Spacing.sm, marginTop: Spacing.xs }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+            <Text style={{ fontSize: 13, fontWeight: '700', color: colors.textSecondary }}>
+              Study Desks ({members.length})
+            </Text>
+            <TouchableOpacity onPress={() => setParticipantsSheetOpen( true )} accessibilityRole="button">
+              <Text style={{ fontSize: 12, fontWeight: '600', color: colors.accent }}>View all →</Text>
+            </TouchableOpacity>
+          </View>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm }}>
+            {visibleAvatars.map( ( m ) => {
+              const isMe = m.user_id === userId;
+              const statusLabel =
+                m.status === 'focusing'
+                  ? 'Focusing'
+                  : m.status === 'on_break'
+                    ? 'On break'
+                    : m.status === 'paused'
+                      ? 'Paused'
+                      : m.status === 'away'
+                        ? 'Away'
+                        : 'Ready';
+              const statusTone =
+                m.status === 'focusing'
+                  ? colors.accent
+                  : m.status === 'on_break'
+                    ? colors.secondary
+                    : colors.textTertiary;
+
+              return (
+                <TouchableOpacity
+                  key={m.user_id}
+                  onPress={() => setParticipantsSheetOpen( true )}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${ m.display_name || m.username || 'Member' }, ${ statusLabel }`}
+                  style={{
+                    width: '48.2%',
+                    backgroundColor: colors.surface,
+                    borderRadius: BorderRadius.xl,
+                    padding: 12,
+                    alignItems: 'center',
+                    gap: 6,
+                    borderWidth: isMe ? 1.5 : 0,
+                    borderColor: isMe ? colors.accent : 'transparent',
+                  }}
+                >
+                  <Avatar
+                    name={m.display_name || m.username || 'P'}
+                    uri={m.avatar_url}
+                    size={42}
+                  />
+                  <Text style={{ fontSize: 13, fontWeight: '700', color: colors.text }} numberOfLines={1}>
+                    {isMe ? 'You' : ( m.display_name || m.username || 'Member' )}
+                  </Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999, backgroundColor: colors.surfaceSecondary }}>
+                    <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: statusTone }} />
+                    <Text style={{ fontSize: 10.5, fontWeight: '600', color: statusTone }}>
+                      {statusLabel}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+              );
+            } )}
+            {overflowMembers > 0 && (
+              <TouchableOpacity
+                onPress={() => setParticipantsSheetOpen( true )}
+                style={{
+                  width: '48.2%',
+                  backgroundColor: colors.surfaceSecondary,
+                  borderRadius: BorderRadius.xl,
+                  padding: 12,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  minHeight: 104,
+                }}
+              >
+                <Text style={{ fontSize: 15, fontWeight: '700', color: colors.textSecondary }}>
+                  +{overflowMembers} more
+                </Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        </View>
       </ScrollView>
 
       {/* Bottom Secondary Destinations — Chat stays strictly separated from this screen */}

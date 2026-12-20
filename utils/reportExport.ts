@@ -42,7 +42,7 @@ function csvRow(cells: unknown[]): string {
 }
 
 function rangeLabel(range: ReportRange): string {
-  return range === 'all' ? 'All time' : `Last ${range} days`;
+  return range === 1 ? 'Today' : range === 'all' ? 'All time' : `Last ${range} days`;
 }
 
 export function buildReportCsv(payload: ReportExportPayload): string {

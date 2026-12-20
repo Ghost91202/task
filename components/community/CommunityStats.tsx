@@ -491,19 +491,12 @@ export function CommunityStats( {
 
       <SegmentedControl
         options={[
-          { id: 'globe', label: '3D Earth' },
-          { id: 'map', label: '2D Map' },
+          { id: 'globe', label: 'Globe' },
+          { id: 'map', label: 'Map' },
           { id: 'list', label: 'Regions' },
-          { id: 'rooms', label: 'Rooms' },
         ]}
         selectedId={worldView}
-        onSelect={( next ) => {
-          if ( next === 'rooms' ) {
-            router.push( '/(tabs)/timer?view=rooms' as never );
-          } else {
-            setWorldView( next as 'globe' | 'map' | 'list' );
-          }
-        }}
+        onSelect={( next ) => setWorldView( next as 'globe' | 'map' | 'list' )}
       />
 
       {busy ? (
@@ -547,29 +540,11 @@ export function CommunityStats( {
       ) : !world || ( world.countries.length === 0 && activeRoomsCount === 0 && availableRoomsCount === 0 ) ? (
         <>
           {worldView === 'globe' && (
-            <View>
-              <FocusWorldGlobe
-                countries={[]}
-                selectedCountry={null}
-                onSelectCountry={() => { }}
-              />
-              <View style={styles.globeFooterRow}>
-                <Button
-                  title="Region list"
-                  variant="outline"
-                  size="sm"
-                  onPress={() => setWorldView( 'list' )}
-                  style={styles.flexOne}
-                />
-                <Button
-                  title="Choose region"
-                  variant="outline"
-                  size="sm"
-                  onPress={() => setRegionPickerOpen( true )}
-                  style={styles.flexOne}
-                />
-              </View>
-            </View>
+            <FocusWorldGlobe
+              countries={[]}
+              selectedCountry={null}
+              onSelectCountry={() => { }}
+            />
           )}
           {worldView === 'map' && (
             <FocusWorldMap
@@ -604,29 +579,11 @@ export function CommunityStats( {
       ) : (
         <>
           {worldView === 'globe' && (
-            <View>
-              <FocusWorldGlobe
-                countries={world.countries}
-                selectedCountry={selectedCountry}
-                onSelectCountry={( country ) => void handleInspectCountry( country )}
-              />
-              <View style={styles.globeFooterRow}>
-                <Button
-                  title="Region list"
-                  variant="outline"
-                  size="sm"
-                  onPress={() => setWorldView( 'list' )}
-                  style={styles.flexOne}
-                />
-                <Button
-                  title="Choose region"
-                  variant="outline"
-                  size="sm"
-                  onPress={() => setRegionPickerOpen( true )}
-                  style={styles.flexOne}
-                />
-              </View>
-            </View>
+            <FocusWorldGlobe
+              countries={world.countries}
+              selectedCountry={selectedCountry}
+              onSelectCountry={( country ) => void handleInspectCountry( country )}
+            />
           )}
 
           {worldView === 'map' && (

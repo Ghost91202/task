@@ -137,8 +137,8 @@ const styles = StyleSheet.create( {
   },
   container: {
     flexDirection: 'row',
-    borderRadius: BorderRadius.lg,
-    padding: 3,
+    borderRadius: BorderRadius.full,
+    padding: 4,
     borderWidth: 1,
   },
   segment: {
@@ -146,10 +146,10 @@ const styles = StyleSheet.create( {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    minHeight: 44,
-    paddingVertical: 8,
-    paddingHorizontal: 8,
-    borderRadius: BorderRadius.md,
+    minHeight: 40,
+    paddingVertical: 7,
+    paddingHorizontal: 10,
+    borderRadius: BorderRadius.full,
   },
   segmentSelected: {
     elevation: 2,

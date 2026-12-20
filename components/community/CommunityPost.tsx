@@ -246,11 +246,25 @@ export const CommunityPost = React.memo( function CommunityPost( {
         onPress={handleContentPress}
         onLongPress={() => setLevelPickerOpen( ( prev ) => !prev )}
         delayLongPress={320}
-        style={[styles.bodyWrap,
-        post.post_type === 'question' && {borderLeftWidth:3,borderColor:colors.accent,paddingLeft:12},
-        post.post_type === 'achievement' && {backgroundColor:colors.accentLight,borderRadius:18,padding:16}]}>
-        {post.post_type === 'achievement' && <Ionicons name="trophy" size={26} color={colors.accent} />}
-        {post.post_type === 'question' && <Text style={{color:colors.accent,fontWeight:'700',fontSize:12}}>OPEN QUESTION</Text>}
+        style={[
+          styles.bodyWrap,
+          post.post_type === 'achievement' && { backgroundColor: colors.accentLight, borderRadius: 16, padding: 14 },
+          post.post_type === 'shared_resource' && { backgroundColor: colors.surfaceSecondary, borderRadius: 16, padding: 14 },
+        ]}>
+        {post.post_type === 'achievement' && (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 }}>
+            <Ionicons name="trophy" size={18} color={colors.highlight} />
+            <Text style={{ color: colors.accent, fontWeight: '700', fontSize: 12 }}>Milestone reached</Text>
+          </View>
+        )}
+        {post.post_type === 'question' && (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 2 }}>
+            <Ionicons name="help-circle-outline" size={15} color={colors.accent} />
+            <Text style={{ color: colors.accent, fontWeight: '600', fontSize: 12 }}>
+              {post.comments_count > 0 ? `${ post.comments_count } ${ post.comments_count === 1 ? 'answer' : 'answers' }` : 'Needs an answer'}
+            </Text>
+          </View>
+        )}
         {post.title ? (
           <Text style={[ styles.postTitle, { color: colors.text } ]}>{post.title}</Text>
         ) : null}
@@ -564,6 +578,23 @@ export const CommunityPost = React.memo( function CommunityPost( {
         >
           <Ionicons name="share-outline" size={18} color={colors.textSecondary} />
         </TouchableOpacity>
+
+        {post.post_type === 'question' && (
+          <TouchableOpacity
+            onPress={() => onPressComments( post )}
+            accessibilityRole="button"
+            accessibilityLabel="Answer question"
+            style={{
+              paddingHorizontal: 12,
+              paddingVertical: 6,
+              borderRadius: BorderRadius.full,
+              backgroundColor: colors.accentLight,
+              marginLeft: 4,
+            }}
+          >
+            <Text style={{ color: colors.accent, fontSize: 12, fontWeight: '700' }}>Answer →</Text>
+          </TouchableOpacity>
+        )}
       </View>
 
       {previewComment ? (
@@ -589,9 +620,9 @@ export const CommunityPost = React.memo( function CommunityPost( {
 
 const styles = StyleSheet.create( {
   postCard: {
-    borderRadius: BorderRadius.md,
-    borderWidth: StyleSheet.hairlineWidth,
-    padding: Spacing.md,
+    borderRadius: BorderRadius.xl,
+    borderWidth: 0,
+    padding: Spacing.base,
     gap: Spacing.xs,
   },
   repostBanner: {

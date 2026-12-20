@@ -1,6 +1,7 @@
 // Centralized Design System Themes & Color Tokens
 
 export type ThemePalette =
+  | 'elysium'
   | 'auraForest'
   | 'irisCalm'
   | 'midnightSage'
@@ -51,6 +52,77 @@ export const THEME_PALETTES: Record<
   ThemePalette,
   { name: string; description: string; isPremium?: boolean; light: ThemeColors; dark: ThemeColors }
 > = {
+  elysium: {
+    name: 'Elysium',
+    description: 'Make time for what matters — botanical dark & warm canvas light',
+    light: {
+      background: '#F7F6F0',
+      surface: '#FFFFFF',
+      surfaceSecondary: '#ECECE3',
+      elevatedSurface: '#FFFFFF',
+      border: '#D7DCD3',
+      borderSubtle: '#E6EAE1',
+      text: '#192C26',
+      textSecondary: '#54635B',
+      textTertiary: '#627169',
+      accent: '#386B52',
+      onAccent: '#F7F6F0',
+      accentLight: '#DCE9DD',
+      accentMuted: '#4C8267',
+      secondary: '#B7AFDA',
+      highlight: '#8C6825',
+      danger: '#A8423B',
+      dangerLight: '#F7E7E5',
+      warning: '#8C6825',
+      warningLight: '#F7EFE0',
+      success: '#2E6A4C',
+      successLight: '#DCE9DD',
+      tabBar: '#F7F6F0',
+      tabBarBorder: '#E2E6DC',
+      tabBarActivePill: '#DCE9DD',
+      card: '#FFFFFF',
+      shadow: 'rgba(25, 44, 38, 0.06)',
+      overlay: 'rgba(16, 23, 20, 0.56)',
+      timerRing: '#386B52',
+      timerRingBg: '#DCE9DD',
+      breakRing: '#7A71A6',
+      breakRingBg: '#EAE7F4',
+    },
+    dark: {
+      background: '#101714',
+      surface: '#1C2923',
+      surfaceSecondary: '#26362E',
+      elevatedSurface: '#26362E',
+      border: '#32453B',
+      borderSubtle: '#26362E',
+      text: '#F3F0E7',
+      textSecondary: '#A0B0A5',
+      textTertiary: '#8C9E92',
+      accent: '#B8D5BC',
+      onAccent: '#101714',
+      accentLight: '#24382E',
+      accentMuted: '#99BEA0',
+      secondary: '#B7AFDA',
+      highlight: '#D6B77A',
+      danger: '#E88B85',
+      dangerLight: '#362220',
+      warning: '#D6B77A',
+      warningLight: '#332C1D',
+      success: '#8BC99B',
+      successLight: '#1E3528',
+      tabBar: '#101714',
+      tabBarBorder: '#212F28',
+      tabBarActivePill: '#24382E',
+      card: '#1C2923',
+      shadow: 'rgba(0, 0, 0, 0.42)',
+      overlay: 'rgba(8, 12, 10, 0.82)',
+      timerRing: '#B8D5BC',
+      timerRingBg: '#24382E',
+      breakRing: '#B7AFDA',
+      breakRingBg: '#29263B',
+    },
+  },
+
   auraForest: {
     name: 'Aura Forest',
     description: 'Forest Ink, Warm Canvas, Soft Sage, Muted Gold & Quiet Lavender',
@@ -636,8 +708,8 @@ export const ACCENT_COLOR_OPTIONS = [
 ];
 
 export const Colors = {
-  light: THEME_PALETTES.auraForest.light,
-  dark: THEME_PALETTES.auraForest.dark,
+  light: THEME_PALETTES.elysium.light,
+  dark: THEME_PALETTES.elysium.dark,
 };
 
 export type ColorScheme = 'light' | 'dark';

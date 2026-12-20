@@ -201,13 +201,13 @@ export const Button: React.FC<ButtonProps> = ( {
 
 const styles = StyleSheet.create( {
   base: {
-    borderRadius: BorderRadius.md,
+    borderRadius: BorderRadius.full,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
   },
   text: {
     fontWeight: '600',
-    letterSpacing: Typography.letterSpacing.wide,
+    letterSpacing: 0.2,
   },
 } );

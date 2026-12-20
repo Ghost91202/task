@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  Image,
   Platform,
   ScrollView,
   StyleSheet,
@@ -48,7 +49,7 @@ export default function CommunityScreen() {
   const { user, isGuest } = useAuthStore();
   const { colors, communityDailyLimitMinutes, setCommunityDailyLimit, ageProfile } = useSettingsStore();
   const agePolicy = AGE_PROFILES[ageProfile] || AGE_PROFILES.adult;
-  const { unreadCount, refresh: refreshNotifications } = useNotificationStore();
+  const { refresh: refreshNotifications } = useNotificationStore();
   const totalUnreadMessages = useMessagingStore((s) => s.totalUnreadMessages);
   const loadInbox = useMessagingStore((s) => s.loadInbox);
 
@@ -227,7 +228,7 @@ export default function CommunityScreen() {
         <View
           style={[
             styles.composerCard,
-            { backgroundColor: colors.surface, borderColor: colors.borderSubtle },
+            { backgroundColor: colors.surface, borderWidth: 0, borderRadius: BorderRadius.xl },
           ]}
         >
           <TouchableOpacity
@@ -247,8 +248,9 @@ export default function CommunityScreen() {
           <View style={[styles.composerQuickRow, { borderTopColor: colors.borderSubtle }]}>
             {(
               [
-                { type: 'study_tip', icon: 'bulb-outline', label: 'Tip' },
+                { type: 'progress', icon: 'checkmark-circle-outline', label: 'Update' },
                 { type: 'question', icon: 'help-circle-outline', label: 'Question' },
+                { type: 'shared_resource', icon: 'layers-outline', label: 'Resource' },
                 { type: 'poll', icon: 'stats-chart-outline', label: 'Poll' },
               ] as const
             ).map((item) => (
@@ -270,47 +272,77 @@ export default function CommunityScreen() {
       )}
 
       {!worldCollapsed && (
-        <View
-          style={[
-            styles.worldModule,
-            { backgroundColor: colors.surface, borderColor: colors.borderSubtle },
-          ]}
+        <TouchableOpacity
+          onPress={() => router.push('/community/world' as never)}
+          activeOpacity={0.88}
+          accessibilityRole="button"
+          accessibilityLabel="Open Focus World"
+          style={{
+            borderRadius: BorderRadius.xl,
+            overflow: 'hidden',
+            backgroundColor: colors.surface,
+            minHeight: 108,
+            justifyContent: 'center',
+          }}
         >
-          <TouchableOpacity
-            onPress={() => router.push('/community/world' as never)}
-            accessibilityRole="button"
-            accessibilityLabel="Open Focus World"
-            style={styles.worldTouch}
-          >
-            <View style={[styles.worldIcon, { backgroundColor: colors.accentLight }]}>
-              <Ionicons name="globe-outline" size={18} color={colors.accent} />
-            </View>
-            <View style={styles.worldText}>
-              <Text style={[styles.worldTitle, { color: colors.text }]} numberOfLines={1}>
-                Focus World
+          <Image
+            source={require('../../assets/elysium/today_sanctuary.png')}
+            style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, width: '100%', height: '100%' }}
+            resizeMode="cover"
+          />
+          <View
+            style={{
+              position: 'absolute',
+              top: 0,
+              right: 0,
+              bottom: 0,
+              left: 0,
+              backgroundColor: 'rgba(16, 23, 20, 0.72)',
+            }}
+          />
+          <View style={{ padding: Spacing.base, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.sm }}>
+            <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <Text style={{ color: '#F3F0E7', fontSize: 18, fontWeight: '800', letterSpacing: -0.3 }}>
+                  Focus World
+                </Text>
+                <View style={{ backgroundColor: 'rgba(139, 201, 155, 0.22)', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999 }}>
+                  <Text style={{ color: '#8BC99B', fontSize: 10, fontWeight: '700' }}>Rooms</Text>
+                </View>
+              </View>
+              <Text style={{ color: 'rgba(243, 240, 231, 0.8)', fontSize: 12 }} numberOfLines={1}>
+                Study together in quiet focus rooms
               </Text>
-              <Text style={[styles.worldSub, { color: colors.textSecondary }]} numberOfLines={1}>
-                Real study rooms & Bot co-study desks
-              </Text>
             </View>
-            <Ionicons name="chevron-forward" size={16} color={colors.textTertiary} />
-          </TouchableOpacity>
-          <TouchableOpacity
-            onPress={() => setWorldCollapsed(true)}
-            accessibilityRole="button"
-            accessibilityLabel="Collapse Focus World banner"
-            hitSlop={8}
-            style={styles.worldDismiss}
-          >
-            <Ionicons name="close" size={16} color={colors.textTertiary} />
-          </TouchableOpacity>
-        </View>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <View
+                style={{
+                  paddingHorizontal: 14,
+                  paddingVertical: 8,
+                  borderRadius: BorderRadius.full,
+                  backgroundColor: colors.accent,
+                }}
+              >
+                <Text style={{ color: colors.onAccent, fontSize: 12, fontWeight: '700' }}>Explore →</Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => setWorldCollapsed(true)}
+                accessibilityRole="button"
+                accessibilityLabel="Dismiss Focus World banner"
+                hitSlop={8}
+                style={{ width: 28, height: 28, borderRadius: 14, backgroundColor: 'rgba(16,23,20,0.6)', alignItems: 'center', justifyContent: 'center' }}
+              >
+                <Ionicons name="close" size={14} color="#F3F0E7" />
+              </TouchableOpacity>
+            </View>
+          </View>
+        </TouchableOpacity>
       )}
 
       <StoriesStrip refreshSignal={section === 'for_you' ? refreshSignal : 0} hideCreateTile />
 
       {showSavedOnly ? (
-        <View style={[styles.savedNotice, { backgroundColor: colors.surfaceSecondary, borderColor: colors.borderSubtle }]}>
+        <View style={[styles.savedNotice, { backgroundColor: colors.surfaceSecondary, borderWidth: 0, borderRadius: BorderRadius.full }]}>
           <Ionicons name="bookmark" size={14} color={colors.accent} />
           <Text style={[styles.savedNoticeText, { color: colors.text }]}>Showing saved posts</Text>
           <TouchableOpacity
@@ -328,10 +360,29 @@ export default function CommunityScreen() {
   );
 
   return (
-    <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['top']}>
+    <SafeAreaView style={[styles.container, { backgroundColor: colors.background, overflow: 'hidden', width: '100%' }]} edges={['top']}>
       <View style={styles.topChrome}>
         <View style={styles.header}>
-          <Text style={[styles.title, { color: colors.text }]}>Community</Text>
+          <TouchableOpacity
+            onPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)/subjects' as never))}
+            accessibilityRole="button"
+            accessibilityLabel="Back"
+            style={{
+              width: 36,
+              height: 36,
+              borderRadius: 18,
+              backgroundColor: colors.surface,
+              alignItems: 'center',
+              justifyContent: 'center',
+              marginRight: 8,
+              flexShrink: 0,
+            }}
+          >
+            <Ionicons name="arrow-back" size={18} color={colors.text} />
+          </TouchableOpacity>
+          <Text style={[styles.title, { color: colors.text, flex: 1, minWidth: 0 }]} numberOfLines={1}>
+            Community
+          </Text>
           <View style={styles.headerActions}>
             <ExpandableGlobalSearch
               defaultCategory="all"
@@ -339,17 +390,15 @@ export default function CommunityScreen() {
             />
             {!isGuest && (
               <TouchableOpacity
-                onPress={() =>
-                  setSavedOnly(!showSavedOnly)
-                }
+                onPress={() => setSavedOnly(!showSavedOnly)}
                 accessibilityRole="button"
                 accessibilityLabel={showSavedOnly ? 'Show all posts' : 'View saved posts'}
                 accessibilityState={{ selected: showSavedOnly }}
-                style={styles.iconBtn}
+                style={[styles.iconBtn, { backgroundColor: colors.surface, borderRadius: 18, width: 36, height: 36, minWidth: 36, minHeight: 36 }]}
               >
                 <Ionicons
                   name={showSavedOnly ? 'bookmark' : 'bookmark-outline'}
-                  size={20}
+                  size={17}
                   color={showSavedOnly ? colors.accent : colors.text}
                 />
               </TouchableOpacity>
@@ -359,9 +408,9 @@ export default function CommunityScreen() {
                 onPress={() => router.push('/messages' as never)}
                 accessibilityRole="button"
                 accessibilityLabel="Direct and group messages"
-                style={styles.iconBtn}
+                style={[styles.iconBtn, { backgroundColor: colors.surface, borderRadius: 18, width: 36, height: 36, minWidth: 36, minHeight: 36 }]}
               >
-                <Ionicons name="chatbubbles-outline" size={20} color={colors.text} />
+                <Ionicons name="chatbubbles-outline" size={17} color={colors.text} />
                 {totalUnreadMessages > 0 && (
                   <View style={[styles.badgeDot, { backgroundColor: colors.accent }]}>
                     <Text style={[styles.badgeDotText, { color: colors.onAccent }]}>
@@ -371,21 +420,6 @@ export default function CommunityScreen() {
                 )}
               </TouchableOpacity>
             )}
-            <TouchableOpacity
-              onPress={() => router.push('/notifications' as never)}
-              accessibilityRole="button"
-              accessibilityLabel="Notifications inbox"
-              style={styles.iconBtn}
-            >
-              <Ionicons name="notifications-outline" size={20} color={colors.text} />
-              {unreadCount > 0 && (
-                <View style={[styles.badgeDot, { backgroundColor: colors.danger }]}>
-                  <Text style={styles.badgeDotText}>
-                    {unreadCount > 9 ? '9+' : unreadCount}
-                  </Text>
-                </View>
-              )}
-            </TouchableOpacity>
           </View>
         </View>
 

@@ -15,7 +15,7 @@ export const Card: React.FC<CardProps> = ( {
   variant = 'outlined',
   ...props
 } ) => {
-  const { colors } = useSettingsStore();
+  const colors = useSettingsStore( ( s ) => s.colors );
 
   const getStyle = (): ViewStyle => {
     switch ( variant ) {
@@ -23,14 +23,14 @@ export const Card: React.FC<CardProps> = ( {
         return {
           backgroundColor: colors.surface,
           borderWidth: 1,
-          borderColor: colors.border,
+          borderColor: colors.borderSubtle,
         };
       case 'elevated':
         return {
           backgroundColor: colors.elevatedSurface,
           borderWidth: 1,
           borderColor: colors.borderSubtle,
-          ...( Shadows.md ?? {} ),
+          ...( Shadows.sm ?? {} ),
           shadowColor: colors.shadow,
         };
       case 'flat':
@@ -50,7 +50,7 @@ export const Card: React.FC<CardProps> = ( {
 
 const styles = StyleSheet.create( {
   card: {
-    borderRadius: BorderRadius.lg,
+    borderRadius: BorderRadius.xl,
     padding: Spacing.base,
   },
 } );

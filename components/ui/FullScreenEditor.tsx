@@ -13,6 +13,7 @@ interface FullScreenEditorProps {
   title: string;
   subtitle?: string;
   primaryLabel?: string;
+  hideHeaderPrimaryAction?: boolean;
   onBack: () => void;
   onPrimaryAction: () => void | Promise<void>;
   hasUnsavedChanges?: boolean;
@@ -24,6 +25,7 @@ export const FullScreenEditor: React.FC<FullScreenEditorProps> = ( {
   title,
   subtitle,
   primaryLabel = 'Save',
+  hideHeaderPrimaryAction = false,
   onBack,
   onPrimaryAction,
   hasUnsavedChanges = false,
@@ -58,12 +60,14 @@ export const FullScreenEditor: React.FC<FullScreenEditorProps> = ( {
             <Text style={[ styles.subtitle, { color: colors.textSecondary } ]} numberOfLines={1}>{subtitle}</Text>
           ) : null}
         </View>
-        <Button
-          title={primaryLabel}
-          onPress={() => void onPrimaryAction()}
-          loading={saving}
-          size="sm"
-        />
+        {!hideHeaderPrimaryAction && (
+          <Button
+            title={primaryLabel}
+            onPress={() => void onPrimaryAction()}
+            loading={saving}
+            size="sm"
+          />
+        )}
       </View>
 
       <KeyboardAvoidingView

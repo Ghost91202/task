@@ -1,0 +1,18 @@
+Sun Dec 20 06:05:25 IST 2026
+Starting: Intent { cmp=com.sec.android.app.popupcalculator/.Calculator }
+Warning: Activity not started, its current task has been brought to the front
+Status: ok
+LaunchState: HOT
+Activity: com.sec.android.app.popupcalculator/.Calculator
+TotalTime: 361
+WaitTime: 369
+Complete
+    topResumedActivity=ActivityRecord{211444958 u0 com.sec.android.app.popupcalculator/.Calculator t580}
+  * ServiceRecord{329599c u0 com.anonymous.APP/expo.modules.digitalwellbeing.SmartShieldService c:com.anonymous.APP}
+  Window #10 Window{88623f0 u0 com.anonymous.APP/com.anonymous.APP.MainActivity}:
+    mOwnerUid=10421 showForAllUsers=false package=com.anonymous.APP appop=NONE
+    mBaseLayer=21000 mSubLayer=0    mToken=ActivityRecord{239549571 u0 com.anonymous.APP/.MainActivity t590}
+    mActivityRecord=ActivityRecord{239549571 u0 com.anonymous.APP/.MainActivity t590}
+    WindowStateAnimator{aa89851 com.anonymous.APP/com.anonymous.APP.MainActivity}:
+     topApp=ActivityRecord{239549571 u0 com.anonymous.APP/.MainActivity t590}
+     snapshot=TaskSnapshot{ mId=1797726925459 mCaptureTime=29085182705830 mTopActivityComponent=com.anonymous.APP/.MainActivity mSnapshot=android.hardware.HardwareBuffer@d7fd0a8 (1080x2400) mColorSpace=sRGB IEC61966-2.1 (id=0, model=RGB) mOrientation=1 mRotation=0 mTaskSize=Point(1080, 2400) mContentInsets=[0,82][0,39] mLetterboxInsets=[0,0][0,0] mIsLowResolution=false mIsRealSnapshot=true mWindowingMode=1 mAppearance=0 mIsTranslucent=false mHasImeSurface=false mInternalReferences=2 mWriteToParcelCount=0 mUiMode=21 mDensityDpi=420

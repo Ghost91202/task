@@ -1,7 +1,7 @@
 import React, {useEffect,useState} from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {useAuthStore} from '../../stores/authStore';
-import { ScrollView, TouchableOpacity, View } from 'react-native';
+import { Image, ScrollView, TouchableOpacity, View } from 'react-native';
 import Svg, { Circle, Ellipse, Path, Rect } from 'react-native-svg';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { useAvatarStore } from '../../stores/avatarStore';
@@ -24,9 +24,9 @@ const palettes = [
   ['#16322D','#7BA390','#E4CC93'],['#2A3033','#6E7C7E','#EBD0A4'],['#24312C','#A9BEB0','#F1E7CF']
 ];
 
-export function DailyWorkspace({hour, tasks, minutes, onCustomize, onTap, onFocus, onAdd, active}: {
-  hour:number; tasks:number; minutes:number; active:boolean;
-  onCustomize:()=>void; onTap:()=>void; onFocus:()=>void; onAdd:()=>void;
+export function DailyWorkspace({hour, tasks, minutes, onCustomize, onTap}: {
+  hour:number; tasks:number; minutes:number;
+  onCustomize:()=>void; onTap:()=>void;
 }) {
   const {avatarId, avatarEnabled, experienceMode} = useSettingsStore();
   const state = useAvatarStore(s=>s.state);
@@ -55,8 +55,77 @@ export function DailyWorkspace({hour, tasks, minutes, onCustomize, onTap, onFocu
   const [wall, sky, light] = scene ? palettes[scene] : skies[period];
   const leaves = Math.min(7, tasks + Math.floor(minutes / 10));
   const cozy = experienceMode === 'comfort';
-  return <View style={{backgroundColor:wall,borderRadius:cozy?30:26,overflow:'hidden',marginBottom:18,borderWidth:1,borderColor:'#ffffff14'}}>
-    <View style={{height:small?92:cozy?162:144}}>
+  const [collapsed, setCollapsed] = useState(false);
+
+  if (collapsed) {
+    return (
+      <TouchableOpacity
+        accessibilityRole="button"
+        accessibilityLabel="Expand sanctuary environment"
+        onPress={() => setCollapsed(false)}
+        style={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          backgroundColor: wall,
+          borderRadius: 18,
+          paddingHorizontal: 14,
+          paddingVertical: 10,
+          marginBottom: 12,
+        }}
+      >
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: light }} />
+          <Text style={{ color: '#F6F5EF', fontWeight: '600', fontSize: 13 }}>{scenes[scene]}</Text>
+        </View>
+        <Text style={{ color: light, fontSize: 12, fontWeight: '600' }}>Show</Text>
+      </TouchableOpacity>
+    );
+  }
+
+  return <View style={{backgroundColor:wall,borderRadius:cozy?24:20,overflow:'hidden',marginBottom:14}}>
+    <View style={{height:small?84:112}}>
+      {scene === 0 ? (
+        <TouchableOpacity
+          activeOpacity={0.9}
+          accessibilityRole="button"
+          accessibilityLabel="Interact with your study sanctuary"
+          onPress={onTap}
+          style={{ width: '100%', height: '100%', position: 'relative' }}
+        >
+          <Image
+            source={require('../../assets/elysium/today_sanctuary.png')}
+            style={{ width: '100%', height: '100%' }}
+            resizeMode="cover"
+          />
+          <View
+            style={{
+              position: 'absolute',
+              top: 0,
+              right: 0,
+              bottom: 0,
+              left: 0,
+              backgroundColor: 'rgba(16, 23, 20, 0.22)',
+            }}
+          />
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel="Collapse sanctuary"
+            onPress={() => setCollapsed(true)}
+            style={{
+              position: 'absolute',
+              top: 8,
+              right: 10,
+              backgroundColor: 'rgba(16, 23, 20, 0.65)',
+              paddingHorizontal: 10,
+              paddingVertical: 4,
+              borderRadius: 999,
+            }}
+          >
+            <Text style={{ color: '#F3F0E7', fontSize: 11, fontWeight: '600' }}>Hide</Text>
+          </TouchableOpacity>
+        </TouchableOpacity>
+      ) : (
       <Svg width="100%" height="100%" viewBox="0 0 340 126" preserveAspectRatio="none">
         {scene===1 || scene===3 ? <>
           <Rect width={340} height={126} fill={sky}/>
@@ -95,7 +164,8 @@ export function DailyWorkspace({hour, tasks, minutes, onCustomize, onTap, onFocu
           <Rect x={139} y={68} height={6} width={leaves*14} rx={3} fill="#639C90"/></>}
         </>}
       </Svg>
-      {avatarEnabled && <View style={{position:'absolute',left:18,bottom:6}}>
+      )}
+      {avatarEnabled && scene !== 0 && <View style={{position:'absolute',left:18,bottom:6}}>
         {tasklingIdentity ? (
           <AvatarRig
             appearance={tasklingIdentity.appearance}
@@ -127,11 +197,6 @@ export function DailyWorkspace({hour, tasks, minutes, onCustomize, onTap, onFocu
         <Text style={{color:light,fontWeight:'700',fontSize:13,letterSpacing:0.2}}>{minutes} min focused   ·   {tasks} {tasks === 1 ? 'task' : 'tasks'} done</Text>
         {avatarEnabled && !!message && <Text numberOfLines={2} style={{color:'#F6F5EF',opacity:0.9,marginTop:5,fontSize:cozy?16:13.5,lineHeight:cozy?22:19}}>{message}</Text>}
       </TouchableOpacity>
-      <View style={{flexDirection:'row',gap:10}}>
-        {['Focus','Task'].map((key,i)=><TouchableOpacity key={key} accessibilityRole="button" onPress={i?onAdd:onFocus} style={{flex:i?1:1.65,minHeight:48,borderRadius:16,backgroundColor:i?'#ffffff1A':light,borderWidth:i?1:0,borderColor:'#ffffff24',justifyContent:'center',alignItems:'center'}}>
-          <Text style={{fontWeight:'700',fontSize:14,color:i?'#F6F5EF':wall}}>{i?'+ Task':active?'Open focus timer':'Start focus'}</Text>
-        </TouchableOpacity>)}
-      </View>
     </View>
   </View>;
 }

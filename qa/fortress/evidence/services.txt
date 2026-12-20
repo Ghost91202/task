@@ -1,0 +1,10 @@
+ACTIVITY MANAGER SERVICES (dumpsys activity services)
+  Connection bindings to services:
+  * ConnectionRecord{952d427 u0 CR FGSA CAPS DEAD com.anonymous.APP.shieldqa/expo.modules.digitalwellbeing.FocusRestrictionAccessibilityService:@51426e6 flags=0x2101001}
+    binding=AppBindRecord{4c05bd6 com.anonymous.APP.shieldqa/expo.modules.digitalwellbeing.FocusRestrictionAccessibilityService:system}
+    conn=android.app.LoadedApk$ServiceDispatcher$InnerConnection@51426e6 flags=0x2101001
+    ongoingCalls=false
+  * ConnectionRecord{ac31d66 u0 CR FGSA CAPS DEAD com.anonymous.APP.shieldqa/expo.modules.digitalwellbeing.FocusRestrictionAccessibilityService:@a24e1c1 flags=0x2101001}
+    binding=AppBindRecord{f667e57 com.anonymous.APP.shieldqa/expo.modules.digitalwellbeing.FocusRestrictionAccessibilityService:system}
+    conn=android.app.LoadedApk$ServiceDispatcher$InnerConnection@a24e1c1 flags=0x2101001
+    ongoingCalls=false

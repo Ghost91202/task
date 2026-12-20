@@ -102,18 +102,19 @@ export const BlockedFeedbackModal: React.FC<BlockedFeedbackModalProps> = ( {
 
           <View style={styles.actions}>
             <Button
-              title="Open focus timer"
+              title="Return to Focus"
               onPress={onReturnToFocus}
+              icon={<Ionicons name="arrow-back" size={16} color={colors.onAccent} />}
               variant="primary"
               size="md"
             />
-            <Button title="View restriction details" onPress={onDetails} variant="outline" size="sm" />
             <Button
-              title="Allow 5 min exception"
+              title="Request 5m access"
               onPress={() => onAllowTemporaryException( feedback.packageName )}
-              variant="outline"
+              variant="secondary"
               size="sm"
             />
+            <Button title="View restriction details" onPress={onDetails} variant="outline" size="sm" />
             <Button
               title="Pause Distraction Shield"
               onPress={onEmergencyExit}

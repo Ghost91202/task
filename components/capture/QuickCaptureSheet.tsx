@@ -353,6 +353,7 @@ export const QuickCaptureSheet: React.FC<QuickCaptureSheetProps> = ( {
             }
             value={input}
             onChangeText={setInput}
+            autoFocus={visible}
             placeholder={
               mode === 'task'
                 ? 'Revise React Native on Monday for 45 minutes'

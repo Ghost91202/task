@@ -8,6 +8,7 @@ version = '1.0.0'
 
 // Only an explicit internal build includes the service bytecode and manifest.
 def advancedShield = providers.environmentVariable('SEVENASK_SHIELD').orNull == 'advanced'
+def windowShield = providers.environmentVariable('SEVENASK_SHIELD').orNull == 'windows'
 android {
   buildFeatures { buildConfig = true }
   if (advancedShield) {
@@ -17,8 +18,16 @@ android {
       manifest.srcFile 'src/advanced/AndroidManifest.xml'
     }
   }
+  if (windowShield) {
+    sourceSets.main {
+      java.srcDir 'src/windows/java'
+      res.srcDir 'src/windows/res'
+      manifest.srcFile 'src/windows/AndroidManifest.xml'
+    }
+  }
   namespace "expo.modules.digitalwellbeing"
   defaultConfig {
+    buildConfigField "boolean", "WINDOW_SHIELD", windowShield.toString()
     buildConfigField "boolean", "ADVANCED_SHIELD", advancedShield.toString()
     versionCode 1
     versionName "1.0.0"

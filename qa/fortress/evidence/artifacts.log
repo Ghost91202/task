@@ -1,0 +1,13 @@
+android/app/build/outputs/apk/release/app-release.apk 25594899 bytes modified Dec 19 22:17:16 2026
+53e1eb03aabe95237281364f98a0934156070ec2307244d93789f5c38f17c5db  android/app/build/outputs/apk/release/app-release.apk
+package: name='com.anonymous.APP' versionCode='1' versionName='1.0.0' platformBuildVersionName='17' 
+V2 Signer: certificate DN: CN=Android Debug, OU=Android, O=Unknown, L=Unknown, ST=Unknown, C=US
+V2 Signer: certificate SHA-256 digest: fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c
+Missing Smart Shield permission: SYSTEM_ALERT_WINDOW
+android/app/build/outputs/apk/shield-qa/7ask-shield-qa.apk 38006464 bytes modified Dec 19 22:22:18 2026
+73853ad58291f3b2dfbae8cddd88bb53ee8ee6df651afd9bc65cb415e775ae01  android/app/build/outputs/apk/shield-qa/7ask-shield-qa.apk
+package: name='com.anonymous.APP.shieldqa' versionCode='1' versionName='1.0.0' platformBuildVersionN
+V2 Signer: certificate DN: CN=Android Debug, OU=Android, O=Unknown, L=Unknown, ST=Unknown, C=US
+V2 Signer: certificate SHA-256 digest: fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c
+Unexpected declaration: BIND_ACCESSIBILITY_SERVICE
+android/app/build/outputs/bundle/release/app-release.aab 34164982 bytes modified Dec 19 14:57:13 2026

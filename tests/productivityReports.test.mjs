@@ -238,7 +238,7 @@ test('local midnight, empty intervals and long histories conserve focus seconds'
   const end = new Date(2026, 11, 19, 4);
   const first = new Date(2026, 11, 13);
   const rows = [session('a',first.toISOString(),'completed',23),session('b',new Date(+first-1).toISOString(),'completed',100),session('c',new Date(2022,0,1).toISOString(),'completed',99)];
-  for(const range of [7,30,90,'all']){
+  for(const range of [1,7,30,90,365,'all']){
     const report=buildProductivityReport(rows,[],[],0,range,end);
     const graph=insightTimeline(report,range,end);
     assert.equal(graph.bars.reduce((n,b)=>n+b.seconds,0),report.focusSeconds);

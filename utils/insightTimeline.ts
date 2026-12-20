@@ -18,12 +18,12 @@ export function insightTimeline(report: ProductivityReport, range: ReportRange, 
     day(i - (range === 'all' ? 84 : range) + 1),
   );
   const bars: { key: string; label: string; caption: string; seconds: number }[] = [];
-  if (range === 'all') {
+  if (range === 'all' || range === 365) {
     // Collapse long histories into years without dropping earlier activity.
-    const first = report.dailyFocusSeconds[0]?.date ?? toLocalDateKey(now);
+    const first = range===365 ? recent[0].date : report.dailyFocusSeconds[0]?.date ?? toLocalDateKey(now);
     const startMonth = Number(first.slice(0, 4)) * 12 + Number(first.slice(5, 7)) - 1;
     const endMonth = now.getFullYear() * 12 + now.getMonth();
-    const yearly = endMonth - startMonth >= 12;
+    const yearly = range === 'all' && endMonth - startMonth >= 12;
     const totals = new Map<string, number>();
     for (const item of report.dailyFocusSeconds) {
       const key = item.date.slice(0, yearly ? 4 : 7);
@@ -44,7 +44,7 @@ export function insightTimeline(report: ProductivityReport, range: ReportRange, 
       });
     }
   } else {
-    const step = range === 7 ? 1 : range === 30 ? 5 : 15;
+    const step = range <= 7 ? 1 : range === 30 ? 5 : 15;
     for (let i = 0; i < recent.length; i += step) {
       const chunk = recent.slice(i, i + step);
       const first = chunk[0],

@@ -6,6 +6,7 @@ import { Alert } from '../../utils/appAlert';
 import React, { useCallback, useEffect, useState } from 'react';
 import { connectivityService } from '../../services/sync/connectivityService';
 import {
+  Image,
   View,
   StyleSheet,
   ScrollView,
@@ -135,7 +136,7 @@ export default function FocusTimerScreen() {
   const [ customDurationModalVisible, setCustomDurationModalVisible ] = useState( false );
   const [ customInput, setCustomInput ] = useState( '45' );
   const [ zenVisible, setZenVisible ] = useState( false );
-  const [ zenTheme, setZenTheme ] = useState<ZenThemeId>( experienceMode === 'minimal' || experienceMode === 'professional' ? 'minimal' : experienceMode === 'comfort' ? 'library' : 'forest' );
+  const [ zenTheme, setZenTheme ] = useState<ZenThemeId>( experienceMode === 'minimal' || experienceMode === 'professional' ? 'minimal' : 'cafe' );
   const [still, setStill] = useState(false);
   useEffect(() => useTimerStore.subscribe((current, previous) => {
     if (current.status === 'idle' && previous.status !== 'idle') setZenVisible(false);
@@ -271,8 +272,11 @@ export default function FocusTimerScreen() {
   const breakOptions = Array.from( new Set( [ defaultShortBreakMinutes, ...BREAK_DURATION_OPTIONS, defaultLongBreakMinutes ] ) ).sort( ( a, b ) => a - b );
   const activeModeLabel = FOCUS_MODES.find( ( m ) => m.id === mode )?.name ?? 'Focus';
 
+  const preparing = status === 'idle' && !isBreak;
+  const minutes = Math.round(durationSeconds / 60);
+  const adjust = (delta:number) => selectMode('custom', Math.max(1, Math.min(360, minutes + delta)));
   return (
-    <SafeAreaView style={[ styles.container, { backgroundColor: bgOverride } ]} edges={[ 'top' ]}>
+    <SafeAreaView style={[ styles.container, { backgroundColor: bgOverride } ]} edges={[]}>
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
@@ -281,30 +285,6 @@ export default function FocusTimerScreen() {
       >
         {!isFullscreenImmersive && (
           <>
-            <View style={styles.header}>
-              <Text style={[ styles.headerTitle, { color: colors.text } ]}>Focus</Text>
-              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                {activeView === 'timer' && (
-                  <TouchableOpacity
-                    onPress={() => setZenVisible( true )}
-                    accessibilityRole="button"
-                    accessibilityLabel="Enter Zen Mode"
-                    style={styles.headerIconBtn}
-                  >
-                    <Ionicons name="expand-outline" size={20} color={colors.textSecondary} />
-                  </TouchableOpacity>
-                )}
-                <TouchableOpacity
-                  onPress={() => setSettingsSheetVisible( true )}
-                  accessibilityRole="button"
-                  accessibilityLabel="Session settings"
-                  style={styles.headerIconBtn}
-                >
-                  <Ionicons name="settings-outline" size={21} color={colors.textSecondary} />
-                </TouchableOpacity>
-              </View>
-            </View>
-
             <View style={styles.topSegmentedWrap}>
               <SegmentedControl
                 options={[
@@ -329,8 +309,8 @@ export default function FocusTimerScreen() {
 
         {activeView === 'timer' && (
           <View style={styles.soloWrap}>
-            {status === 'idle' && <StudySpaces key={userId} owner={userId} mode="timer" />}
-            {!isFullscreenImmersive && (
+
+            {!preparing && !isFullscreenImmersive && (
               <View style={styles.modeStatusRow}>
                 <View style={[ styles.statusPill, { backgroundColor: colors.accentLight } ]}>
                   <Text style={[ styles.statusPillText, { color: colors.accent } ]}>
@@ -350,12 +330,110 @@ export default function FocusTimerScreen() {
               </View>
             )}
 
-            <TouchableOpacity accessibilityRole="button" accessibilityLabel="Choose focus environment" onPress={() => setZenVisible(true)} style={{width:'100%',marginBottom:8}}>
-              <FocusScene scene={zenTheme} height={zenTheme === 'minimal' ? 46 : compact ? 68 : 94} still={still || zenVisible || status === 'paused'} progress={isStopwatch ? elapsedSeconds / (elapsedSeconds + 1500) : durationSeconds > 0 ? 1 - remainingSeconds/durationSeconds : 0}/>
-              <View style={{position:'absolute',left:10,bottom:8,borderRadius:14,backgroundColor:'#0b1029cc',paddingHorizontal:12,paddingVertical:6}}>
-                <Text style={{color:'#fff',fontWeight:'600'}}>{scenes[zenTheme][0]}  ›</Text>
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel="Choose focus environment"
+              onPress={() => setZenVisible(true)}
+              style={{
+                width: '100%',
+                marginBottom: 12,
+                borderRadius: BorderRadius.xl,
+                overflow: 'hidden',
+                borderWidth: 1,
+                borderColor: colors.borderSubtle,
+                position: 'relative',
+              }}
+            >
+              {zenTheme === 'cafe' ? (
+                <View style={{ width: '100%', height: compact ? 88 : 112 }}>
+                  <Image
+                    source={require('../../assets/elysium/focus_environment.png')}
+                    style={{ width: '100%', height: '100%' }}
+                    resizeMode="cover"
+                  />
+                  <View
+                    style={{
+                      position: 'absolute',
+                      top: 0,
+                      right: 0,
+                      bottom: 0,
+                      left: 0,
+                      backgroundColor: 'rgba(16, 23, 20, 0.42)',
+                    }}
+                  />
+                </View>
+              ) : (
+                <FocusScene
+                  scene={zenTheme}
+                  height={compact ? 88 : 112}
+                  still={still || zenVisible || status === 'paused'}
+                  progress={isStopwatch ? elapsedSeconds / (elapsedSeconds + 1500) : durationSeconds > 0 ? 1 - remainingSeconds / durationSeconds : 0}
+                />
+              )}
+              <View
+                style={{
+                  position: 'absolute',
+                  left: 14,
+                  right: 14,
+                  bottom: 12,
+                  flexDirection: 'row',
+                  alignItems: 'flex-end',
+                  justifyContent: 'space-between',
+                }}
+              >
+                <View>
+                  <Text style={{ color: 'rgba(243, 240, 231, 0.78)', fontSize: 10, fontWeight: '600', letterSpacing: 0.4 }}>
+                    Ambient environment
+                  </Text>
+                  <Text style={{ color: '#F3F0E7', fontWeight: '700', fontSize: 15, marginTop: 1 }}>
+                    {zenTheme==='cafe'?'Rainy study room':scenes[zenTheme][0]}
+                  </Text>
+                </View>
+                <View
+                  style={{
+                    borderRadius: BorderRadius.full,
+                    backgroundColor: 'rgba(28, 41, 35, 0.88)',
+                    borderWidth: 1,
+                    borderColor: 'rgba(184, 213, 188, 0.35)',
+                    paddingHorizontal: 14,
+                    paddingVertical: 6,
+                  }}
+                >
+                  <Text style={{ color: '#F3F0E7', fontSize: 12, fontWeight: '600' }}>Switch</Text>
+                </View>
               </View>
             </TouchableOpacity>
+            {preparing ? (
+              <View style={{width:'100%',gap:12,paddingVertical:8}}>
+                <View style={{flexDirection:'row',alignItems:'center',justifyContent:'center',gap:16}}>
+                  {([-5,0,5] as const).map(delta=>delta===0?
+                    <TouchableOpacity key={delta} accessibilityRole="button" accessibilityLabel="Change focus mode or duration" onPress={()=>setModeSheetVisible(true)} style={{alignItems:'center'}}>
+                      <Text tabularNums style={{fontSize:34,fontWeight:'700',color:colors.text}}>{isStopwatch?'00:00':String(minutes).padStart(2,'0')+':00'}</Text>
+                      <Text style={{fontSize:12,color:colors.textSecondary}}>{activeModeLabel} · Change</Text>
+                    </TouchableOpacity>:
+                    <TouchableOpacity key={delta} accessibilityRole="button" accessibilityLabel={delta<0?'Subtract five minutes':'Add five minutes'}
+                      disabled={isStopwatch} onPress={()=>adjust(delta)} style={{opacity:isStopwatch?0.35:1,width:48,height:48,borderRadius:24,alignItems:'center',justifyContent:'center',backgroundColor:colors.surface}}>
+                      <Ionicons name={delta<0?'remove':'add'} size={20} color={colors.text}/>
+                    </TouchableOpacity>)}
+                </View>
+                <View style={{flexDirection:'row',justifyContent:'center',gap:8}}>
+                  {[25,45,60].map(n=><TouchableOpacity key={n} onPress={()=>selectMode('custom',n)} accessibilityRole="button" accessibilityState={{selected:n===minutes}}
+                    style={{borderRadius:24,minHeight:42,paddingHorizontal:20,justifyContent:'center',backgroundColor:n===minutes?colors.accentLight:colors.surface}}>
+                    <Text style={{color:n===minutes?colors.accent:colors.textSecondary,fontWeight:'600'}}>{n}m</Text>
+                  </TouchableOpacity>)}
+                </View>
+                <Card variant="flat" style={{backgroundColor:colors.surface,paddingVertical:0}}>
+                  <ListRow title={selectedSubject?.name ?? 'Select subject'} icon="book-outline" onPress={()=>setSubjectPickerVisible(true)}/>
+                  <ListRow title={selectedTask?.title ?? 'Link a task'} icon="checkbox-outline" onPress={()=>setTaskPickerVisible(true)}/>
+                  <ListRow title={strictFocusEnabled?'Protection profile selected':'Distraction protection'} icon="shield-outline" showDivider={false} onPress={()=>router.setParams({view:'wellbeing'})}/>
+                </Card>
+                <Button size="lg" title={isStopwatch?'Start stopwatch':'Start '+minutes+'m focus'} icon={<Ionicons name="play" size={16} color={colors.onAccent}/>} onPress={handleStartOrPause}/>
+                <View style={{flexDirection:'row',justifyContent:'center',flexWrap:'wrap'}}>
+                  <Button size="sm" variant="ghost" title="Session settings" onPress={()=>setSettingsSheetVisible(true)}/>
+                  <Button size="sm" variant="ghost" title="Ambient audio" onPress={()=>setSoundSheetVisible(true)}/>
+                </View>
+              </View>
+            ) : <>
             <View style={{ alignItems: 'center', justifyContent: 'center', position: 'relative' }}>
               <AuraFocusHalo
                 size={compact ? 256 : 292}
@@ -441,6 +519,8 @@ export default function FocusTimerScreen() {
               </View>
             )}
 
+            </>}
+            {status === 'idle' && <StudySpaces key={userId} owner={userId} mode="timer" />}
             {avatarEnabled && experienceMode !== 'minimal' && !isFullscreenImmersive && (
               <View
                 style={{
@@ -486,7 +566,7 @@ export default function FocusTimerScreen() {
             )}
 
             {/* Quiet Quick Tool Trio */}
-            {!isFullscreenImmersive && (
+            {!preparing && !isFullscreenImmersive && (
               <View style={styles.toolIconRow}>
                 <TouchableOpacity
                   onPress={() => setSoundSheetVisible( true )}
@@ -527,7 +607,7 @@ export default function FocusTimerScreen() {
             )}
 
             {/* Flat Grouped Selector Rows */}
-            {!isFullscreenImmersive && (
+            {!preparing && !isFullscreenImmersive && (
               <Card variant="flat" style={[ styles.selectorGroupCard, { backgroundColor: colors.surface } ]}>
                 <ListRow
                   title={selectedSubject?.name ?? 'General Study'}

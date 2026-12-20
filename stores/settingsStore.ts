@@ -116,7 +116,7 @@ interface DisplayPreferencesPayload {
 }
 
 const defaultDisplay: DisplayPreferencesPayload = {
-  themePalette: 'auraForest',
+  themePalette: 'elysium',
   customAccentColor: null,
   textSize: 'normal',
   reducedMotion: false,
@@ -344,7 +344,7 @@ let webAudioFadeOut: ( () => Promise<void> ) | null = null;
 let previewStopTimer: ReturnType<typeof setTimeout> | null = null;
 
 function resolveEffectiveColors(
-  palette: ThemePalette = 'auraForest',
+  palette: ThemePalette = 'elysium',
   appearance: AppearanceMode = 'system',
   customAccent: string | null = null,
   highContrast = false
@@ -380,7 +380,7 @@ async function persistPreferences( preferences: UserPreferences ): Promise<void>
 }
 
 export const useSettingsStore = create<SettingsState>( ( set, get ) => {
-  const initial = resolveEffectiveColors( 'auraForest', 'system', null );
+  const initial = resolveEffectiveColors( 'elysium', 'system', null );
 
   return {
     ...defaultDisplay,
@@ -732,7 +732,7 @@ export const useSettingsStore = create<SettingsState>( ( set, get ) => {
     },
 
     resetToDefault: async ( userId: string ) => {
-      const { resolved, colors } = resolveEffectiveColors( 'auraForest', 'system', null );
+      const { resolved, colors } = resolveEffectiveColors( 'elysium', 'system', null );
       set( {
         ...defaultDisplay,
         theme: 'system',

@@ -118,6 +118,24 @@ class DigitalWellbeingModule : Module() {
       val prefs = Shield.prefs(requireContext())
       if (prefs.getString("shield_owner", null) != owner) {
         Shield.reset(prefs, owner)
+      } else if (owner.isNotBlank() && !BuildConfig.ADVANCED_SHIELD && prefs.getBoolean("smart_enabled",false)) {
+        // A package replacement stops the service. Recover once on the next visible
+        // launch for the same owner, without changing breaks, rules or consent.
+        val activity = appContext.currentActivity
+        activity?.runOnUiThread {
+          runCatching {
+            val info = activity.packageManager.getPackageInfo(activity.packageName, 0)
+            if (!activity.hasWindowFocus() || activity.isFinishing ||
+                prefs.getString("shield_owner","") != owner || !prefs.getBoolean("smart_enabled",false) ||
+                prefs.getLong("shield_seen_update",0L) >= info.lastUpdateTime) return@runCatching
+            prefs.edit().putLong("shield_seen_update",info.lastUpdateTime).apply()
+            if (info.lastUpdateTime > info.firstInstallTime && !SmartShieldService.running &&
+                Build.VERSION.SDK_INT >= 26 && Settings.canDrawOverlays(activity) &&
+                hasUsageAccess(activity) && hasNotificationPermission(activity)) {
+              activity.startForegroundService(Intent(activity,SmartShieldService::class.java))
+            }
+          }
+        }
       }
     }
 
@@ -149,11 +167,16 @@ class DigitalWellbeingModule : Module() {
         return@Function true
       }
       if (!Settings.canDrawOverlays(context) || !hasUsageAccess(context) || !hasNotificationPermission(context)) return@Function false
-      prefs.edit().putBoolean("smart_enabled", true).remove("shield_break").apply()
+      val updated = context.packageManager.getPackageInfo(context.packageName,0).lastUpdateTime
+      prefs.edit().putBoolean("smart_enabled", true).putLong("shield_seen_update",updated).remove("shield_break").apply()
       runCatching {
         val intent = Intent(context, SmartShieldService::class.java)
         if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
       }.getOrNull() != null || run { SmartShieldService.stop(context); false }
+    }
+
+    AsyncFunction("getAllowanceHistory") { owner: String ->
+      AllowanceLedger.history(Shield.prefs(requireContext()), owner)
     }
 
     Function("getPermissionHealth") {
@@ -165,9 +188,14 @@ class DigitalWellbeingModule : Module() {
       mapOf(
         "accessibilityEnabled" to accessibilityEnabled,
         "accessibilityConnected" to (accessibilityEnabled && Shield.connected),
+        "windowAvailable" to (BuildConfig.WINDOW_SHIELD && Build.VERSION.SDK_INT >= 34),
+        "windowConsent" to prefs.getBoolean("window_opt_in",false),
+        "windowCovers" to Shield.coveredCount,
         "smartAvailable" to (!BuildConfig.ADVANCED_SHIELD && Build.VERSION.SDK_INT >= 26),
         "smartEnabled" to prefs.getBoolean("smart_enabled", false),
         "smartRunning" to SmartShieldService.running,
+        "mixedWindow" to (SmartShieldService.running && System.currentTimeMillis() - SmartShieldService.mixedAt in 0..2500),
+        "allowance" to AllowanceLedger.status(prefs,System.currentTimeMillis()),
         "overlayAllowed" to Settings.canDrawOverlays(context),
         "advancedAvailable" to BuildConfig.ADVANCED_SHIELD,
         "accessibilityConsent" to prefs.getBoolean("shield_opt_in", false),
@@ -189,6 +217,13 @@ class DigitalWellbeingModule : Module() {
 
     Function("setAccessibilityConsent") { consented: Boolean ->
       val prefs = Shield.prefs(requireContext())
+      if (BuildConfig.WINDOW_SHIELD) {
+        if (!consented || (Build.VERSION.SDK_INT >= 34 && !prefs.getString("shield_owner","").isNullOrEmpty())) {
+          prefs.edit().putBoolean("window_opt_in",consented).apply()
+          if (!consented) Shield.disable?.invoke()
+        }
+        return@Function
+      }
       if (!consented) {
         Shield.reset(prefs, prefs.getString("shield_owner", "").orEmpty())
         Shield.disable?.invoke()
@@ -295,6 +330,11 @@ class DigitalWellbeingModule : Module() {
           .putInt("group_daily", config.optInt("groupDaily").coerceIn(0, 1440))
           .putInt("group_hourly", config.optInt("groupHourly").coerceIn(0, 60))
           .putInt("open_limit", config.optInt("openLimit").coerceIn(0, 500))
+          .putInt("access_daily", config.optInt("accessDaily",900).coerceIn(30,86400))
+          .putInt("access_max",config.optInt("accessMax",300).coerceIn(30,1800))
+          .putInt("access_requests",config.optInt("accessRequests",3).coerceIn(1,100))
+          .putInt("access_cooldown",config.optInt("accessCooldown",1800).coerceIn(0,86400))
+          .putBoolean("access_group",config.optBoolean("accessGroup",false))
           .putInt("shield_level", config.optInt("level", 2).coerceIn(1, 4))
           .putString("shield_targets", targets.toString())
           .putString("schedules_json", schedules.toString())
@@ -334,7 +374,9 @@ class DigitalWellbeingModule : Module() {
       val until = untilTimestamp.toLong().coerceAtMost(now + 86_400_000L)
       if (until > now && packageName in Shield.filteredPackages &&
           !ProtectedApplicationPolicy.isExplicitlyProtected(packageName)) {
-        current.put(packageName, until)
+        val owner = prefs.getString("shield_owner","").orEmpty()
+        AllowanceLedger.grant(prefs, owner, packageName, ((until-now+999)/1000).toInt(), Shield.filteredPackages, false)
+        return@Function
       } else {
         current.remove(packageName)
       }
@@ -685,8 +727,9 @@ class DigitalWellbeingModule : Module() {
   private fun preferencesName(): String = "${requireContext().packageName}.digital_wellbeing"
 
   private fun hasAccessibilityEnabled(context: Context): Boolean {
-    if (!BuildConfig.ADVANCED_SHIELD) return false
-    val targetComponent = ComponentName(context.packageName, Shield.SERVICE)
+    if (!BuildConfig.ADVANCED_SHIELD && !BuildConfig.WINDOW_SHIELD) return false
+    val targetComponent = ComponentName(context.packageName, if (BuildConfig.WINDOW_SHIELD)
+      "expo.modules.digitalwellbeing.WindowShieldService" else Shield.SERVICE)
     val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
     val enabledServices = am?.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK).orEmpty()
 

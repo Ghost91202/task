@@ -1,6 +1,5 @@
+import { planQueue, type PlanView } from '../../utils/planQueue';
 import { Alert } from '../../utils/appAlert';
-import { AnimatedProgressFill } from '../../components/motion/MotionPrimitives';
-import { CompanionAvatar } from '../../components/avatar/CompanionAvatar';
 import { useAvatarStore } from '../../stores/avatarStore';
 import React, { useCallback, useMemo, useState } from 'react';
 import {
@@ -169,6 +168,8 @@ const TaskSwipeRow: React.FC<TaskSwipeRowProps> = ({
                   {subject.name}
                 </Text>
               )}
+              {task.scheduled_start && <Text style={[styles.metaText,{color:colors.accent}]}>{new Date(task.scheduled_start).toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit'})}</Text>}
+              {task.estimated_minutes>0 && <Text style={[styles.metaText,{color:colors.textSecondary}]}>{task.estimated_minutes}m</Text>}
               {task.due_at && (
                 <Text style={[styles.metaText, { color: colors.textSecondary }]}>
                   {formatDueStatus(task.due_at)}
@@ -281,14 +282,19 @@ export default function TasksScreen() {
 
   const undoTask = lastDone ? tasks.find(t => t.id === lastDone && t.completed_at) : undefined;
   const todayKey = getCurrentLocalDate();
-  const avatarId = useSettingsStore(s=>s.avatarId);
-  const showAvatar = useSettingsStore(s=>s.avatarEnabled && s.experienceMode !== 'minimal');
-  const avatarState = useAvatarStore(s=>s.state);
-  const completedToday = tasks.filter(t=>!t.parent_task_id && t.completed_at && toLocalDateKey(new Date(t.completed_at)) === todayKey).length;
-  const dueToday = tasks.filter(t=>!t.parent_task_id && !t.completed_at && (!t.due_at || toLocalDateKey(new Date(t.due_at)) <= todayKey)).length;
-  const { todayList, upcomingList, doneList, subtasksByParent } = useMemo(() => {
-    const today: StudyTask[] = [];
-    const upcoming: StudyTask[] = [];
+  const [view,setView] = useState<PlanView>('Today');
+  const [offset,setOffset] = useState(0);
+  const days = Array.from({length:7},(_,i)=>{
+    const day = new Date();
+    day.setDate(day.getDate()+i);
+    return day;
+  });
+
+  const { queue, doneList, subtasksByParent } = useMemo(() => {
+    const date = new Date(todayKey+'T12:00:00');
+    date.setDate(date.getDate()+offset);
+    const selected = toLocalDateKey(date);
+    const pending: StudyTask[] = [];
     const done: StudyTask[] = [];
     const childMap = new Map<string, StudyTask[]>();
     const query = searchQuery.trim().toLowerCase();
@@ -304,14 +310,10 @@ export default function TasksScreen() {
         done.push(t);
         continue;
       }
-      if (!t.due_at || toLocalDateKey(new Date(t.due_at)) <= todayKey) {
-        today.push(t);
-      } else {
-        upcoming.push(t);
-      }
+      pending.push(t);
     }
-    return { todayList: today, upcomingList: upcoming, doneList: done, subtasksByParent: childMap };
-  }, [tasks, todayKey, searchQuery]);
+    return { queue:planQueue(pending,view,todayKey,selected), doneList:done, subtasksByParent:childMap };
+  },[tasks,todayKey,searchQuery,view,offset]);
 
   const handleToggle = useCallback(
     async (task: StudyTask) => {
@@ -429,22 +431,26 @@ export default function TasksScreen() {
   };
 
   return (
-    <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['top']}>
+    <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={[]}>
       <View style={styles.header}>
         <View style={{ flex: 1 }}>
           <Text style={[styles.title, { color: colors.text }]}>Plan</Text>
+          <Text style={{ fontSize: Typography.fontSize.xs, color: colors.textSecondary, marginTop: 1 }}>
+            {days[offset].toLocaleDateString([], { month: 'long', year: 'numeric' })} · {queue.length} task{queue.length === 1 ? '' : 's'} left
+          </Text>
         </View>
         <TouchableOpacity
-          onPress={() => setSearchOpen((open) => !open)}
+          onPress={() => { setSearchOpen(!searchOpen); setSearchQuery(''); }}
           accessibilityRole="button"
           accessibilityLabel={searchOpen ? 'Close task search' : 'Search tasks'}
-          style={[styles.headerIcon, { borderColor: colors.borderSubtle }]}
+          style={[styles.headerIcon, { borderColor: colors.borderSubtle, backgroundColor: colors.surface }]}
         >
-          <Ionicons name={searchOpen ? 'close' : 'search'} size={20} color={colors.text} />
+          <Ionicons name={searchOpen ? 'close' : 'search'} size={18} color={colors.text} />
         </TouchableOpacity>
         <Button
           size="sm"
-          title="+ Add"
+          title="New task"
+          icon={<Ionicons name="add" size={16} color={colors.onAccent} />}
           onPress={() => router.push('/planner/task-editor' as never)}
         />
       </View>
@@ -479,80 +485,37 @@ export default function TasksScreen() {
           />
         }
       >
-        {tasks.length > 0 && (
-          <View style={[styles.progressCard, { backgroundColor: colors.surface, borderColor: colors.borderSubtle }]}>
-            {showAvatar && <CompanionAvatar personaId={avatarId} state={avatarState} size={50}/>}
-            <View style={styles.progressCopy}>
-              <Text style={[styles.progressEyebrow, { color: colors.textSecondary }]}>Today</Text>
-              <Text style={[styles.progressTitle, { color: colors.text }]}>
-                {completedToday} completed
-              </Text>
-              <AnimatedProgressFill progress={completedToday / Math.max(1, completedToday + dueToday)} />
-            </View>
-            <View style={[styles.progressPill, { backgroundColor: colors.accentLight }]}>
-              <Text style={[styles.progressCount, { color: colors.accent }]}>
-                {dueToday} left
-              </Text>
-            </View>
-          </View>
-        )}
+        <View style={{flexDirection:'row',gap:6,flexWrap:'wrap',marginBottom:16}}>
+          {(['Today','Upcoming','Calendar','Blocks'] as const).map(label=>{
+            const active = view===label && (label!=='Today'||offset===0);
+            return <TouchableOpacity key={label} accessibilityRole="button" accessibilityState={{selected:active}}
+              onPress={()=>{
+                if(label==='Calendar') return router.push('/planner' as never);
+                setView(label);
+                if(label!=='Blocks')setOffset(0);
+              }}
+              style={{flexGrow:1,paddingHorizontal:9,minHeight:42,borderRadius:24,alignItems:'center',justifyContent:'center',backgroundColor:active?colors.accentLight:colors.surface}}>
+              <Text style={{fontSize:12,fontWeight:'600',color:active?colors.accent:colors.textSecondary}}>{label}</Text>
+            </TouchableOpacity>
+          })}
+        </View>
         {undoTask && <View style={{flexDirection:'row', alignItems:'center', gap:8, paddingHorizontal:8}}>
           <Text numberOfLines={1} style={{flex:1, color:colors.text}} accessibilityLiveRegion="polite">Completed {undoTask.title}</Text>
           <TouchableOpacity accessibilityRole="button" onPress={() => void handleToggle(undoTask)} style={{padding:14}}>
             <Text style={{color:colors.accent, fontWeight:'700'}}>Undo</Text>
           </TouchableOpacity>
         </View>}
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={{ gap: 8, paddingBottom: 14 }}
-        >
-          {Array.from({ length: 7 }, (_, i) => {
-            const d = new Date();
-            d.setDate(d.getDate() + i);
-            const isToday = i === 0;
-            const dayName = d.toLocaleDateString([], { weekday: 'short' }).slice(0, 3);
-            const dayNum = d.getDate();
-            return (
-              <TouchableOpacity
-                key={i}
-                accessibilityRole="button"
-                accessibilityLabel={isToday ? `Today, ${dayName} ${dayNum}` : `${dayName} ${dayNum}`}
-                onPress={() => router.push('/planner' as never)}
-                style={{
-                  width: 50,
-                  paddingVertical: 10,
-                  borderRadius: 16,
-                  alignItems: 'center',
-                  backgroundColor: isToday ? colors.accent : colors.surface,
-                  borderWidth: 1,
-                  borderColor: isToday ? colors.accent : colors.borderSubtle,
-                }}
-              >
-                <Text
-                  style={{
-                    fontSize: 10,
-                    fontWeight: '600',
-                    color: isToday ? colors.onAccent : colors.textTertiary,
-                    textTransform: 'uppercase',
-                  }}
-                >
-                  {dayName}
-                </Text>
-                <Text
-                  style={{
-                    fontSize: 16,
-                    fontWeight: '700',
-                    color: isToday ? colors.onAccent : colors.text,
-                    marginTop: 2,
-                  }}
-                >
-                  {dayNum}
-                </Text>
-              </TouchableOpacity>
-            );
+        <View style={{flexDirection:'row',backgroundColor:colors.surface,padding:6,borderRadius:20,marginBottom:18}}>
+          {days.map((date,i)=>{
+            const active=view!=='Upcoming' && offset===i;
+            return <TouchableOpacity key={i} accessibilityRole="button" accessibilityLabel={date.toDateString()}
+              accessibilityState={{selected:active}} onPress={()=>{setOffset(i);if(view!=='Blocks')setView('Today')}}
+              style={{flex:1,alignItems:'center',paddingVertical:9,borderRadius:15,gap:5,backgroundColor:active?colors.accent:'transparent'}}>
+              <Text style={{fontSize:12,color:active?colors.onAccent:colors.textSecondary}}>{date.toLocaleDateString(undefined,{weekday:'narrow'})}</Text>
+              <Text style={{fontSize:14,fontWeight:'700',color:active?colors.onAccent:colors.text}}>{date.getDate()}</Text>
+            </TouchableOpacity>
           })}
-        </ScrollView>
+        </View>
         {tasks.length === 0 ? (
           <View
             style={{
@@ -594,9 +557,10 @@ export default function TasksScreen() {
           </View>
         ) : (
           <>
-            {renderSection('today', 'Today', todayList)}
-            {renderSection('upcoming', 'Upcoming', upcomingList)}
-            {renderSection('done', 'Done', doneList)}
+            {queue.length ? renderSection(view==='Upcoming'?'upcoming':'today',
+              view==='Upcoming'?'Upcoming':view==='Blocks'?'Time blocks':offset?days[offset].toLocaleDateString():'Priority queue',queue)
+              : <Text style={{color:colors.textSecondary,paddingVertical:18}}>{searchQuery?'No matching tasks in this view.':view==='Blocks'?'No blocks scheduled for this day.':'No tasks in this view.'}</Text>}
+            {renderSection('done', 'Completed · all dates', doneList)}
           </>
         )}
       </ScrollView>

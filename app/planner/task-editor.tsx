@@ -59,6 +59,7 @@ export default function TaskEditorScreen() {
   const [ titleError, setTitleError ] = useState<string | null>( null );
   const [ saving, setSaving ] = useState( false );
   const [ draftRestored, setDraftRestored ] = useState( false );
+  const [ showMoreOptions, setShowMoreOptions ] = useState( Boolean( id || initialPlanId ) );
   const draftRecordKey = id || 'new';
 
   useEffect( () => {
@@ -199,9 +200,9 @@ export default function TaskEditorScreen() {
 
   return (
     <FullScreenEditor
-      title={loadedTask ? 'Edit Study Task' : parentTaskId ? 'New Subtask' : 'New Study Task'}
-      subtitle={draftRestored ? 'Restored unsaved task draft' : 'Set subject, deadline date, priority, and duration'}
-      primaryLabel="Save"
+      title={loadedTask ? 'Edit Task' : parentTaskId ? 'New Subtask' : 'New Task'}
+      subtitle={draftRestored ? 'Restored unsaved task draft' : undefined}
+      hideHeaderPrimaryAction
       onBack={() => {
         if ( !id ) void clearDraft( 'task', userId, 'new' );
         router.back();
@@ -217,26 +218,18 @@ export default function TaskEditorScreen() {
           setTitle( txt );
           if ( titleError ) setTitleError( null );
         }}
-        placeholder="e.g. Solve 12 graph traversal problems"
+        placeholder="e.g. Revise array problems"
         errorText={titleError ?? undefined}
         maxLength={180}
-      />
-
-      <TextInputField
-        label="Notes / Details (optional)"
-        value={details}
-        onChangeText={setDetails}
-        placeholder="Pages, chapter references, or acceptance criteria…"
-        multiline
-        maxLength={1000}
+        autoFocus={!loadedTask}
       />
 
       <View style={styles.section}>
-        <Text style={[ styles.label, { color: colors.textSecondary } ]}>SUBJECT</Text>
+        <Text style={[ styles.label, { color: colors.textSecondary } ]}>Subject</Text>
         <TouchableOpacity
           onPress={() => setSubjectPickerOpen( true )}
           accessibilityRole="button"
-          style={[ styles.selectorBtn, { backgroundColor: colors.surfaceSecondary, borderColor: colors.border } ]}
+          style={[ styles.selectorBtn, { backgroundColor: colors.surface, borderColor: colors.borderSubtle } ]}
         >
           <Text style={[ styles.selectorText, { color: colors.text } ]}>
             {selectedSubject ? `${ selectedSubject.icon || '📚' } ${ selectedSubject.name }` : 'General / Optional'}
@@ -245,65 +238,25 @@ export default function TaskEditorScreen() {
         </TouchableOpacity>
       </View>
 
-      {plans.length > 0 && (
-        <View style={styles.section}>
-          <Text style={[ styles.label, { color: colors.textSecondary } ]}>STUDY PLAN</Text>
-          <View style={styles.chipWrap}>
-            <Chip label="None" selected={planId === null} onPress={() => setPlanId( null )} />
-            {plans.map( ( p ) => (
-              <Chip
-                key={p.id}
-                label={p.title}
-                selected={planId === p.id}
-                onPress={() => setPlanId( p.id )}
-              />
-            ) )}
-          </View>
-        </View>
-      )}
-
       <DatePickerField
-        label="Due Date (optional)"
+        label="Due Date"
         value={dueDate}
         onChange={setDueDate}
-        placeholder="Pick a deadline"
+        placeholder="Today, Tomorrow, or pick a date"
       />
 
-      {dueDate ? (
-        <View style={styles.section}>
-          <Text style={[ styles.label, { color: colors.textSecondary } ]}>REMINDERS</Text>
-          <View style={styles.chipWrap}>
-            {( [
-              [ 0, 'At time' ],
-              [ 5, '5m before' ],
-              [ 10, '10m before' ],
-              [ 15, '15m before' ],
-              [ 30, '30m before' ],
-              [ 60, '1h before' ],
-              [ 1440, '1d before' ],
-            ] as [ number, string ][] ).map( ( [ offset, lbl ] ) => {
-              const selected = reminderOffsets.includes( offset );
-              return (
-                <Chip
-                  key={offset}
-                  label={lbl}
-                  selected={selected}
-                  onPress={() =>
-                    setReminderOffsets( ( prev ) =>
-                      prev.includes( offset )
-                        ? prev.filter( ( m ) => m !== offset )
-                        : [ ...prev, offset ]
-                    )
-                  }
-                />
-              );
-            } )}
-          </View>
-        </View>
-      ) : null}
+      <DurationPickerField
+        label="Duration"
+        minutes={estimatedMinutes}
+        onChange={setEstimatedMinutes}
+        presets={[ 15, 25, 45, 60, 90 ]}
+        step={5}
+        min={5}
+        max={360}
+      />
 
       <View style={styles.section}>
-        <Text style={[ styles.label, { color: colors.textSecondary } ]}>PRIORITY</Text>
+        <Text style={[ styles.label, { color: colors.textSecondary } ]}>Priority</Text>
         <View style={styles.chipWrap}>
           {PRIORITIES.map( ( p ) => (
             <Chip
@@ -316,20 +269,94 @@ export default function TaskEditorScreen() {
         </View>
       </View>
 
-      <DurationPickerField
-        label="Estimated Duration"
-        minutes={estimatedMinutes}
-        onChange={setEstimatedMinutes}
-        presets={[ 15, 25, 45, 60, 90 ]}
-        step={5}
-        min={5}
-        max={360}
-      />
+      <TouchableOpacity
+        accessibilityRole="button"
+        accessibilityState={{ expanded: showMoreOptions }}
+        onPress={() => setShowMoreOptions( ( v ) => !v )}
+        style={[
+          styles.selectorBtn,
+          { backgroundColor: colors.surface, borderColor: colors.borderSubtle },
+        ]}
+      >
+        <Text style={[ styles.selectorText, { color: colors.textSecondary } ]}>
+          {showMoreOptions ? 'Hide extra options' : 'More options (notes, study plan, reminders)'}
+        </Text>
+        <Ionicons
+          name={showMoreOptions ? 'chevron-up' : 'chevron-down'}
+          size={18}
+          color={colors.textTertiary}
+        />
+      </TouchableOpacity>
+
+      {showMoreOptions && (
+        <View style={{ gap: Spacing.md }}>
+          <TextInputField
+            label="Notes (optional)"
+            value={details}
+            onChangeText={setDetails}
+            placeholder="Pages, chapter references, or acceptance criteria…"
+            multiline
+            maxLength={1000}
+          />
+
+          {plans.length > 0 && (
+            <View style={styles.section}>
+              <Text style={[ styles.label, { color: colors.textSecondary } ]}>Study Plan</Text>
+              <View style={styles.chipWrap}>
+                <Chip label="None" selected={planId === null} onPress={() => setPlanId( null )} />
+                {plans.map( ( p ) => (
+                  <Chip
+                    key={p.id}
+                    label={p.title}
+                    selected={planId === p.id}
+                    onPress={() => setPlanId( p.id )}
+                  />
+                ) )}
+              </View>
+            </View>
+          )}
+
+          {dueDate ? (
+            <View style={styles.section}>
+              <Text style={[ styles.label, { color: colors.textSecondary } ]}>Reminders</Text>
+              <View style={styles.chipWrap}>
+                {( [
+                  [ 0, 'At time' ],
+                  [ 5, '5m before' ],
+                  [ 10, '10m before' ],
+                  [ 15, '15m before' ],
+                  [ 30, '30m before' ],
+                  [ 60, '1h before' ],
+                  [ 1440, '1d before' ],
+                ] as [ number, string ][] ).map( ( [ offset, lbl ] ) => {
+                  const selected = reminderOffsets.includes( offset );
+                  return (
+                    <Chip
+                      key={offset}
+                      label={lbl}
+                      selected={selected}
+                      onPress={() =>
+                        setReminderOffsets( ( prev ) =>
+                          prev.includes( offset )
+                            ? prev.filter( ( m ) => m !== offset )
+                            : [ ...prev, offset ]
+                        )
+                      }
+                    />
+                  );
+                } )}
+              </View>
+            </View>
+          ) : null}
+        </View>
+      )}
 
       <Button
-        title={loadedTask ? 'Save Task Changes' : 'Create Study Task'}
+        title={loadedTask ? 'Save changes' : 'Create task'}
+        icon={<Ionicons name={loadedTask ? 'checkmark' : 'add'} size={18} color={colors.onAccent} />}
         onPress={() => void handleSave()}
         loading={saving}
+        size="lg"
         style={{ width: '100%', marginTop: Spacing.sm }}
       />
 

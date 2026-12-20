@@ -8,6 +8,9 @@ import android.provider.Settings
 
 internal object Shield {
   const val SERVICE = "expo.modules.digitalwellbeing.FocusRestrictionAccessibilityService"
+  @Volatile var panes: PaneSnapshot? = null
+  @Volatile var blockedPanes = 0L to emptySet<String>()
+  @Volatile var coveredCount = 0
   @Volatile var connected = false
   @Volatile var filteredPackages: Set<String> = emptySet()
 
@@ -43,7 +46,8 @@ internal object Shield {
     "${context.packageName}.digital_wellbeing", Context.MODE_PRIVATE)
 
   fun reset(prefs: SharedPreferences, owner: String) {
-    prefs.edit().remove("group_daily").remove("group_hourly").remove("open_limit").remove("smart_enabled").remove("mindful_seconds").remove("shield_level").putString("shield_owner", owner).putBoolean("shield_opt_in", false)
+    prefs.edit().remove("window_opt_in").remove("access_daily").remove("access_max").remove("access_requests")
+      .remove("access_cooldown").remove("access_group").remove("group_daily").remove("group_hourly").remove("open_limit").remove("smart_enabled").remove("mindful_seconds").remove("shield_level").putString("shield_owner", owner).putBoolean("shield_opt_in", false)
       .remove("accessibility_consent").remove("blocked_packages").remove("shield_targets")
       .remove("schedules_json").remove("daily_limits_json").remove("temporary_blocks_json")
       .remove("temporary_exceptions_json").remove("pending_blocked_package")

@@ -1,7 +1,7 @@
 import { toLocalDateKey } from './dateUtils';
 import type { DailyStatistic, FocusSession, Subject } from '../types';
 
-export type ReportRange = 7 | 30 | 90 | 'all';
+export type ReportRange = 1 | 7 | 30 | 90 | 365 | 'all';
 
 export interface ProductivityReport {
   focusSeconds: number;

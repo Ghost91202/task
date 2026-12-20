@@ -1,0 +1,26 @@
+Sun Dec 20 06:16:39 IST 2026
+time 06:16:41
+        topResumedActivity=ActivityRecord{53382854 u0 com.android.settings/.homepage.SettingsHomepageActivity t562}
+        topResumedActivity=ActivityRecord{248493536 u0 com.sec.android.app.popupcalculator/.Calculator t594}
+    Resumed: ActivityRecord{53382854 u0 com.android.settings/.homepage.SettingsHomepageActivity t562}
+overlay=0
+service=1
+      * Task{3d1831d #562 type=standard A=1000:com.android.settings.root U=0 rootTaskId=3 visible=true visibleRequested=true mode=multi-window stage=side/bottom translucent=false sz=1}
+      * Task{31ae099 #594 type=standard A=10318:com.sec.android.app.popupcalculator U=0 rootTaskId=3 visible=true visibleRequested=true mode=multi-window stage=main/top translucent=false sz=1}
+          * Task{3d1831d #562 type=standard A=1000:com.android.settings.root U=0 rootTaskId=3 visible=true visibleRequested=true mode=multi-window stage=side/bottom translucent=false sz=1}
+          * Task{31ae099 #594 type=standard A=10318:com.sec.android.app.popupcalculator U=0 rootTaskId=3 visible=true visibleRequested=true mode=multi-window stage=main/top translucent=false sz=1}
+time 06:16:43
+        topResumedActivity=ActivityRecord{53382854 u0 com.android.settings/.homepage.SettingsHomepageActivity t562}
+        topResumedActivity=ActivityRecord{248493536 u0 com.sec.android.app.popupcalculator/.Calculator t594}
+    Resumed: ActivityRecord{53382854 u0 com.android.settings/.homepage.SettingsHomepageActivity t562}
+overlay=0
+service=1
+      * Task{3d1831d #562 type=standard A=1000:com.android.settings.root U=0 rootTaskId=3 visible=true visibleRequested=true mode=multi-window stage=side/top translucent=false sz=1}
+      * Task{31ae099 #594 type=standard A=10318:com.sec.android.app.popupcalculator U=0 rootTaskId=3 visible=true visibleRequested=true mode=multi-window stage=main/bottom translucent=false sz=1}
+          * Task{3d1831d #562 type=standard A=1000:com.android.settings.root U=0 rootTaskId=3 visible=true visibleRequested=true mode=multi-window stage=side/top translucent=false sz=1}
+          * Task{31ae099 #594 type=standard A=10318:com.sec.android.app.popupcalculator U=0 rootTaskId=3 visible=true visibleRequested=true mode=multi-window stage=main/bottom translucent=false sz=1}
+time 06:16:45
+    topResumedActivity=ActivityRecord{248493536 u0 com.sec.android.app.popupcalculator/.Calculator t594}
+    Resumed: ActivityRecord{248493536 u0 com.sec.android.app.popupcalculator/.Calculator t594}
+overlay=1
+service=1

@@ -1,11 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  FlatList,
-  RefreshControl,
-  StyleSheet,
-  TouchableOpacity,
-  View,
-} from 'react-native';
+import { ScrollView, FlatList, RefreshControl, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -16,9 +10,9 @@ import { Button } from '../../components/ui/Button';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { ListRow } from '../../components/ui/ListRow';
 import { SearchInput } from '../../components/ui/SearchInput';
-import { UnderlineTabs } from '../../components/ui/UnderlineTabs';
+import { BorderRadius, Spacing, TouchTarget } from '../../theme/spacing';
 import { useToastStore } from '../../components/ui/Toast';
-import { formatStudyStatusLabel, StudyStatusSheet } from '../../components/social/StudyStatusSheet';
+import { StudyStatusSheet } from '../../components/social/StudyStatusSheet';
 import { communityRepository } from '../../repositories/communityRepository';
 import { messagingRepository } from '../../repositories/messagingRepository';
 import { socialExtensionRepository } from '../../repositories/socialExtensionRepository';
@@ -27,7 +21,6 @@ import { useAuthStore } from '../../stores/authStore';
 import { useMessagingStore } from '../../stores/messagingStore';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { Alert } from '../../utils/appAlert';
-import { Spacing, TouchTarget } from '../../theme/spacing';
 import { Typography } from '../../theme/typography';
 import type { ConversationSummary, InboxFilter, VisibleStudyStatus } from '../../types/messaging';
 import type { ConnectionSummary, StudyGroup, UserSearchResult } from '../../types/social';
@@ -61,7 +54,6 @@ export default function MessagesInboxScreen() {
 
   const userId = user?.id ?? '';
   const [ filter, setFilter ] = useState<InboxFilter>( initialTab ?? 'all' );
-  const [ searchOpen, setSearchOpen ] = useState( false );
   const [ searchQuery, setSearchQuery ] = useState( '' );
   const [ refreshing, setRefreshing ] = useState( false );
   const [ actionTarget, setActionTarget ] = useState<ConversationSummary | null>( null );
@@ -215,69 +207,84 @@ export default function MessagesInboxScreen() {
 
   return (
     <SafeAreaView style={[ styles.container, { backgroundColor: colors.background } ]} edges={[ 'top', 'bottom' ]}>
-      {/* Header matching Mockup 2 */}
+      {/* Compact Chats Header */}
       <View style={styles.header}>
         <TouchableOpacity
           onPress={() => ( router.canGoBack() ? router.back() : router.replace( '/(tabs)/community' ) )}
           accessibilityRole="button"
           accessibilityLabel="Back"
-          style={styles.iconBtn}
+          style={[ styles.circleAction, { backgroundColor: colors.surface } ]}
         >
-          <Ionicons name="arrow-back" size={22} color={colors.text} />
+          <Ionicons name="arrow-back" size={18} color={colors.text} />
         </TouchableOpacity>
-        <Text style={[ styles.title, { color: colors.text } ]}>Messages</Text>
+        <Text style={[ styles.title, { color: colors.text } ]}>Chats</Text>
         <TouchableOpacity
-          onPress={() => setSearchOpen( ( prev ) => !prev )}
+          onPress={() => setStatusSheetOpen( true )}
           accessibilityRole="button"
-          accessibilityLabel="Search conversations"
-          style={styles.iconBtn}
+          accessibilityLabel="Set study status"
+          style={[ styles.circleAction, { backgroundColor: colors.surface } ]}
         >
-          <Ionicons name={searchOpen ? 'close' : 'search-outline'} size={21} color={colors.text} />
+          <Ionicons name="sparkles-outline" size={17} color={myStatus ? colors.accent : colors.textSecondary} />
         </TouchableOpacity>
         <TouchableOpacity
           onPress={() => setNewChatOpen( true )}
           accessibilityRole="button"
           accessibilityLabel="New conversation"
-          style={styles.iconBtn}
+          style={[ styles.circleAction, { backgroundColor: colors.accent } ]}
         >
-          <Ionicons name="create-outline" size={22} color={colors.accent} />
+          <Ionicons name="add" size={20} color={colors.onAccent} />
         </TouchableOpacity>
       </View>
 
-      {searchOpen && (
-        <View style={styles.searchWrap}>
-          <SearchInput
-            value={searchQuery}
-            onChangeText={setSearchQuery}
-            placeholder="Search chats, friends, groups…"
-          />
-        </View>
-      )}
+      <View style={styles.searchWrap}>
+        <SearchInput
+          value={searchQuery}
+          onChangeText={setSearchQuery}
+          placeholder="Search chats, friends, groups…"
+        />
+      </View>
 
-      <UnderlineTabs
-        options={[
-          { id: 'all', label: 'All' },
-          { id: 'unread', label: 'Unread' },
-          { id: 'friends', label: 'Friends' },
-          { id: 'groups', label: 'Groups' },
-          { id: 'requests', label: pendingRequestCount > 0 ? `Requests (${ pendingRequestCount })` : 'Requests' },
-        ]}
-        selectedId={filter}
-        onSelect={( id ) => setFilter( id )}
-      />
-
-      <TouchableOpacity
-        onPress={() => setStatusSheetOpen( true )}
-        accessibilityRole="button"
-        accessibilityLabel="Set your study status"
-        style={[ styles.statusStrip, { backgroundColor: colors.surfaceSecondary, borderColor: colors.borderSubtle } ]}
-      >
-        <Ionicons name="sparkles-outline" size={14} color={colors.accent} />
-        <Text style={[ styles.statusStripText, { color: colors.text } ]} numberOfLines={1}>
-          {formatStudyStatusLabel( myStatus ) || 'Set your temporary Study Status…'}
-        </Text>
-        <Text style={[ styles.statusAction, { color: colors.accent } ]}>Edit</Text>
-      </TouchableOpacity>
+      <View style={{ paddingBottom: Spacing.xs }}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ paddingHorizontal: Spacing.md, gap: 8 }}
+        >
+          {( [
+            { id: 'all', label: 'All' },
+            { id: 'unread', label: 'Unread' },
+            { id: 'friends', label: 'Friends' },
+            { id: 'groups', label: 'Groups' },
+            { id: 'requests', label: pendingRequestCount > 0 ? `Requests (${ pendingRequestCount })` : 'Requests' },
+          ] as { id: InboxFilter; label: string }[] ).map( ( tab ) => {
+            const active = filter === tab.id;
+            return (
+              <TouchableOpacity
+                key={tab.id}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: active }}
+                onPress={() => setFilter( tab.id )}
+                style={{
+                  paddingHorizontal: 14,
+                  paddingVertical: 7,
+                  borderRadius: BorderRadius.full,
+                  backgroundColor: active ? colors.accent : colors.surface,
+                }}
+              >
+                <Text
+                  style={{
+                    fontSize: 12.5,
+                    fontWeight: active ? '700' : '600',
+                    color: active ? colors.onAccent : colors.textSecondary,
+                  }}
+                >
+                  {tab.label}
+                </Text>
+              </TouchableOpacity>
+            );
+          } )}
+        </ScrollView>
+      </View>
 
       <FlatList
         data={visibleConversations}
@@ -587,6 +594,13 @@ const styles = StyleSheet.create( {
   iconBtn: {
     minWidth: TouchTarget.minimum,
     minHeight: TouchTarget.minimum,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  circleAction: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
     alignItems: 'center',
     justifyContent: 'center',
   },

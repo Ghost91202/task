@@ -1,0 +1,10 @@
+Sun Dec 20 06:14:04 IST 2026
+      * Task{31ae099 #594 type=standard A=10318:com.sec.android.app.popupcalculator U=0 rootTaskId=3 visible=true visibleRequested=true mode=multi-window stage=side/bottom translucent=false sz=1}
+      * Task{3ebc5cc #597 type=standard A=10239:com.android.chrome U=0 rootTaskId=3 visible=true visibleRequested=true mode=multi-window stage=main/top translucent=false sz=1}
+          * Task{31ae099 #594 type=standard A=10318:com.sec.android.app.popupcalculator U=0 rootTaskId=3 visible=true visibleRequested=true mode=multi-window stage=side/bottom translucent=false sz=1}
+          * Task{3ebc5cc #597 type=standard A=10239:com.android.chrome U=0 rootTaskId=3 visible=true visibleRequested=true mode=multi-window stage=main/top translucent=false sz=1}
+overlay=1
+service=1
+127.0.0.1 - - [20/Dec/2026 06:13:54] "GET /check/pip-69 HTTP/1.1" 404 -
+127.0.0.1 - - [20/Dec/2026 06:13:56] "GET /check/pip-72 HTTP/1.1" 404 -
+127.0.0.1 - - [20/Dec/2026 06:13:57] "GET /check/pip-end HTTP/1.1" 404 -

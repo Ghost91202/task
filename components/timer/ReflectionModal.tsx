@@ -11,6 +11,7 @@ import {
   Platform,
   ScrollView,
 } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { Button } from '../ui/Button';
 import { Typography } from '../../theme/typography';
@@ -81,20 +82,56 @@ export const ReflectionModal: React.FC<ReflectionModalProps> = ( {
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={[ styles.overlay, { backgroundColor: colors.overlay } ]}
       >
-        <View style={[ styles.container, { backgroundColor: colors.surface, borderColor: colors.border } ]}>
+        <View style={[ styles.container, { backgroundColor: colors.surface, borderColor: colors.borderSubtle, borderRadius: BorderRadius['2xl'] } ]}>
           <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
             <View style={styles.header}>
-              {visible && avatarEnabled ? <CompanionAvatar personaId={avatarId} state="celebrating" size={78}/> : null}
-              <Text style={[ styles.title, { color: colors.text } ]}>
-                Session Complete
+              <View
+                style={{
+                  width: 56,
+                  height: 56,
+                  borderRadius: 28,
+                  backgroundColor: colors.accentLight,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  marginBottom: Spacing.sm,
+                }}
+              >
+                <Ionicons name="checkmark" size={28} color={colors.accent} />
+              </View>
+              <Text style={{ fontSize: 12, fontWeight: '600', color: colors.textSecondary, letterSpacing: 0.4, marginBottom: 4 }}>
+                Deep Work Complete
               </Text>
-              <Text style={[ styles.subtitle, { color: colors.textSecondary } ]}>
-                Focused {sessionDurationSeconds < 60 ? `${sessionDurationSeconds} sec` : `${durationMinutes} min`}{subjectName ? ` on ${ subjectName }` : ''}
+              <Text style={[ styles.title, { color: colors.text, fontSize: 28, fontWeight: '800' } ]} tabularNums>
+                {sessionDurationSeconds < 60 ? `${sessionDurationSeconds}s` : `${durationMinutes}m 00s`}
               </Text>
-              {taskTitle ? (
-                <Text style={[ styles.taskTag, { color: colors.accent } ]} numberOfLines={2}>
-                  Task: {taskTitle}
-                </Text>
+              <Text style={[ styles.subtitle, { color: colors.textSecondary, marginTop: 4 } ]}>
+                {taskTitle ? taskTitle : subjectName ? subjectName : 'Focused study session'}
+                {taskTitle && subjectName ? ` · ${ subjectName }` : ''}
+              </Text>
+              {visible && avatarEnabled ? (
+                <View
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: Spacing.sm,
+                    marginTop: Spacing.md,
+                    paddingHorizontal: Spacing.md,
+                    paddingVertical: Spacing.sm,
+                    borderRadius: BorderRadius.lg,
+                    backgroundColor: colors.surfaceSecondary,
+                    width: '100%',
+                  }}
+                >
+                  <CompanionAvatar personaId={avatarId} state="celebrating" size={40} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ fontSize: 12, fontWeight: '700', color: colors.highlight }}>
+                      Session milestone logged
+                    </Text>
+                    <Text style={{ fontSize: 12, color: colors.textSecondary, marginTop: 1 }}>
+                      Take a restorative pause before your next block.
+                    </Text>
+                  </View>
+                </View>
               ) : null}
             </View>
 

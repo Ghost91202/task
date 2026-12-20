@@ -19,6 +19,11 @@ export type ShieldProfile = {
   schedules: WindowRule[];
   reminders: boolean;
   level?: number;
+  accessDaily?: number;
+  accessMax?: number;
+  accessRequests?: number;
+  accessCooldown?: number;
+  accessGroup?: boolean;
   mindfulSeconds?: number;
   groupDaily?: number;
   groupHourly?: number;

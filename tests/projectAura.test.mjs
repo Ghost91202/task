@@ -26,15 +26,29 @@ function contrastRatio(fg, bg) {
   return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
 }
 
-test('auraForest light and dark tokens meet WCAG AA text contrast', () => {
+test('elysium and auraForest light and dark tokens meet WCAG AA text contrast', () => {
+  const eLight = THEME_PALETTES.elysium.light;
+  const eDark = THEME_PALETTES.elysium.dark;
   const light = THEME_PALETTES.auraForest.light;
   const dark = THEME_PALETTES.auraForest.dark;
 
+  assert.equal(eLight.background, '#F7F6F0');
+  assert.equal(eDark.background, '#101714');
   assert.equal(light.background, '#F6F5EF');
   assert.equal(light.text, '#192C26');
   assert.equal(dark.background, '#111916');
 
   for (const [label, fg, bg] of [
+    ['elysium light text on bg', eLight.text, eLight.background],
+    ['elysium light textSecondary on bg', eLight.textSecondary, eLight.background],
+    ['elysium light onAccent on accent', eLight.onAccent, eLight.accent],
+    ['elysium light success on bg', eLight.success, eLight.background],
+    ['elysium light danger on bg', eLight.danger, eLight.background],
+    ['elysium dark text on bg', eDark.text, eDark.background],
+    ['elysium dark textSecondary on bg', eDark.textSecondary, eDark.background],
+    ['elysium dark onAccent on accent', eDark.onAccent, eDark.accent],
+    ['elysium dark success on surface', eDark.success, eDark.surface],
+    ['elysium dark danger on surface', eDark.danger, eDark.surface],
     ['light text on bg', light.text, light.background],
     ['light textSecondary on bg', light.textSecondary, light.background],
     ['light textTertiary on bg', light.textTertiary, light.background],
@@ -55,10 +69,11 @@ test('auraForest light and dark tokens meet WCAG AA text contrast', () => {
   }
 });
 
-test('Colors defaults to auraForest while preserving legacy palettes', () => {
-  assert.deepEqual(Colors.light, THEME_PALETTES.auraForest.light);
-  assert.deepEqual(Colors.dark, THEME_PALETTES.auraForest.dark);
+test('Colors defaults to elysium while preserving legacy palettes', () => {
+  assert.deepEqual(Colors.light, THEME_PALETTES.elysium.light);
+  assert.deepEqual(Colors.dark, THEME_PALETTES.elysium.dark);
   for (const key of [
+    'elysium',
     'auraForest',
     'irisCalm',
     'midnightSage',

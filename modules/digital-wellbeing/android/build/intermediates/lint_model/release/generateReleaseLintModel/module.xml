@@ -6,7 +6,7 @@
     maven="expo.modules.digitalwellbeing:digital-wellbeing:1.0.0"
     agpVersion="9.2.1"
     buildFolder="build"
-    bootClassPath="/opt/homebrew/share/android-commandlinetools/platforms/android-37.0/android.jar:/opt/homebrew/share/android-commandlinetools/build-tools/36.0.0/core-lambda-stubs.jar"
+    bootClassPath="/Users/zarvis/Library/Android/sdk/platforms/android-37.0/android.jar:/Users/zarvis/Library/Android/sdk/build-tools/36.0.0/core-lambda-stubs.jar"
     javaSourceLevel="17"
     compileTarget="android-37.0"
     neverShrinking="true"

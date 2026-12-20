@@ -1,0 +1,36 @@
+Darwin 27.2.0 arm64
+v26.13.0
+11.20.0
+adb not found
+The operation couldn’t be completed. Unable to locate a Java Runtime.
+Please visit http://www.java.com for information on installing Java.
+
+ANDROID_HOME= ANDROID_SDK_ROOT= JAVA_HOME=
+openjdk version "25.0.4.1" 2026-08-18
+OpenJDK Runtime Environment (build 25.0.4.1+-16960414-b635.79)
+OpenJDK 64-Bit Server VM (build 25.0.4.1+-16960414-b635.79, mixed mode)
+Android Debug Bridge version 1.0.41
+Version 37.0.4-17106620
+Installed as /opt/homebrew/share/android-commandlinetools/platform-tools/adb
+Running on Darwin 27.2.0 (arm64)
+listener: Operation not permitted
+* failed to start daemon
+adb: failed to check server version: cannot connect to daemon
+SAMSUNG_Android
+/opt/homebrew/share/android-commandlinetools/licenses:
+android-sdk-license
+android-sdk-preview-license
+
+/opt/homebrew/share/android-commandlinetools/platforms:
+android-37.0
+-rwxr-xr-x@ 1 zarvis  staff  8618 Dec 19 05:40 gradlew
+./gradlew --version
+Exception in thread "main" java.io.FileNotFoundException: /Users/zarvis/.gradle/wrapper/dists/gradle-9.4.1-bin/arn2x92ynaizyzdaamcbpbhtj/gradle-9.4.1-bin.zip.lck (Operation not permitted)
+	at java.base/java.io.IoOverNioFileSystem.convertNioToIoExceptionInStreams(Unknown Source)
+Caused by: java.nio.file.FileSystemException: /Users/zarvis/.gradle/wrapper/dists/gradle-9.4.1-bin/arn2x92ynaizyzdaamcbpbhtj/gradle-9.4.1-bin.zip.lck: Operation not permitted
+./gradlew tasks
+Exception in thread "main" java.io.FileNotFoundException: /Users/zarvis/.gradle/wrapper/dists/gradle-9.4.1-bin/arn2x92ynaizyzdaamcbpbhtj/gradle-9.4.1-bin.zip.lck (Operation not permitted)
+	at java.base/java.io.IoOverNioFileSystem.convertNioToIoExceptionInStreams(Unknown Source)
+Caused by: java.nio.file.FileSystemException: /Users/zarvis/.gradle/wrapper/dists/gradle-9.4.1-bin/arn2x92ynaizyzdaamcbpbhtj/gradle-9.4.1-bin.zip.lck: Operation not permitted
+> Could not create service of type FileLockContentionHandler using BasicGlobalScopeServices.createFileLockContentionHandler().
+   > java.net.SocketException: Operation not permitted

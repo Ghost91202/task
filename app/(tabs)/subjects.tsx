@@ -1,13 +1,13 @@
 import { useLocalRefresh } from '../../components/useLocalRefresh';
 import React, { useCallback, useEffect, useState } from 'react';
-import { ScrollView, StyleSheet, View } from 'react-native';
+import { ImageBackground, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { AppText as Text } from '../../components/ui/AppText';
 import { Button } from '../../components/ui/Button';
 import { ListRow } from '../../components/ui/ListRow';
-import { ProgressRing } from '../../components/ui/ProgressRing';
+
 import { AuraEmptySprig, AuraSubjectEmblem } from '../../components/illustrations/AuraIllustrations';
 import { SpringPress, StaggeredEntrance } from '../../components/motion/MotionPrimitives';
 import { ExpandableGlobalSearch } from '../../components/search/ExpandableGlobalSearch';
@@ -22,7 +22,8 @@ export default function LearnScreen() {
   const { section } = useLocalSearchParams<{ section?: string }>();
   const router = useRouter();
   const { user } = useAuthStore();
-  const { colors } = useSettingsStore();
+  const { colors, experienceMode } = useSettingsStore();
+  const isWorkMode = experienceMode === 'professional';
   const { subjects, loadSubjects } = useSubjectStore();
 
   const [dueCardCount, setDueCardCount] = useState(0);
@@ -58,6 +59,7 @@ export default function LearnScreen() {
         learningRepository.getTasks(userId),
         learningRepository.getNotes(userId),
       ]);
+      if ((useAuthStore.getState().user?.id || 'guest_user') !== userId) return;
       setTotalCardCount(cards.length);
       const dueCards = cards.filter((c) => new Date(c.due_at).getTime() <= now);
       setDueCardCount(dueCards.length);
@@ -93,66 +95,130 @@ export default function LearnScreen() {
 
   const activeSubjects = subjects.filter((s) => !s.is_archived);
   const activeSubjectsCount = activeSubjects.length;
+  const featured = activeSubjects.reduce<typeof activeSubjects[number] | undefined>((best,item)=>{
+    const counts = isWorkMode ? tasksBySubject : dueBySubject;
+    return !best || (counts[item.id]??0)>(counts[best.id]??0) ? item : best;
+  },undefined);
+  const reviewCount = featured ? dueBySubject[featured.id]??0 : 0;
+  const workCount = featured ? tasksBySubject[featured.id]??0 : 0;
 
   return (
-    <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={['top']}>
+    <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]} edges={[]}>
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
         <View style={styles.topHeader}>
           <View style={{ flex: 1 }}>
-            <Text style={[styles.title, { color: colors.text }]}>Study</Text>
+            <Text style={[styles.title, { color: colors.text }]}>{isWorkMode ? 'Work' : 'Study'}</Text>
             <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-              Build knowledge, one day at a time.
+              {isWorkMode ? 'Projects, objectives, and deep work.' : 'Student workspace'}
             </Text>
           </View>
+          <Button
+            size="sm"
+            variant="secondary"
+            title="Community"
+            icon={<Ionicons name="people-outline" size={14} color={colors.text} />}
+            onPress={() => router.push('/community' as never)}
+          />
           <ExpandableGlobalSearch
             defaultCategory="tasks"
             placeholder="Search cards, exams, tasks, notes…"
           />
         </View>
 
-        <View
-          style={[
-            styles.heroCard,
-            { backgroundColor: colors.surface, borderColor: colors.borderSubtle },
-          ]}
-        >
-          <View style={styles.heroTopRow}>
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.heroEyebrow, { color: colors.textTertiary }]}>YOUR REVISION</Text>
-              <Text style={[styles.heroMetric, { color: colors.text }]}>
-                {totalCardCount === 0 ? '0' : dueCardCount}
-              </Text>
-              <Text style={[styles.heroCaption, { color: colors.textSecondary }]}>
-                {totalCardCount === 0
-                  ? 'cards created yet'
-                  : dueCardCount > 0
-                    ? 'cards due today'
-                    : `${totalCardCount} cards · all caught up`}
-              </Text>
+        <SpringPress haptic accessibilityLabel={isWorkMode?'Open project tasks':'Open flashcards'}
+          onPress={()=>router.push(isWorkMode?'/(tabs)/tasks':'/learn/cards')}
+          style={{borderRadius:26,overflow:'hidden',marginBottom:18}}>
+          <ImageBackground source={require('../../assets/tasklings/room_night.jpg')} resizeMode="cover">
+            <View style={{minHeight:158,justifyContent:'flex-end',backgroundColor:'#081510A8',padding:18,gap:6}}>
+              <Text style={{color:'#DDEADC',fontSize:12,fontWeight:'600'}}>{isWorkMode?'Project focus':'Review next'} · {featured ? (isWorkMode?workCount+' open tasks':reviewCount+' cards due') : (isWorkMode?openTasksCount+' open tasks':dueCardCount+' cards due')}</Text>
+              <Text numberOfLines={2} style={{color:'#FFFFFF',fontWeight:'700',fontSize:23}}>{featured?.name ?? (isWorkMode?'Plan your work':totalCardCount?'Flashcards':'Create flashcards')}</Text>
+              <Text numberOfLines={1} style={{color:'#F0F4ED',fontSize:13}}>{isWorkMode?'Open task queue →':nextCardFront && !featured?nextCardFront:'Open flashcards →'}</Text>
             </View>
-            <View style={[styles.heroTile, { backgroundColor: colors.accentLight }]}>
-              <Ionicons name="albums-outline" size={20} color={colors.accent} />
-            </View>
-          </View>
-
-          <Button
-            title={totalCardCount === 0 ? 'Create flashcards' : dueCardCount > 0 ? 'Start review' : 'Open flashcards'}
-            onPress={() => router.push('/learn/cards' as never)}
-            size="lg"
-            style={{ marginTop: Spacing.md }}
-          />
-          {nextCardFront && (
-            <Text
-              numberOfLines={1}
-              style={[styles.subtitle, { color: colors.textSecondary, marginTop: Spacing.xs }]}
+          </ImageBackground>
+        </SpringPress>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm, marginBottom: Spacing.md }}>
+          {[
+            {
+              key: 'cards',
+              title: 'Flashcards',
+              sub: 'Spaced recall',
+              badge: totalCardCount === 0 ? '0 cards' : `${dueCardCount} due`,
+              icon: 'layers-outline' as const,
+              tint: colors.accent,
+              route: '/learn/cards',
+            },
+            {
+              key: 'exams',
+              title: 'Examinations',
+              sub: 'Revision plans',
+              badge: `${upcomingExamsCount} upcoming`,
+              icon: 'calendar-outline' as const,
+              tint: colors.highlight,
+              route: '/learn/exams',
+            },
+            {
+              key: 'notes',
+              title: isWorkMode?'Work notes':'Notes & Docs',
+              sub: 'Study materials',
+              badge: `${notesCount} notes`,
+              icon: 'document-text-outline' as const,
+              tint: colors.secondary,
+              route: '/learn/journal',
+            },
+            {
+              key: 'planner',
+              title: isWorkMode?'Planner':'Study Planner',
+              sub: 'Agenda & goals',
+              badge: `${openTasksCount} open`,
+              icon: 'today-outline' as const,
+              tint: colors.success,
+              route: '/planner',
+            },
+          ].map((tile) => (
+            <SpringPress
+              key={tile.key}
+              haptic
+              onPress={() => router.push(tile.route as never)}
+              accessibilityLabel={`${tile.title}, ${tile.badge}`}
+              style={{
+                flexBasis:'46%',flexGrow:1,
+                padding: Spacing.md,
+                borderRadius: BorderRadius.xl,
+                backgroundColor: colors.surface,
+                borderWidth: 1,
+                borderColor: colors.borderSubtle,
+                gap: 6,
+              }}
             >
-              Next up: {nextCardFront}
-            </Text>
-          )}
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                <View
+                  style={{
+                    width: 32,
+                    height: 32,
+                    borderRadius: 16,
+                    backgroundColor: colors.surfaceSecondary,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <Ionicons name={tile.icon} size={16} color={tile.tint} />
+                </View>
+                <Text style={{ fontSize: 11, fontWeight: '700', flexShrink:1,color:colors.textSecondary }} numberOfLines={1}>
+                  {tile.badge}
+                </Text>
+              </View>
+              <Text style={{ fontSize: 15, fontWeight: '700', color: colors.text, marginTop: 4 }} numberOfLines={1}>
+                {tile.title}
+              </Text>
+              <Text style={{ fontSize: 12, color: colors.textSecondary }} numberOfLines={1}>
+                {tile.sub}
+              </Text>
+            </SpringPress>
+          ))}
         </View>
-
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: Spacing.sm }}>
-          <Text style={[styles.sectionTitle, { color: colors.text, marginBottom: 0 }]}>Subjects</Text>
+          <Text style={[styles.sectionTitle, { color: colors.text, marginBottom: 0 }]}>{isWorkMode?'Projects':'All subjects'}</Text>
+          <Button size="sm" variant="ghost" title="+ Add" onPress={()=>router.push('/subjects/editor' as never)}/>
           <Button
             size="sm"
             variant="ghost"
@@ -197,8 +263,6 @@ export default function LearnScreen() {
         ) : (
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm, marginBottom: Spacing.md }}>
             {activeSubjects.slice(0, 6).map((sub, idx) => {
-              const goalSecs = Math.max(1, (sub.goal_minutes_per_week || 120) * 60);
-              const ratio = Math.min(1, (sub.total_seconds || 0) / goalSecs);
               const dueHere = dueBySubject[sub.id] ?? 0;
               const openHere = tasksBySubject[sub.id] ?? 0;
               const nextAction =
@@ -208,45 +272,20 @@ export default function LearnScreen() {
                     ? `${openHere} task${openHere === 1 ? '' : 's'} open`
                     : `${Math.floor((sub.total_seconds || 0) / 60)}m logged`;
               return (
-                <StaggeredEntrance key={sub.id} index={idx} style={{ width: '48.4%' }}>
-                  <SpringPress
-                    haptic
-                    onPress={() => router.push(`/subjects/editor?id=${sub.id}` as never)}
-                    accessibilityLabel={`${sub.name}, ${nextAction}`}
-                    style={{
-                      padding: Spacing.md,
-                      borderRadius: BorderRadius.xl,
-                      backgroundColor: colors.surface,
-                      borderWidth: 1,
-                      borderColor: colors.borderSubtle,
-                      gap: Spacing.xs,
-                    }}
-                  >
-                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                      <AuraSubjectEmblem
-                        index={idx}
-                        color={sub.color || colors.accent}
-                        secondary={colors.secondary}
-                        size={42}
-                      />
-                      <ProgressRing
-                        size={36}
-                        strokeWidth={3.5}
-                        progress={ratio}
-                        color={sub.color || colors.accent}
-                        backgroundColor={colors.surfaceSecondary}
-                      >
-                        <Text style={{ fontSize: 9, fontWeight: '700', color: colors.text }}>
-                          {Math.round(ratio * 100)}%
-                        </Text>
-                      </ProgressRing>
-                    </View>
+                <StaggeredEntrance key={sub.id} index={idx} style={{ width: '100%' }}>
+                  <SpringPress haptic onPress={() => router.push(`/subjects/editor?id=${sub.id}` as never)}
+                    accessibilityLabel={sub.name+', '+nextAction}
+                    style={{padding:14,borderRadius:20,backgroundColor:colors.surface,flexDirection:'row',alignItems:'center',gap:12}}>
+                    <AuraSubjectEmblem index={idx} color={sub.color || colors.accent} secondary={colors.secondary} size={36}/>
+                    <View style={{flex:1,gap:4}}>
                     <Text numberOfLines={1} style={{ fontSize: 14, fontWeight: '700', color: colors.text, marginTop: 2 }}>
                       {sub.name}
                     </Text>
                     <Text numberOfLines={1} style={{ fontSize: 12, color: colors.textSecondary }}>
                       {nextAction}
                     </Text>
+                    </View>
+                    <Ionicons name="chevron-forward" color={colors.textTertiary} size={18}/>
                   </SpringPress>
                 </StaggeredEntrance>
               );
@@ -254,52 +293,11 @@ export default function LearnScreen() {
           </View>
         )}
 
-        <Text style={[styles.sectionTitle, { color: colors.text }]}>Tools</Text>
-        <ListRow
-          icon="layers-outline"
-          title="Flashcards"
-          subtitle={
-            totalCardCount === 0
-              ? 'Decks and spaced repetition'
-              : `${totalCardCount} cards · ${dueCardCount} due`
-          }
-          onPress={() => router.push('/learn/cards' as never)}
-        />
-        <ListRow
-          icon="calendar-outline"
-          title="Exams"
-          subtitle={
-            upcomingExamsCount > 0
-              ? `${upcomingExamsCount} upcoming · syllabus & practice`
-              : 'Upcoming dates and syllabus'
-          }
-          onPress={() => router.push('/learn/exams' as never)}
-        />
-        <ListRow
-          icon="create-outline"
-          title="Journal"
-          subtitle={
-            notesCount > 0
-              ? `${notesCount} private note${notesCount === 1 ? '' : 's'} & reflections`
-              : 'Private writing and reflections'
-          }
-          onPress={() => router.push('/learn/journal' as never)}
-        />
         <ListRow
           icon="sparkles-outline"
           title="Study Coach"
           subtitle="Generate an editable study plan"
           onPress={() => router.push('/learn/coach' as never)}
-        />
-        <ListRow
-          icon="today-outline"
-          title="Study Planner"
-          subtitle={
-            openTasksCount > 0
-              ? `${openTasksCount} open task${openTasksCount === 1 ? '' : 's'} · Day, week, month, year`
-              : 'Day, week, month & year agenda'
-          }
-          onPress={() => router.push('/planner' as never)}
           showDivider={false}
         />
       </ScrollView>

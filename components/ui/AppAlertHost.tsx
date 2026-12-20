@@ -1,6 +1,8 @@
 import React from 'react';
 import { Modal, View, StyleSheet } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import * as Haptics from 'expo-haptics';
 import { create } from 'zustand';
 import type { AlertButton } from 'react-native';
 import { AppText as Text } from './AppText';
@@ -45,14 +47,20 @@ export const useAppAlertStore = create<AppAlertState>( ( set ) => ( {
 export const AppAlertHost: React.FC = () => {
   const top = useAppAlertStore( ( state ) => state.queue[ 0 ] ?? null );
   const dismissTop = useAppAlertStore( ( state ) => state.dismissTop );
-  const { colors, reducedMotion, systemReducedMotion } = useSettingsStore();
+  const colors = useSettingsStore( ( s ) => s.colors );
+  const reducedMotion = useSettingsStore( ( s ) => s.reducedMotion || s.systemReducedMotion );
+  const hapticsEnabled = useSettingsStore( ( s ) => s.hapticsEnabled );
 
   if ( !top ) return null;
 
   const cancelButton = top.buttons.find( ( b ) => b.style === 'cancel' );
   const actionButtons = top.buttons.filter( ( b ) => b.style !== 'cancel' );
+  const isDestructive = actionButtons.some( ( b ) => b.style === 'destructive' );
 
   const handlePress = ( button?: AlertButton ) => {
+    if ( hapticsEnabled ) {
+      void Haptics.impactAsync( Haptics.ImpactFeedbackStyle.Light ).catch( () => {} );
+    }
     dismissTop();
     button?.onPress?.();
   };
@@ -61,17 +69,32 @@ export const AppAlertHost: React.FC = () => {
     <Modal
       visible
       transparent
-      animationType={reducedMotion || systemReducedMotion ? 'none' : 'fade'}
+      animationType={reducedMotion ? 'none' : 'fade'}
       onRequestClose={() => handlePress( cancelButton )}
     >
       <SafeAreaView style={[ styles.overlay, { backgroundColor: colors.overlay } ]}>
         <View
           style={[
             styles.card,
-            { backgroundColor: colors.surface, borderColor: colors.border },
+            { backgroundColor: colors.elevatedSurface },
           ]}
           accessibilityViewIsModal
         >
+          {isDestructive && (
+            <View
+              style={{
+                width: 44,
+                height: 44,
+                borderRadius: 22,
+                backgroundColor: colors.dangerLight,
+                alignItems: 'center',
+                justifyContent: 'center',
+                marginBottom: Spacing.sm,
+              }}
+            >
+              <Ionicons name="alert-circle-outline" size={22} color={colors.danger} />
+            </View>
+          )}
           <Text style={[ styles.title, { color: colors.text } ]}>{top.title}</Text>
           {top.message ? (
             <Text style={[ styles.message, { color: colors.textSecondary } ]}>{top.message}</Text>
@@ -114,7 +137,6 @@ const styles = StyleSheet.create( {
     width: '100%',
     maxWidth: 400,
     borderRadius: BorderRadius[ '2xl' ],
-    borderWidth: 1,
     padding: Spacing.xl,
   },
   title: {

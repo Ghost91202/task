@@ -1,0 +1,8 @@
+    mBounds=Rect(100, 320 - 810, 1250)
+    mLastNonFullscreenBounds=Rect(100, 320 - 810, 1250)
+  * Task{83497d #611 type=standard A=10252:com.google.android.youtube U=0 visible=true visibleRequested=true mode=fullscreen translucent=false sz=1}
+      * Task{83497d #611 type=standard A=10252:com.google.android.youtube U=0 visible=true visibleRequested=true mode=fullscreen translucent=false sz=1}
+11:45:04
+com.google.android.youtube
+overlay=1
+service=1

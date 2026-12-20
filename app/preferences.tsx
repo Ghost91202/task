@@ -529,19 +529,17 @@ export default function SettingsScreen() {
       </View>
 
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-        {searchOpen && (
-          <SearchInput
-            value={settingsSearch}
-            onChangeText={setSettingsSearch}
-            placeholder="Filter settings (theme, privacy, quiet hours…)"
-            style={{ marginBottom: Spacing.md }}
-          />
-        )}
+        <SearchInput
+          value={settingsSearch}
+          onChangeText={setSettingsSearch}
+          placeholder="Search settings (theme, privacy, quiet hours…)"
+          style={{ marginBottom: Spacing.md }}
+        />
 
         <TouchableOpacity
           onPress={() => setActiveSheet( 'account' )}
           accessibilityRole="button"
-          style={styles.flatProfileRow}
+          style={[ styles.flatProfileRow, { backgroundColor: colors.surface, borderRadius: BorderRadius.xl, paddingHorizontal: Spacing.md, marginBottom: Spacing.sm } ]}
         >
           <View style={[ styles.avatarCircle, { backgroundColor: colors.accentLight } ]}>
             <Text style={{ color: colors.accent, fontSize: Typography.fontSize.lg, fontWeight: '700' }}>
@@ -556,26 +554,30 @@ export default function SettingsScreen() {
               {usernameHandle}
             </Text>
           </View>
-          <Ionicons name="chevron-forward" size={18} color={colors.textTertiary} />
+          <View style={{ paddingHorizontal: 10, paddingVertical: 5, borderRadius: BorderRadius.full, backgroundColor: colors.surfaceSecondary }}>
+            <Text style={{ fontSize: 11, fontWeight: '600', color: colors.text }}>Manage</Text>
+          </View>
         </TouchableOpacity>
 
         <View style={{ marginTop: Spacing.xs }}>
           {!settingsSearch.trim() && <TouchableOpacity accessibilityRole="button" onPress={() => setExperienceSheetVisible(true)}
-            style={{padding:18,backgroundColor:colors.accentLight,borderRadius:20,marginVertical:12,gap:6}}>
-            <Text style={{color:colors.accent,fontSize:12,fontWeight:'700'}}>EXPERIENCE MODE   ›</Text>
-            <Text style={{color:colors.text,fontSize:23,fontWeight:'700'}}>{EXPERIENCE_MODES[experienceMode].name}</Text>
-            <Text style={{color:colors.textSecondary}}>{EXPERIENCE_MODES[experienceMode].tagline}</Text>
+            style={{padding:18,backgroundColor:colors.accentLight,borderRadius:20,marginBottom:14,gap:4}}>
+            <Text style={{color:colors.accent,fontSize:11.5,fontWeight:'700'}}>Experience mode</Text>
+            <Text style={{color:colors.text,fontSize:21,fontWeight:'700'}}>{EXPERIENCE_MODES[experienceMode].name}</Text>
+            <Text style={{color:colors.textSecondary,fontSize:13}}>{EXPERIENCE_MODES[experienceMode].tagline}</Text>
           </TouchableOpacity>}
-          {visibleCategories.filter(row => settingsSearch.trim() || row.id !== 'experience').map( ( row, index ) => (
-            <ListRow
-              key={row.id}
-              icon={row.icon}
-              title={row.title}
-              subtitle={row.subtitle}
-              onPress={row.onPress}
-              showDivider={index < visibleCategories.length - 1}
-            />
-          ) )}
+          <View style={{ backgroundColor: colors.surface, borderRadius: BorderRadius.xl, paddingHorizontal: Spacing.md }}>
+            {visibleCategories.filter(row => settingsSearch.trim() || row.id !== 'experience').map( ( row, index, arr ) => (
+              <ListRow
+                key={row.id}
+                icon={row.icon}
+                title={row.title}
+                subtitle={row.subtitle}
+                onPress={row.onPress}
+                showDivider={index < arr.length - 1}
+              />
+            ) )}
+          </View>
         </View>
       </ScrollView>
 

@@ -50,12 +50,12 @@ export const MOTION_PROFILES: Record<
   },
   balanced: {
     name: 'Balanced',
-    description: 'Calm micro-interactions and smooth progress (120/200/320/480ms)',
+    description: 'Calm micro-interactions and smooth progress (95/180/260/420ms)',
     durations: {
-      micro: 120,
-      standard: 200,
-      sheet: 320,
-      celebration: 480,
+      micro: 95,
+      standard: 180,
+      sheet: 260,
+      celebration: 420,
     },
     springDamping: 18,
     springStiffness: 220,

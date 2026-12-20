@@ -1,4 +1,4 @@
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import React, { useEffect } from 'react';
 import {
   Animated,
@@ -9,14 +9,19 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { TopTabs, type MaterialTopTabBarProps } from 'expo-router/js-top-tabs';
+import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { useShallow } from 'zustand/react/shallow';
 import { AppText as Text } from '../../components/ui/AppText';
+import { ElysiumTopBar } from '../../components/ui/ElysiumTopBar';
+import { ExpandableGlobalSearch } from '../../components/search/ExpandableGlobalSearch';
 import { useAuthStore } from '../../stores/authStore';
 import { useMessagingStore } from '../../stores/messagingStore';
+import { useNotificationStore } from '../../stores/notificationStore';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { useTimerStore } from '../../stores/timerStore';
 import { MiniFocusTimer } from '../../components/timer/MiniFocusTimer';
-import { BorderRadius } from '../../theme/spacing';
+import { BorderRadius, Spacing } from '../../theme/spacing';
 
 const TAB_ICONS: Record<string, { active: keyof typeof Ionicons.glyphMap; inactive: keyof typeof Ionicons.glyphMap; label: string }> = {
   index: { active: 'sunny', inactive: 'sunny-outline', label: 'Today' },
@@ -32,7 +37,10 @@ const TAB_ICONS: Record<string, { active: keyof typeof Ionicons.glyphMap; inacti
 function AnimatedTabBar({ state, descriptors, emitter, navigateToTab, position }: MaterialTopTabBarProps) {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
-  const { colors } = useSettingsStore();
+  const { colors, experienceMode } = useSettingsStore(
+    useShallow((s) => ({ colors: s.colors, experienceMode: s.experienceMode }))
+  );
+  const isWorkMode = experienceMode === 'professional';
   const totalUnreadMessages = useMessagingStore((s) => s.totalUnreadMessages);
   const timerStatus = useTimerStore((s) => s.status);
 
@@ -71,7 +79,7 @@ function AnimatedTabBar({ state, descriptors, emitter, navigateToTab, position }
             styles.slidingPill,
             {
               width: pillWidth,
-              backgroundColor: colors.tabBarActivePill,
+              backgroundColor: colors.accent,
             },
             { transform: [{ translateX: pillX }] },
           ]}
@@ -81,11 +89,15 @@ function AnimatedTabBar({ state, descriptors, emitter, navigateToTab, position }
       {state.routes.map((route) => {
         const { options } = descriptors[route.key];
         const isFocused = state.routes[state.index]?.key === route.key;
-        const meta = TAB_ICONS[route.name] ?? {
+        const rawMeta = TAB_ICONS[route.name] ?? {
           active: 'ellipse',
           inactive: 'ellipse-outline',
           label: options.title || route.name,
         };
+        const meta =
+          route.name === 'subjects' && isWorkMode
+            ? { active: 'briefcase' as const, inactive: 'briefcase-outline' as const, label: 'Work' }
+            : rawMeta;
 
         const onPress = () => {
           const event = emitter.emit({
@@ -110,19 +122,19 @@ function AnimatedTabBar({ state, descriptors, emitter, navigateToTab, position }
             <View style={styles.iconBox}>
               <Ionicons
                 name={isFocused ? meta.active : meta.inactive}
-                size={21}
-                color={isFocused ? colors.accent : colors.textTertiary}
+                size={20}
+                color={isFocused ? colors.onAccent : colors.textTertiary}
               />
               {route.name === 'timer' && isFocusSessionActive && (
                 <View
                   style={{
                     position: 'absolute',
                     top: 2,
-                    right: 8,
+                    right: 6,
                     width: 8,
                     height: 8,
                     borderRadius: 4,
-                    backgroundColor: colors.success,
+                    backgroundColor: colors.highlight,
                   }}
                 />
               )}
@@ -140,7 +152,7 @@ function AnimatedTabBar({ state, descriptors, emitter, navigateToTab, position }
                 styles.tabLabel,
                 {
                   fontSize: labelFontSize,
-                  color: isFocused ? colors.accent : colors.textTertiary,
+                  color: isFocused ? colors.text : colors.textTertiary,
                   fontWeight: isFocused ? '700' : '500',
                 },
               ]}
@@ -155,10 +167,20 @@ function AnimatedTabBar({ state, descriptors, emitter, navigateToTab, position }
 }
 
 export default function TabLayout() {
-  const { user, isGuest } = useAuthStore();
-  const { colors, reducedMotion, systemReducedMotion } = useSettingsStore();
+  const { user, isGuest } = useAuthStore(
+    useShallow((s) => ({ user: s.user, isGuest: s.isGuest }))
+  );
+  const { colors, reducedMotion, systemReducedMotion } = useSettingsStore(
+    useShallow((s) => ({
+      colors: s.colors,
+      reducedMotion: s.reducedMotion,
+      systemReducedMotion: s.systemReducedMotion,
+    }))
+  );
+  const unreadCount = useNotificationStore((s) => s.unreadCount);
   const loadInbox = useMessagingStore((s) => s.loadInbox);
   const skipMotion = reducedMotion || systemReducedMotion;
+  const router = useRouter();
 
   useEffect(() => {
     if (!isGuest && user?.id) {
@@ -167,7 +189,52 @@ export default function TabLayout() {
   }, [isGuest, loadInbox, user?.id]);
 
   return (
-    <View style={{ flex: 1, backgroundColor: colors.background }}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top']}>
+      <View style={{ paddingHorizontal: Spacing.base, backgroundColor: colors.background }}>
+        <ElysiumTopBar
+          rightExtra={
+            <>
+              <ExpandableGlobalSearch defaultCategory="all" placeholder="Search tasks, rooms, users…" />
+              <TouchableOpacity
+                onPress={() => router.push('/notifications' as never)}
+                accessibilityRole="button"
+                accessibilityLabel="Notifications"
+                style={{
+                  backgroundColor: colors.surface,
+                  borderRadius: 18,
+                  width: 36,
+                  height: 36,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  position: 'relative',
+                }}
+              >
+                <Ionicons name="notifications-outline" size={17} color={colors.textSecondary} />
+                {unreadCount > 0 && (
+                  <View
+                    style={{
+                      position: 'absolute',
+                      top: 4,
+                      right: 4,
+                      minWidth: 14,
+                      height: 14,
+                      borderRadius: 7,
+                      backgroundColor: colors.danger,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      paddingHorizontal: 3,
+                    }}
+                  >
+                    <Text style={{ color: '#fff', fontSize: 8, fontWeight: '800' }}>
+                      {unreadCount > 9 ? '9+' : unreadCount}
+                    </Text>
+                  </View>
+                )}
+              </TouchableOpacity>
+            </>
+          }
+        />
+      </View>
       <TopTabs
         backBehavior="history"
         tabBarPosition="bottom"
@@ -175,7 +242,7 @@ export default function TabLayout() {
         screenOptions={{
           animationEnabled: !skipMotion,
           swipeEnabled: !skipMotion,
-          lazy: true,
+          lazy: false,
           sceneStyle: { backgroundColor: colors.background },
         }}
       >
@@ -203,23 +270,22 @@ export default function TabLayout() {
           }}
         />
       </TopTabs>
-
-    </View>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   bar: {
     flexDirection: 'row',
-    borderTopWidth: 1,
-    paddingTop: 7,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingTop: 8,
     position: 'relative',
   },
   slidingPill: {
     position: 'absolute',
-    top: 7,
+    top: 8,
     left: 0,
-    height: 30,
+    height: 32,
     borderRadius: BorderRadius.full,
   },
   tabItem: {
@@ -227,11 +293,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     minHeight: 48,
-    gap: 2,
+    gap: 3,
   },
   iconBox: {
     width: 48,
-    height: 30,
+    height: 32,
     alignItems: 'center',
     justifyContent: 'center',
     position: 'relative',

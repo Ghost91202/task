@@ -38,4 +38,15 @@ internal class UsageWindow(private val targets: Set<String>, private val hour: L
   fun openings(name: String) = launches[name] ?: 0
   fun used(name: String) = totals[name] ?: 0L
   fun total() = totals.values.sum()
+
+  fun quota(name: String, now: Long, dayEnd: Long, nextHour: Long,
+            daily: Int, hourlyMinutes: Int, opens: Int): BlockDecision? = when {
+    daily > 0 && total() >= daily * 60000L ->
+      BlockDecision("Daily group budget reached", "Shared budget", dayEnd - now)
+    opens > 0 && openings(name) > opens ->
+      BlockDecision("You set a limit of $opens openings today", "Opening limit", dayEnd - now)
+    hourlyMinutes > 0 && hourly >= hourlyMinutes * 60000L ->
+      BlockDecision("Hourly group budget reached", "Shared budget", nextHour - now)
+    else -> null
+  }
 }

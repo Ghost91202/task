@@ -1,0 +1,14 @@
+Sun Dec 20 06:17:01 IST 2026
+Starting: Intent { cmp=com.sec.android.app.popupcalculator/.Calculator }
+Warning: Activity not started, its current task has been brought to the front
+Status: ok
+LaunchState: HOT
+Activity: com.sec.android.app.popupcalculator/.Calculator
+TotalTime: 103
+WaitTime: 106
+Complete
+time 06:17:04
+    topResumedActivity=ActivityRecord{248493536 u0 com.sec.android.app.popupcalculator/.Calculator t594}
+    Resumed: ActivityRecord{248493536 u0 com.sec.android.app.popupcalculator/.Calculator t594}
+overlay=0
+service=1

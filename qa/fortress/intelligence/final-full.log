@@ -1,0 +1,12 @@
+c8ce5c2b49010131be450450f85e8b3b7b03c4c5a65dc3cf80551de5ab0a6117
+11:54:57
+com.anonymous.APP
+overlay=0
+service=1
+Status: ok
+  * Task{83497d #611 type=standard A=10252:com.google.android.youtube U=0 visible=true visibleRequested=true mode=fullscreen translucent=false sz=1}
+      * Task{83497d #611 type=standard A=10252:com.google.android.youtube U=0 visible=true visibleRequested=true mode=fullscreen translucent=false sz=1}
+11:55:00
+com.google.android.youtube
+overlay=1
+service=1

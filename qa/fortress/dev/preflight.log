@@ -1,0 +1,16 @@
+Sun Dec 20 04:37:32 IST 2026
+Device: SM-E556B Android 16
+ro.product.model SM-E556B
+ro.build.version.release 16
+ro.build.version.sdk 36
+ro.build.version.oneui 80500
+ro.product.cpu.abi arm64-v8a
+ro.kernel.qemu 0
+Physical size: 1080x2400
+Filesystem       Size Used Avail Use% Mounted on
+/dev/block/dm-59 104G  48G   55G  47% /storage/emulated/0/Android/obb
+  status: 2
+  level: 84
+  Capacity level: -1
+Error: No UID for com.anonymous.APP in user 0
+Error: No UID for com.anonymous.APP in user 0

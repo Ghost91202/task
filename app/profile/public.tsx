@@ -1,3 +1,4 @@
+import { SharedFocus } from '../../components/wellbeing/FocusSharing';
 import React, { useCallback, useState } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -236,6 +237,7 @@ export default function PublicProfileScreen() {
               </View>
             </View>
 
+            {preview !== '1' && <SharedFocus target={profile.id} />}
             {profile.bio ? (
               <Text style={[ styles.bio, { color: colors.text } ]}>{profile.bio}</Text>
             ) : null}

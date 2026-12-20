@@ -1,0 +1,10 @@
+Sun Dec 20 03:37:16 IST 2026
+SAMSUNG_Android
+listener: Operation not permitted
+* failed to start daemon
+adb: failed to check server version: cannot connect to daemon
+Exception in thread "main" java.io.FileNotFoundException: /Users/zarvis/.gradle/wrapper/dists/gradle-9.4.1-bin/arn2x92ynaizyzdaamcbpbhtj/gradle-9.4.1-bin.zip.lck (Operation not permitted)
+Caused by: java.nio.file.FileSystemException: /Users/zarvis/.gradle/wrapper/dists/gradle-9.4.1-bin/arn2x92ynaizyzdaamcbpbhtj/gradle-9.4.1-bin.zip.lck: Operation not permitted
+-rw-r--r--@ 1 zarvis  staff    36M Dec 19 14:48 android/app/build/outputs/smoke/app-release.apk
+331245ed14d51d054fe3ad3865ca97ad8ac6e043b62d3a3268ee66614c33fc85  android/app/build/outputs/smoke/app-release.apk
+Missing Smart Shield permission: SYSTEM_ALERT_WINDOW

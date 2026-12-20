@@ -243,10 +243,10 @@ test('silent study-buddy bots are explicitly labeled Bot with clock-aware desk l
     assert.match(getBotDeskSubtitle(bot, 23), /night desk/i);
   }
   assert.deepEqual(MOTION_PROFILES.balanced.durations, {
-    micro: 120,
-    standard: 200,
-    sheet: 320,
-    celebration: 480,
+    micro: 95,
+    standard: 180,
+    sheet: 260,
+    celebration: 420,
   });
   assert.equal(LIST_STAGGER_MS, 40);
 });
@@ -272,5 +272,6 @@ test('profile opens from the stack and stays outside the swipe pager', () => {
   assert.match(layout, /tabBarPosition="bottom"/);
   assert.match(layout, /swipeEnabled: !skipMotion/);
   assert.match(readFileSync(path.join(root, 'profile/index.tsx'), 'utf8'), /export default function/);
-  assert.match(readFileSync(path.join(root, '(tabs)/index.tsx'), 'utf8'), /['"]\/profile['"]/);
+  assert.match(layout, /<ElysiumTopBar/);
+  assert.match(readFileSync(path.join(root, '../components/ui/ElysiumTopBar.tsx'), 'utf8'), /router\.push\(['"]\/profile['"]/);
 });

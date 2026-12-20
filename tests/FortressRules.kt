@@ -64,5 +64,66 @@ fun main() {
   windows.resume("social", "feed")
   windows.resume(null, null)
   check(candidate() == null)
-  println("11 rule and usage checks plus 28 window-state checks passed")
+  val budget = UsageWindow(selected, 0)
+  budget.resume("social", 0)
+  budget.resume("video", 30000)
+  budget.resume("social", 60000)
+  budget.finish(61000)
+  fun byQuota(day: Int = 0, hour: Int = 0, launches: Int = 0) =
+    windows.candidate(selected) { budget.quota(it, 61000, 86400000, 3600000, day, hour, launches) != null }
+  windows.resume("video", "watch")
+  check(byQuota(launches = 1) == null)
+  windows.resume("social", "feed")
+  check(byQuota(day = 1) == "social")
+  check(byQuota(hour = 1) == "social")
+  check(byQuota(day = 2) == null)
+  check(byQuota(launches = 1) == null)
+  windows.pause("video", "watch")
+  check(byQuota(launches = 1) == "social")
+  windows.resume("settings", "main")
+  check(byQuota(day = 1) == null)
+  check(ResumedWindows.breakDelay(now, now + 750) == 750L)
+  check(ResumedWindows.breakDelay(now, now) == 0L)
+  check(ResumedWindows.breakDelay(now, now - 1) == 0L)
+  check(ResumedWindows.breakDelay(now, Long.MAX_VALUE) == 60000L)
+  // Exercise all orderings of three different panes and all exception sets.
+  var combinations = 0
+  val panes = setOf("social", "video", "reader")
+  for (first in panes) for (second in panes - first) {
+    val order = listOf(first, second, (panes - first - second).single())
+    for (targetMask in 0..7) for (ruleMask in 0..7) for (paused in 0..7) {
+      windows.clear()
+      val targets = mutableSetOf<String>()
+      val restricted = mutableSetOf<String>()
+      val shown = mutableListOf<String>()
+      for ((i, pkg) in order.withIndex()) {
+        windows.resume(pkg, "activity")
+        if (targetMask and (1 shl i) != 0) targets.add(pkg)
+        if (ruleMask and (1 shl i) != 0) restricted.add(pkg)
+        if (paused and (1 shl i) == 0) shown.add(pkg)
+      }
+      for (pkg in panes - shown.toSet()) windows.pause(pkg, "activity")
+      val expected = if ((shown - (targets intersect restricted)).isEmpty()) shown.lastOrNull() else null
+      check(windows.candidate(targets) { it in restricted } == expected)
+      combinations++
+    }
+  }
+  check(combinations == 3072)
+  val policy = AllowancePolicy()
+  fun remaining(spent: Int=0, count: Int=0, next: Long=0, midnight: Long=3601000) =
+    policy.available(spent,count,next,1000L,midnight)
+  check(remaining()==300)
+  check(remaining(850)==50)
+  check(remaining(900)==0)
+  check(remaining(950)==0)
+  check(remaining(count=3)==0)
+  check(remaining(next=1001)==0)
+  check(remaining(next=1000)==300)
+  check(remaining(midnight=31000)==30)
+  check(remaining(midnight=1000)==0)
+  check(policy.options(remaining(midnight=30999)).isEmpty())
+  check(policy.options(remaining())==listOf(30,60,120,300))
+  check(policy.copy(maximum=91).options(91)==listOf(30,60,91))
+  println("12 allowance checks passed")
+  println("46 baseline checks, 4 break checks and $combinations pane combinations passed")
 }

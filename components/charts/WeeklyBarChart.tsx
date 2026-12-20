@@ -21,7 +21,7 @@ interface WeeklyBarChartProps {
   showTargetLine?: boolean;
 }
 
-const MAX_BAR_HEIGHT = 126;
+const MAX_BAR_HEIGHT = 82;
 
 function AnimatedBar({
   targetHeight,
@@ -139,11 +139,13 @@ export const WeeklyBarChart: React.FC<WeeklyBarChartProps> = ({
             const isToday = item.date === todayKey;
             const isSelected = selectedDate === item.date;
 
-            const fillColor = isGoalMet
-              ? colors.accent
-              : item.minutes > 0
-                ? colors.accentMuted
-                : colors.surfaceSecondary;
+            const fillColor = isToday && item.minutes > 0
+              ? colors.highlight
+              : isGoalMet
+                ? colors.accent
+                : item.minutes > 0
+                  ? colors.accentMuted
+                  : colors.surfaceSecondary;
 
             return (
               <TouchableOpacity

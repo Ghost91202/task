@@ -1,5 +1,11 @@
 # Project Fortress · Android engineering report
 
+## Latest physical verification · 20 December 2026 · NO-GO
+
+See the [Samsung interactive report](qa/fortress/FORTRESS_PHYSICAL_DEVICE_TEST_REPORT.md) and [case ledger](qa/fortress/FORTRESS_TEST_RESULTS.csv). Mixed split screen, pop-up and pre-existing PiP bypasses were reproduced on hardware. The service yields to allowed windows and cannot identify all playing PiP surfaces. Fullscreen recovery, timed release, study pause/resume and both stop controls worked in the recorded checks. The tested build was debug-signed QA. The separate Expo client has a different signer. The earlier preflight blockers below are historical.
+
+## Earlier observations
+
 **Release decision — hold.** This is partial implementation. No APK or production certification is included. Do not rely on this build for emergency or financial access until tested on hardware.
 
 ## Findings
@@ -66,3 +72,34 @@ Record actual results locally in the timestamped CSV. A failed or skipped case i
 - **Verified on web only** — None.
 - **Verified by static inspection / unit tests only** — 167 Node tests passed. The Python runner parsed and its 27 distinct cases loaded. The updated standard Kotlin module compiled against SDK 37 using the local Kotlin compiler and cached project dependencies. All 11 rule and usage checks and 28 simulated window-state checks passed on the JVM. TypeScript and Expo lint exited successfully.
 - **Not verified** — Installation, interaction with Samsung One UI, payments, lock screen, power management, overnight operation and user-visible enforcement.
+
+## Split-screen budget follow-up · 20 December 2026
+
+Smart Shield previously checked for a block across multiple apps before evaluating quotas. It now uses the same usage snapshot to evaluate every visible selected package. A shared budget can block both panes. A package with an active exception, an unselected package or an allowed pane prevents the display-wide overlay. Usage estimates and Android event delivery limitations still apply.
+
+- **Verified on Android device / emulator** — None. Samsung preflight stopped before device enumeration because ADB could not open a local listener.
+- **Verified on web only** — None.
+- **Verified by static inspection / unit tests only** — 167 Node tests, 11 JVM rule and usage checks and 35 JVM window checks passed. TypeScript, Expo lint, standard Kotlin source compilation with SDK 37 and cached dependencies, and Expo Android bundle export passed.
+- **Not verified** — APK assembly, installation and all 27 physical scenarios, including payment and emergency access. Gradle could not write its wrapper lock. With a writable cache the build failed while opening a local socket. Release remains on hold.
+
+## Production acceptance follow-up · 20 December 2026
+
+**Hold release.** The USB device tree showed a Samsung phone. ADB listener startup failed before authorisation or installation. The offline Gradle release build failed to initialise a local socket even with a fresh writable cache. Both existing local APKs have debug certificates. The release APK lacks the overlay permission and the old QA APK includes Accessibility. Neither contains SmartShieldService. The local release configuration still uses debug signing.
+
+The standard checker now requires the private Smart Shield special-use service, disclosure property and permissions. It rejects Accessibility and broad package visibility. Use --production-sha256 with the expected public certificate fingerprint for production verification. Without it the check is for QA only. The phone runner checks the installed single APK and records its digest. Split APK installations require separate validation.
+
+Run from the project root on a Mac with ADB access. Keep Play Protect enabled. Use only non-sensitive test apps and stop immediately if any allowed, emergency or payment screen loses input. Never enter payment details. No uninstall, data reset or downgrade is part of the runner.
+
+1. Run `python3 -B scripts/samsung_shield_check.py --preflight` with one authorised Samsung attached.
+2. For QA only, run `python3 -B scripts/samsung_shield_check.py --build-install` to build, verify and attempt an in-place update. For a separately installed production candidate run `python3 -B scripts/samsung_shield_check.py --production-sha256 "$RELEASE_CERT_SHA256"` instead. Do not substitute the debug fingerprint.
+3. Run the 27 baseline checks, then repeat with `--matrix all` or individual groups manual, timer, study, schedule, daily, shared, hourly and opens. Keep the same certificate option on each production run. The guided matrix has 768 prompts. Use --list to preview. Record unavailable combinations as skipped and review them separately. Restore original settings after each group. Never count skipped or missing observations as passes.
+4. A mixed allowed/restricted split can still expose restricted content. The overlay is display-wide and must yield to allowed windows. Paused PiP playback, missing usage events, identical activity instances, long pauses and OEM power restrictions remain risks. A missed restriction is a failure even when the service is running.
+
+The worker now wakes at the break deadline instead of sleeping a full extra polling interval. It rebuilds recent activity after clearing observations for a short pause. The bounded history still cannot guarantee detection of an app left open for a long time.
+
+- **Verified on Android device / emulator** — No app interactions. USB enumeration only.
+- **Verified on web only** — None.
+- **Verified by static inspection / unit tests only** — 167 Node tests, 46 baseline Kotlin checks, 4 break timing checks, 3,072 generated pane state combinations and 4 Python checks passed. Both stale APKs were rejected.
+- **Not verified** — All 795 physical prompts, actual OEM event delivery, payment compatibility, installation, production signing and APK assembly.
+
+Final local checks passed for the updated standard Kotlin sources against SDK 37, TypeScript and Expo lint. The repeated Samsung preflight could not start ADB.
