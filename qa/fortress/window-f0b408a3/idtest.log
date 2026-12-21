@@ -1,0 +1,9 @@
+id=802 task=648
+id=802 task=648
+id=802 task=648
+17:55:56
+      14: name=6fbf828 com.sec.android.app.popupcalculator/com.sec.android.app.popupcalculator.Calculator, id=21108, displayId=0, inputConfig=0x0, samsungFlags=0x0, alpha=1, frame=[0,0][1080,1190], globalScale=1, applicationInfo.name=A
+      19: name=4223fed com.google.android.youtube/com.google.android.youtube.app.honeycomb.Shell$HomeActivity, id=21120, displayId=0, inputConfig=0x0, samsungFlags=0x0, alpha=1, frame=[0,1211][1080,2400], globalScale=1, applicationInfo
+full=0
+services=2
+Status: ok

@@ -26,6 +26,19 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="User-started offline distraction blocking for selected apps with visible stop action" />
         </service>
+        <service
+            android:name="expo.modules.digitalwellbeing.WindowShieldService"
+            android:exported="true"
+            android:label="7ask Window Shield"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE" >
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/window_shield" />
+        </service>
     </application>
 
 </manifest>

@@ -1,3 +1,4 @@
+import { WorkScreen } from '../components/adaptive/WorkScreen';
 import { StudySpaces } from '../components/StudySpaces';
 import { AppText as Text } from '../components/ui/AppText';
 import React, { useState, useCallback, useMemo } from 'react';
@@ -64,7 +65,8 @@ import { BorderRadius, Spacing } from '../theme/spacing';
 
 export default function StatisticsScreen() {
   const owner = useAuthStore((s) => s.user?.id ?? 'guest_user');
-  return <Insights key={owner} />;
+  const professional=useSettingsStore(s=>s.userPersona==='professional');
+  return professional ? <WorkScreen key={owner} page="Insights"/> : <Insights key={owner} />;
 }
 function Insights() {
   const router = useRouter();

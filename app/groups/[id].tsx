@@ -1,3 +1,4 @@
+import {MembershipRequests,requestAccess} from '../../components/adaptive/MembershipRequests';
 import React, { useCallback, useState } from 'react';
 import { ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -16,6 +17,7 @@ import { socialExtensionRepository } from '../../repositories/socialExtensionRep
 import { StudyEventCard } from '../../components/social/StudyEventCard';
 import { useAuthStore } from '../../stores/authStore';
 import { useSettingsStore } from '../../stores/settingsStore';
+import { DOMAIN_LABELS, checkRoomOrGroupAccess } from '../../utils/domainAccess';
 import { shareText } from '../../utils/shareText';
 import { Spacing, TouchTarget } from '../../theme/spacing';
 import { Typography } from '../../theme/typography';
@@ -26,7 +28,8 @@ export default function GroupDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const { user } = useAuthStore();
-  const { colors } = useSettingsStore();
+  const { colors, userPersona, personaSubtype, jobRole } = useSettingsStore();
+  const [ requestedAccess, setRequestedAccess ] = useState( false );
 
   const [ group, setGroup ] = useState<StudyGroup | null>( null );
   const [ members, setMembers ] = useState<{ user_id: string; role: GroupRole; username?: string | null; display_name?: string | null }[]>( [] );
@@ -64,6 +67,15 @@ export default function GroupDetailScreen() {
 
   const myRole = members.find( ( m ) => m.user_id === user?.id )?.role;
   const canInvite = myRole === 'owner' || myRole === 'admin';
+  const groupAccessDecision = group
+    ? checkRoomOrGroupAccess( {
+        user: { persona: userPersona, subtype: personaSubtype, jobRole },
+        targetTitle: group.name || '',
+        targetDescription: group.description ?? '',
+        isAdminOrHost: canInvite,
+        isAlreadyApprovedMember: Boolean( myRole ),
+      } )
+    : null;
 
   const handleGenerateInvite = async () => {
     if ( !id || !user?.id ) return;
@@ -91,10 +103,39 @@ export default function GroupDetailScreen() {
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         {!group ? (
           <EmptyState icon="🔒" title="Group Unavailable" description="Only authorized members can view this private group." />
+        ) : groupAccessDecision && !groupAccessDecision.allowed ? (
+          <Card variant="outlined" style={{ padding: Spacing.lg, gap: Spacing.sm, alignItems: 'center' }}>
+            <Ionicons name="shield-outline" size={32} color={colors.accent} />
+            <Text style={{ color: colors.text, fontSize: 18, fontWeight: '800', textAlign: 'center' }}>
+              Domain-Restricted Group
+            </Text>
+            <Text style={{ color: colors.accent, fontSize: 12, fontWeight: '700' }}>
+              {DOMAIN_LABELS[ groupAccessDecision.targetDomain ]}
+            </Text>
+            <Text style={{ color: colors.textSecondary, fontSize: 13, lineHeight: 19, textAlign: 'center' }}>
+              {groupAccessDecision.reason}
+            </Text>
+            <Button
+              title={requestedAccess ? 'Approval Request Sent' : 'Request Admin Approval'}
+              disabled={requestedAccess}
+              onPress={async () => {
+                try {
+                  await requestAccess('group',group.id);
+                  setRequestedAccess(true);
+                  useToastStore.getState().show('Request sent to the administrator.','success');
+                } catch {
+                  useToastStore.getState().show('Request unavailable. Check your connection or contact the host.','error');
+                }
+              }}
+              size="md"
+              style={{ width: '100%' }}
+            />
+          </Card>
         ) : (
           <>
             <Card variant="outlined" style={styles.card}>
               <Text style={[ styles.groupTitle, { color: colors.text } ]}>{group.name}</Text>
+          {canInvite && <MembershipRequests key={group.id} kind="group" target={group.id}/>}
               {group.description ? (
                 <Text style={[ styles.desc, { color: colors.textSecondary } ]}>{group.description}</Text>
               ) : null}

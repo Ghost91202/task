@@ -1,0 +1,6 @@
+      10: name=Embedded{StageCoordinatorSplitDivider}, id=20241, displayId=0, inputConfig=NOT_FOCUSABLE | TRUSTED_OVERLAY | WATCH_OUTSIDE_TOUCH, samsungFlags=0x0, alpha=1, frame=[0,1122][1080,1279], globalScale=0, applicationInfo.name=, applicationInfo.token=<
+      14: name=Embedded{}, id=20250, displayId=0, inputConfig=TRUSTED_OVERLAY, samsungFlags=0x0, alpha=1, frame=[0,1211][978,2288], globalScale=0, applicationInfo.name=, applicationInfo.token=<null>, touchableRegion=[0,1211][978,2288], pTouchableRegion=<empty>
+      15: name=4ef50e7 com.google.android.youtube/com.google.android.youtube.app.honeycomb.Shell$HomeActivity, id=20234, displayId=0, inputConfig=0x0, samsungFlags=0x0, alpha=1, frame=[0,1211][1080,2400], globalScale=1, applicationInfo.name=ActivityRecord{1016
+      19: name=Embedded{Caption of Task=594}, id=11479, displayId=0, inputConfig=NOT_FOCUSABLE | TRUSTED_OVERLAY | SPY, samsungFlags=0x0, alpha=1, frame=[415,82][664,148], globalScale=0, applicationInfo.name=, applicationInfo.token=<null>, touchableRegion=[415
+      20: name=6fbf828 com.sec.android.app.popupcalculator/com.sec.android.app.popupcalculator.Calculator, id=20222, displayId=0, inputConfig=0x0, samsungFlags=0x0, alpha=1, frame=[0,0][1080,1190], globalScale=1, applicationInfo.name=ActivityRecord{248493536 u
+RequestedLayerState{SurfaceControlViewHost#20248 parentId=20234 z=1}

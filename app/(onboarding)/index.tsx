@@ -12,7 +12,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
-import Svg, { Circle, Path, Rect } from 'react-native-svg';
+import Svg, { Circle, Rect } from 'react-native-svg';
 
 import { AppText as Text } from '../../components/ui/AppText';
 import { Button } from '../../components/ui/Button';
@@ -21,6 +21,14 @@ import { useAuthStore } from '../../stores/authStore';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { storage } from '../../utils/storage';
 import { AVATAR_LIST, type AvatarId } from '../../utils/avatarEngine';
+import {
+  FOCUS_PROFILES,
+  PERSONA_CONFIGS,
+  getDefaultSubtype,
+  getPersonaConfig,
+  getSubtypeConfig,
+} from '../../utils/personaEngine';
+import type { UserPersona } from '../../types/adaptive';
 import {
   ONBOARDING_SCENE_IDS,
   createOnboardingState,
@@ -153,6 +161,7 @@ export default function PremiumOnboardingScreen() {
     setAvatarPreferences,
     setThemePalette,
     updateTimerDefaults,
+    saveOnboardingProfile,
   } = useSettingsStore();
 
   const [ state, setState ] = useState<OnboardingState>( createOnboardingState( { revisiting: isRevisit } ) );
@@ -249,6 +258,29 @@ export default function PremiumOnboardingScreen() {
       avatarEnabled: true,
     }, ownerId );
     await setThemePalette( state.experienceMode === 'professional' ? 'midnightSage' : 'auraForest', ownerId );
+    await saveOnboardingProfile(
+      {
+        persona: state.userPersona,
+        subtype: state.personaSubtype,
+        updatedAt: new Date().toISOString(),
+        targetExamOrSemester: state.targetExamOrSemester || undefined,
+        targetExamDate: state.targetExamDate || undefined,
+        subjects: state.subjects.length ? state.subjects : undefined,
+        dailyStudyHours: state.userPersona === 'student' ? state.dailyStudyHours : undefined,
+        preferredStudySchedule: state.preferredStudyTime,
+        preparationLevel: state.preparationLevel,
+        accountabilityOptIn: state.accountabilityOptIn,
+        workingDays: state.userPersona === 'professional' ? state.workingDays : undefined,
+        workStartTime: state.userPersona === 'professional' ? state.workStartTime : undefined,
+        workEndTime: state.userPersona === 'professional' ? state.workEndTime : undefined,
+        projectNames: state.projectNames.length ? state.projectNames : undefined,
+        deepWorkMinutes: state.userPersona === 'professional' ? state.focusMinutes : undefined,
+        meetingLoad: state.userPersona === 'professional' ? state.meetingLoad : undefined,
+        primaryDistractions: state.challenges.length ? state.challenges : undefined,
+        recommendedFocusProfile: state.recommendedFocusProfile,
+      },
+      ownerId
+    );
     await auth.setOnboardingCompleted();
     await storage.clearOnboardingState();
     stopVoiceNarration();
@@ -274,15 +306,75 @@ export default function PremiumOnboardingScreen() {
       case 'awakening':
         return (
           <>
-            <View style={[ styles.brandMark, { backgroundColor: colors.accentLight } ]}>
-              <Svg width="56" height="56" viewBox="0 0 56 56">
-                <Path d="M14 12h28v8H14zm0 12h28v8H14zm0 12h28v8H14z" fill={colors.accent} />
-                <Circle cx="28" cy="28" r="5" fill={colors.highlight} />
-              </Svg>
+            <TasklingScene state={state} colors={colors} animation="waving" size={120} />
+            <Text style={[ styles.eyebrow, { color: colors.accent } ]}>WELCOME TO 7ASK</Text>
+            <Text style={[ styles.title, { color: colors.text } ]}>What are you focusing on?</Text>
+            <Text style={[ styles.subtitle, { color: colors.textSecondary } ]}>
+              One adaptive app. Pick your starting workspace — you can switch anytime without losing data.
+            </Text>
+            <View style={{ width: '100%', gap: Spacing.sm, marginBottom: Spacing.md }}>
+              {( [ 'student', 'professional' ] as UserPersona[] ).map( ( personaId ) => {
+                const cfg = PERSONA_CONFIGS[ personaId ];
+                const selected = state.userPersona === personaId;
+                return (
+                  <TouchableOpacity
+                    key={personaId}
+                    onPress={() => {
+                      haptic();
+                      const nextSubtype = getDefaultSubtype( personaId );
+                      const subCfg = getSubtypeConfig( nextSubtype );
+                      update( {
+                        userPersona: personaId,
+                        personaSubtype: nextSubtype,
+                        recommendedFocusProfile: subCfg.recommendedFocusProfile,
+                        focusMinutes: subCfg.recommendedFocusMinutes,
+                        dailyFocusMinutes: subCfg.defaultDailyGoalMinutes,
+                      } );
+                    }}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                    style={{
+                      width: '100%',
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: Spacing.md,
+                      padding: Spacing.base,
+                      borderRadius: BorderRadius.xl,
+                      borderWidth: 2,
+                      borderColor: selected ? colors.accent : colors.borderSubtle,
+                      backgroundColor: selected ? colors.accentLight : colors.surfaceSecondary,
+                      minHeight: 84,
+                    }}
+                  >
+                    <View
+                      style={{
+                        width: 48,
+                        height: 48,
+                        borderRadius: 24,
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        backgroundColor: selected ? colors.accent : colors.surface,
+                      }}
+                    >
+                      <Ionicons
+                        name={personaId === 'student' ? 'school-outline' : 'briefcase-outline'}
+                        size={24}
+                        color={selected ? colors.onAccent : colors.accent}
+                      />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={{ color: colors.text, fontSize: 16, fontWeight: '800' }}>
+                        {cfg.onboardingTitle}
+                      </Text>
+                      <Text style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 17, marginTop: 2 }}>
+                        {cfg.onboardingDescription}
+                      </Text>
+                    </View>
+                    {selected && <Ionicons name="checkmark-circle" size={22} color={colors.accent} />}
+                  </TouchableOpacity>
+                );
+              } )}
             </View>
-            <TasklingScene state={state} colors={colors} animation="waving" size={144} />
-            <Text style={[ styles.title, { color: colors.text } ]}>A little space for big things.</Text>
-            <Text style={[ styles.subtitle, { color: colors.textSecondary } ]}>Make time for what matters.</Text>
             <TouchableOpacity onPress={() => void toggleNarration()} style={[ styles.narration, { backgroundColor: colors.surfaceSecondary, borderColor: colors.borderSubtle } ]}>
               <Ionicons name={speaking ? 'volume-high' : 'volume-medium-outline'} size={18} color={colors.accent} />
               <Text style={{ color: colors.textSecondary, fontWeight: '600' }}>{speaking ? 'Playing · tap to mute' : 'Hear welcome'}</Text>
@@ -319,12 +411,58 @@ export default function PremiumOnboardingScreen() {
             </View>
           </>
         );
-      case 'goals':
+      case 'goals': {
+        const personaCfg = getPersonaConfig( state.userPersona );
+        const recommendedShield = FOCUS_PROFILES[ state.recommendedFocusProfile ];
         return (
           <>
-            <TasklingScene state={state} colors={colors} animation={state.goals.length ? 'curious' : 'breathing'} size={132} />
-            <Text style={[ styles.title, { color: colors.text } ]}>What do you want to make room for?</Text>
-            <Text style={[ styles.subtitle, { color: colors.textSecondary } ]}>Pick as many goals as feel meaningful.</Text>
+            <TasklingScene state={state} colors={colors} animation={state.goals.length ? 'curious' : 'breathing'} size={118} />
+            <Text style={[ styles.eyebrow, { color: colors.accent } ]}>
+              {personaCfg.label.toUpperCase()} SETUP · OPTIONAL
+            </Text>
+            <Text style={[ styles.title, { color: colors.text } ]}>
+              {state.userPersona === 'student' ? 'Tell us how you study.' : 'Tell us how you work.'}
+            </Text>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 6, marginBottom: Spacing.md }}>
+              {personaCfg.subtypes.map( ( sub ) => {
+                const active = state.personaSubtype === sub.id;
+                return (
+                  <TouchableOpacity
+                    key={sub.id}
+                    onPress={() => {
+                      haptic();
+                      update( {
+                        personaSubtype: sub.id,
+                        recommendedFocusProfile: sub.recommendedFocusProfile,
+                        focusMinutes: sub.recommendedFocusMinutes,
+                        dailyFocusMinutes: sub.defaultDailyGoalMinutes,
+                      } );
+                    }}
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 5,
+                      paddingHorizontal: 12,
+                      paddingVertical: 8,
+                      borderRadius: BorderRadius.full,
+                      borderWidth: 1.5,
+                      borderColor: active ? colors.accent : colors.borderSubtle,
+                      backgroundColor: active ? colors.accent : colors.surfaceSecondary,
+                      minHeight: 38,
+                    }}
+                  >
+                    <Ionicons
+                      name={sub.icon as keyof typeof Ionicons.glyphMap}
+                      size={14}
+                      color={active ? colors.onAccent : colors.textSecondary}
+                    />
+                    <Text style={{ color: active ? colors.onAccent : colors.text, fontSize: 12, fontWeight: '700' }}>
+                      {sub.shortLabel}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              } )}
+            </View>
             <View style={styles.optionGrid}>
               {GOALS.map( ( [ id, label, icon ] ) => {
                 const selected = state.goals.includes( id );
@@ -336,8 +474,12 @@ export default function PremiumOnboardingScreen() {
                 );
               } )}
             </View>
+            <Text style={{ color: colors.textTertiary, fontSize: 11, marginTop: Spacing.md, textAlign: 'center' }}>
+              Recommended Shield profile: {recommendedShield.name} (never activated automatically)
+            </Text>
           </>
         );
+      }
       case 'screenTime':
         return (
           <>

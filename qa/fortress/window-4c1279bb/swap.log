@@ -1,0 +1,9 @@
+17:41:34
+      14: name=Embedded{}, id=20264, displayId=0, inputConfig=TRUSTED_OVERLAY, samsungFlags=0x0, alpha=1, frame=[0,0][1080,1189], globalScale=0, applicationInfo.name=, applicationInfo.token=<null>, touchableRegion=[0,0][1080,1189], pTo
+      15: name=4ef50e7 com.google.android.youtube/com.google.android.youtube.app.honeycomb.Shell$HomeActivity, id=20234, displayId=0, inputConfig=0x0, samsungFlags=0x0, alpha=1, frame=[0,0][1080,1189], globalScale=1, applicationInfo.na
+      16: name=Background for 1a068e0 SurfaceView[com.google.android.youtube/com.google.android.youtube.app.honeycomb.Shell$HomeActivity]@0#20261, id=20261, displayId=0, inputConfig=NO_INPUT_CHANNEL, samsungFlags=0x0, alpha=1, frame=[0
+      22: name=6fbf828 com.sec.android.app.popupcalculator/com.sec.android.app.popupcalculator.Calculator, id=20222, displayId=0, inputConfig=0x0, samsungFlags=0x0, alpha=1, frame=[0,1210][1080,2400], globalScale=1, applicationInfo.nam
+full=0
+services=2
+cover samples 19826
+extent 0 0 1072 1184

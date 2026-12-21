@@ -9,4 +9,6 @@ public final class BuildConfig {
   public static final String BUILD_TYPE = "release";
   // Field from default config.
   public static final boolean ADVANCED_SHIELD = false;
+  // Field from default config.
+  public static final boolean WINDOW_SHIELD = true;
 }

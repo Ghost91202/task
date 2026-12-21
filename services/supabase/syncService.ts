@@ -116,7 +116,7 @@ const longTermGoalSchema = z.object( {
 	id: z.string().uuid(),
 	user_id: z.string().uuid(),
 	parent_goal_id: z.string().uuid().nullable(),
-	level: z.enum( [ 'annual', 'quarterly', 'monthly', 'weekly' ] ),
+	level: z.enum( [ 'annual', 'quarterly', 'monthly', 'weekly', 'daily' ] ),
 	title: z.string().min( 1 ).max( 160 ),
 	description: z.string().nullable(),
 	category: z.string().min( 1 ).max( 40 ),
@@ -218,7 +218,9 @@ async function syncLearningRecord(
 		case 'long_term_goals': {
 			const parsed = longTermGoalSchema.safeParse( payload );
 			if ( !parsed.success ) return { message: 'Invalid queued long-term goal payload.' };
-			return ( await supabase.from( 'long_term_goals' ).upsert( parsed.data, { onConflict: 'id' } ) ).error;
+			// Legacy servers accept four levels. An exact date identifies a day within the weekly tier.
+            const goal = parsed.data.level === 'daily' ? {...parsed.data,level:'weekly'} : parsed.data;
+            return ( await supabase.from( 'long_term_goals' ).upsert( goal, { onConflict: 'id' } ) ).error;
 		}
 		case 'exams': {
 			const parsed = examSchema.safeParse( payload );

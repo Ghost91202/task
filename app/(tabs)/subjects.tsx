@@ -2,7 +2,7 @@ import { useLocalRefresh } from '../../components/useLocalRefresh';
 import React, { useCallback, useEffect, useState } from 'react';
 import { ImageBackground, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { AppText as Text } from '../../components/ui/AppText';
 import { Button } from '../../components/ui/Button';
@@ -15,15 +15,23 @@ import { learningRepository } from '../../repositories/learningRepository';
 import { useAuthStore } from '../../stores/authStore';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { useSubjectStore } from '../../stores/subjectStore';
+import { computeProjectProgressFromTasks, getRoleConfig } from '../../utils/roleIntelligence';
+import { loadAdaptiveData, type AdaptiveWorkspaceData } from '../../repositories/adaptiveRepository';
 import { BorderRadius, Spacing } from '../../theme/spacing';
 import { Typography } from '../../theme/typography';
 
 export default function LearnScreen() {
+  const owner=useAuthStore(s=>s.user?.id??'guest_user');
+  const persona=useSettingsStore(s=>s.userPersona);
+  return <LearningHub key={owner+':'+persona}/>;
+}
+function LearningHub() {
   const { section } = useLocalSearchParams<{ section?: string }>();
   const router = useRouter();
   const { user } = useAuthStore();
-  const { colors, experienceMode } = useSettingsStore();
-  const isWorkMode = experienceMode === 'professional';
+  const { colors, userPersona, jobRole } = useSettingsStore();
+  const isWorkMode = userPersona === 'professional';
+  const roleCfg = getRoleConfig(jobRole);
   const { subjects, loadSubjects } = useSubjectStore();
 
   const [dueCardCount, setDueCardCount] = useState(0);
@@ -33,7 +41,8 @@ export default function LearnScreen() {
   const [tasksBySubject, setTasksBySubject] = useState<Record<string, number>>({});
   const [upcomingExamsCount, setUpcomingExamsCount] = useState(0);
   const [openTasksCount, setOpenTasksCount] = useState(0);
-  const [notesCount, setNotesCount] = useState(0);
+
+  const [proData, setProData] = useState<AdaptiveWorkspaceData | null>(null);
 
   const userId = user?.id || 'guest_user';
 
@@ -53,11 +62,11 @@ export default function LearnScreen() {
   const loadSummary = useCallback(async () => {
     try {
       const now = Date.now();
-      const [cards, exams, tasks, notes] = await Promise.all([
+      const [cards, exams, tasks] = await Promise.all([
         learningRepository.getFlashcards(userId),
         learningRepository.getExams(userId),
         learningRepository.getTasks(userId),
-        learningRepository.getNotes(userId),
+
       ]);
       if ((useAuthStore.getState().user?.id || 'guest_user') !== userId) return;
       setTotalCardCount(cards.length);
@@ -83,19 +92,35 @@ export default function LearnScreen() {
         exams.filter((e) => new Date(`${e.exam_date.slice(0, 10)}T23:59:59`).getTime() >= now).length
       );
       setOpenTasksCount(tasks.filter((t) => !t.completed_at).length);
-      setNotesCount(notes.length);
+
+
     } catch {
       // Non-blocking hub summary
     }
   }, [userId]);
 
   useLocalRefresh(userId, useCallback(async () => {
-    await Promise.all([loadSubjects(userId), loadSummary()]);
-  }, [loadSubjects, loadSummary, userId]));
+    if (!isWorkMode) await Promise.all([loadSubjects(userId), loadSummary()]);
+  }, [loadSubjects, loadSummary, userId,isWorkMode]));
+  useFocusEffect(useCallback(()=>{
+    if(!isWorkMode)return;
+    let active=true;
+    void loadAdaptiveData(userId).then(d=>{
+      if(!active)return;
+      setProData(d);
+      const counts:Record<string,number>={};
+      const open=d.workTasks.filter(t=>t.userId===userId&&!t.archived&&!['done','cancelled'].includes(t.kanbanStatus));
+      for(const t of open)if(t.projectId)counts[t.projectId]=(counts[t.projectId]??0)+1;
+      setTasksBySubject(counts);
+      setOpenTasksCount(open.length);
+    }).catch(()=>{if(active)setProData(null)});
+    return ()=>{active=false};
+  },[isWorkMode,userId]));
 
-  const activeSubjects = subjects.filter((s) => !s.is_archived);
+  const activeSubjects = isWorkMode ? [] : subjects.filter((s) => !s.is_archived);
   const activeSubjectsCount = activeSubjects.length;
-  const featured = activeSubjects.reduce<typeof activeSubjects[number] | undefined>((best,item)=>{
+  const choices = isWorkMode ? (proData?.projects??[]).filter(p=>p.userId===userId&&!p.archived) : activeSubjects;
+  const featured = choices.reduce<{id:string;name:string} | undefined>((best,item)=>{
     const counts = isWorkMode ? tasksBySubject : dueBySubject;
     return !best || (counts[item.id]??0)>(counts[best.id]??0) ? item : best;
   },undefined);
@@ -121,9 +146,43 @@ export default function LearnScreen() {
           />
           <ExpandableGlobalSearch
             defaultCategory="tasks"
-            placeholder="Search cards, exams, tasks, notes…"
+            placeholder="Search cards, exams, tasks…"
           />
         </View>
+
+        <SpringPress
+          haptic
+          accessibilityLabel={userPersona === 'professional' ? 'Open Professional OS' : 'Open Student Prep OS'}
+          onPress={() => router.push((userPersona === 'professional' ? '/adaptive/professional' : '/adaptive/student') as never)}
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 12,
+            padding: 14,
+            borderRadius: 18,
+            backgroundColor: colors.accentLight,
+            borderWidth: 1,
+            borderColor: colors.accent,
+            marginBottom: 14,
+          }}
+        >
+          <Ionicons
+            name={userPersona === 'professional' ? 'briefcase-outline' : 'school-outline'}
+            size={20}
+            color={colors.accent}
+          />
+          <View style={{ flex: 1 }}>
+            <Text style={{ color: colors.text, fontWeight: '800', fontSize: 14 }}>
+              {userPersona === 'professional' ? 'Professional OS' : 'Student Prep OS'}
+            </Text>
+            <Text style={{ color: colors.textSecondary, fontSize: 11 }}>
+              {userPersona === 'professional'
+                ? 'Big 3, projects, billable time, CSV export & weekly review'
+                : 'Exam templates, syllabus tracker, study plan, mocks & mistakes'}
+            </Text>
+          </View>
+          <Ionicons name="chevron-forward" size={18} color={colors.accent} />
+        </SpringPress>
 
         <SpringPress haptic accessibilityLabel={isWorkMode?'Open project tasks':'Open flashcards'}
           onPress={()=>router.push(isWorkMode?'/(tabs)/tasks':'/learn/cards')}
@@ -137,44 +196,84 @@ export default function LearnScreen() {
           </ImageBackground>
         </SpringPress>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm, marginBottom: Spacing.md }}>
-          {[
-            {
-              key: 'cards',
-              title: 'Flashcards',
-              sub: 'Spaced recall',
-              badge: totalCardCount === 0 ? '0 cards' : `${dueCardCount} due`,
-              icon: 'layers-outline' as const,
-              tint: colors.accent,
-              route: '/learn/cards',
-            },
-            {
-              key: 'exams',
-              title: 'Examinations',
-              sub: 'Revision plans',
-              badge: `${upcomingExamsCount} upcoming`,
-              icon: 'calendar-outline' as const,
-              tint: colors.highlight,
-              route: '/learn/exams',
-            },
-            {
-              key: 'notes',
-              title: isWorkMode?'Work notes':'Notes & Docs',
-              sub: 'Study materials',
-              badge: `${notesCount} notes`,
-              icon: 'document-text-outline' as const,
-              tint: colors.secondary,
-              route: '/learn/journal',
-            },
-            {
-              key: 'planner',
-              title: isWorkMode?'Planner':'Study Planner',
-              sub: 'Agenda & goals',
-              badge: `${openTasksCount} open`,
-              icon: 'today-outline' as const,
-              tint: colors.success,
-              route: '/planner',
-            },
-          ].map((tile) => (
+          {(isWorkMode
+            ? [
+                {
+                  key: 'board',
+                  title: `${roleCfg.shortLabel} Board`,
+                  sub: 'Backlog → Done',
+                  badge: 'Kanban',
+                  icon: 'grid-outline' as const,
+                  tint: colors.accent,
+                  route: '/adaptive/professional?tab=board',
+                },
+                {
+                  key: 'projects',
+                  title: 'Projects',
+                  sub: `${roleCfg.projectTemplates.length} templates`,
+                  badge: 'Workspace',
+                  icon: 'folder-outline' as const,
+                  tint: colors.highlight,
+                  route: '/adaptive/professional?tab=projects',
+                },
+                {
+                  key: 'notes',
+                  title: 'Work Notes',
+                  sub: 'Specs & briefs',
+                  badge: 'Notes',
+                  icon: 'document-text-outline' as const,
+                  tint: colors.secondary,
+                  route: '/learn/journal',
+                },
+                {
+                  key: 'planner',
+                  title: 'Work Planner',
+                  sub: 'Schedule & blocks',
+                  badge: `${openTasksCount} open`,
+                  icon: 'today-outline' as const,
+                  tint: colors.success,
+                  route: '/planner',
+                },
+              ]
+            : [
+                {
+                  key: 'cards',
+                  title: 'Flashcards',
+                  sub: 'Spaced recall',
+                  badge: totalCardCount === 0 ? '0 cards' : `${dueCardCount} due`,
+                  icon: 'layers-outline' as const,
+                  tint: colors.accent,
+                  route: '/learn/cards',
+                },
+                {
+                  key: 'exams',
+                  title: 'Examinations',
+                  sub: 'Revision plans',
+                  badge: `${upcomingExamsCount} upcoming`,
+                  icon: 'calendar-outline' as const,
+                  tint: colors.highlight,
+                  route: '/learn/exams',
+                },
+                {
+                  key: 'notes',
+                  title: 'Notes & Docs',
+                  sub: 'Study materials',
+                  badge: 'Notes',
+                  icon: 'document-text-outline' as const,
+                  tint: colors.secondary,
+                  route: '/learn/journal',
+                },
+                {
+                  key: 'planner',
+                  title: 'Study Planner',
+                  sub: 'Agenda & goals',
+                  badge: `${openTasksCount} open`,
+                  icon: 'today-outline' as const,
+                  tint: colors.success,
+                  route: '/planner',
+                },
+              ]
+          ).map((tile) => (
             <SpringPress
               key={tile.key}
               haptic
@@ -217,17 +316,119 @@ export default function LearnScreen() {
           ))}
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: Spacing.sm }}>
-          <Text style={[styles.sectionTitle, { color: colors.text, marginBottom: 0 }]}>{isWorkMode?'Projects':'All subjects'}</Text>
-          <Button size="sm" variant="ghost" title="+ Add" onPress={()=>router.push('/subjects/editor' as never)}/>
-          <Button
-            size="sm"
-            variant="ghost"
-            title={`Manage (${activeSubjectsCount})`}
-            onPress={() => router.push('/subjects/manage' as never)}
-          />
+          <Text style={[styles.sectionTitle, { color: colors.text, marginBottom: 0 }]}>
+            {isWorkMode ? `${roleCfg.shortLabel} Projects` : 'All subjects'}
+          </Text>
+          {isWorkMode ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              title="+ New Project"
+              onPress={() => router.push('/adaptive/professional' as never)}
+            />
+          ) : (
+            <>
+              <Button size="sm" variant="ghost" title="+ Add" onPress={() => router.push('/subjects/editor' as never)} />
+              <Button
+                size="sm"
+                variant="ghost"
+                title={`Manage (${activeSubjectsCount})`}
+                onPress={() => router.push('/subjects/manage' as never)}
+              />
+            </>
+          )}
         </View>
 
-        {activeSubjects.length === 0 ? (
+        {isWorkMode ? (
+          <View style={{ gap: Spacing.sm, marginBottom: Spacing.md }}>
+            {(proData?.projects ?? []).filter((p) => !p.archived).length === 0 ? (
+              <View
+                style={{
+                  padding: Spacing.base,
+                  borderRadius: BorderRadius.xl,
+                  backgroundColor: colors.surface,
+                  borderWidth: 1,
+                  borderColor: colors.borderSubtle,
+                  gap: 10,
+                }}
+              >
+                <Text style={{ fontSize: 15, fontWeight: '800', color: colors.text }}>
+                  Start your first {roleCfg.shortLabel} project
+                </Text>
+                <Text style={{ fontSize: 12, color: colors.textSecondary, lineHeight: 17 }}>
+                  No school subjects shown here. Pick a role template or create a project in Professional OS.
+                </Text>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                  {roleCfg.projectTemplates.slice(0, 4).map((tpl) => (
+                    <SpringPress
+                      key={tpl.id}
+                      haptic
+                      onPress={() => router.push('/adaptive/professional' as never)}
+                      style={{
+                        paddingHorizontal: 12,
+                        paddingVertical: 8,
+                        borderRadius: BorderRadius.full,
+                        backgroundColor: colors.accentLight,
+                        borderWidth: 1,
+                        borderColor: colors.accent,
+                      }}
+                    >
+                      <Text style={{ fontSize: 11, fontWeight: '700', color: colors.accent }}>
+                        + {tpl.name}
+                      </Text>
+                    </SpringPress>
+                  ))}
+                </View>
+              </View>
+            ) : (
+              (proData?.projects ?? [])
+                .filter((p) => !p.archived)
+                .map((proj) => {
+                  const prog = computeProjectProgressFromTasks(proData?.workTasks ?? [], proj.id);
+                  return (
+                    <SpringPress
+                      key={proj.id}
+                      haptic
+                      onPress={() => router.push('/adaptive/professional' as never)}
+                      style={{
+                        padding: 14,
+                        borderRadius: 20,
+                        backgroundColor: colors.surface,
+                        borderWidth: 1,
+                        borderColor: colors.borderSubtle,
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 12,
+                      }}
+                    >
+                      <View
+                        style={{
+                          width: 36,
+                          height: 36,
+                          borderRadius: 12,
+                          backgroundColor: colors.accentLight,
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                      >
+                        <Ionicons name="folder-outline" size={18} color={colors.accent} />
+                      </View>
+                      <View style={{ flex: 1, gap: 2 }}>
+                        <Text numberOfLines={1} style={{ fontSize: 14, fontWeight: '700', color: colors.text }}>
+                          {proj.name}
+                        </Text>
+                        <Text numberOfLines={1} style={{ fontSize: 12, color: colors.textSecondary }}>
+                          {prog.percent !== null ? `${prog.done}/${prog.total} tasks done (${prog.percent}%)` : 'Open board to add tasks'}
+                          {proj.billableDefault ? ` · Billable` : ''}
+                        </Text>
+                      </View>
+                      <Ionicons name="chevron-forward" color={colors.textTertiary} size={18} />
+                    </SpringPress>
+                  );
+                })
+            )}
+          </View>
+        ) : activeSubjects.length === 0 ? (
           <View
             style={{
               flexDirection: 'row',
@@ -294,10 +495,14 @@ export default function LearnScreen() {
         )}
 
         <ListRow
-          icon="sparkles-outline"
-          title="Study Coach"
-          subtitle="Generate an editable study plan"
-          onPress={() => router.push('/learn/coach' as never)}
+          icon={isWorkMode ? 'school-outline' : 'sparkles-outline'}
+          title={isWorkMode ? 'Optional: Upskilling Track' : 'Study Coach'}
+          subtitle={
+            isWorkMode
+              ? 'Courses, certifications & interview prep (hidden by default)'
+              : 'Generate an editable study plan'
+          }
+          onPress={() => router.push((isWorkMode ? '/adaptive/student' : '/learn/coach') as never)}
           showDivider={false}
         />
       </ScrollView>

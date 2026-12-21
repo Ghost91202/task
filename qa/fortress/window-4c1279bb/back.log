@@ -1,0 +1,11 @@
+17:42:42
+      13: name=Embedded{}, id=20417, displayId=0, inputConfig=TRUSTED_OVERLAY, samsungFlags=0x0, alpha=1, frame=[180,460][890,1390], globalScale=0, applicationInfo.name=, applicationInfo.token=<null>, touchableRegion=[180,460][890,1390
+      14: name=e18a838 com.google.android.youtube/com.google.android.youtube.app.honeycomb.Shell$HomeActivity, id=20410, displayId=0, inputConfig=TRUSTED_OVERLAY, samsungFlags=0x0, alpha=1, frame=[180,460][1040,1940], globalScale=1, ap
+      19: name=6fbf828 com.sec.android.app.popupcalculator/com.sec.android.app.popupcalculator.Calculator, id=20385, displayId=0, inputConfig=0x0, samsungFlags=0x0, alpha=1, frame=[0,0][1080,2400], globalScale=1, applicationInfo.name=A
+full=0
+services=2
+17:42:49
+      10: name=e18a838 com.google.android.youtube/com.google.android.youtube.app.honeycomb.Shell$HomeActivity, id=20410, displayId=0, inputConfig=0x0, samsungFlags=0x0, alpha=1, frame=[0,0][1080,2400], globalScale=1, applicationInfo.na
+full=1
+services=2
+Status: ok

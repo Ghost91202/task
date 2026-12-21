@@ -98,12 +98,15 @@ def run(*args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--window-qa", type=Path, help="Compare installed optional-window QA build with this local APK")
     parser.add_argument("--preflight", action="store_true")
     parser.add_argument("--build-install", action="store_true")
     parser.add_argument("--production-sha256", help="Expected production signing certificate digest")
     parser.add_argument("--matrix", choices=["all", *RULES])
     parser.add_argument("--list", action="store_true")
     args = parser.parse_args()
+    if args.window_qa and (args.production_sha256 or args.build_install):
+        parser.error("Window QA is separate from production signing and standard build installation.")
     cases = list(matrix(RULES if args.matrix == "all" else [args.matrix])) if args.matrix else CASES
     if args.list:
         for name, prompt in cases:
@@ -126,6 +129,12 @@ def main():
         return
     tools = SDK / "build-tools/37.0.0"
     expected = None
+    if args.window_qa:
+        from checkWindowApk import check as check_window
+        check_window(args.window_qa,tools)
+        expected=hashlib.sha256(args.window_qa.read_bytes()).hexdigest()
+        if int(phone("shell","getprop","ro.build.version.sdk")) < 34:
+            sys.exit("Window QA needs Android 14 or later.")
     if args.build_install:
         env = dict(os.environ, ANDROID_HOME=str(SDK), SEVENASK_SHIELD='standard', EXPO_NO_TELEMETRY='1')
         env.setdefault('JAVA_HOME', '/Applications/Android Studio.app/Contents/jbr/Contents/Home')
@@ -146,7 +155,10 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         installed = Path(tmp) / "installed.apk"
         phone("pull", paths[0][8:], str(installed))
-        check(installed, tools, args.production_sha256)
+        if args.window_qa:
+            check_window(installed,tools)
+        else:
+            check(installed, tools, args.production_sha256)
         digest = hashlib.sha256(installed.read_bytes()).hexdigest()
         if expected and digest != expected:
             sys.exit("Installed APK differs from the local build.")

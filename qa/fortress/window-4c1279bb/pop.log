@@ -1,0 +1,13 @@
+Status: ok
+17:42:15
+      13: name=Embedded{}, id=20417, displayId=0, inputConfig=TRUSTED_OVERLAY, samsungFlags=0x0, alpha=1, frame=[100,320][810,1250], globalScale=0, applicationInfo.name=, applicationInfo.token=<null>, touchableRegion=[100,320][810,1250
+      14: name=e18a838 com.google.android.youtube/com.google.android.youtube.app.honeycomb.Shell$HomeActivity, id=20410, displayId=0, inputConfig=TRUSTED_OVERLAY, samsungFlags=0x0, alpha=1, frame=[100,320][810,1250], globalScale=1, app
+      15: name=90eb6e7 SurfaceView[com.google.android.youtube/com.google.android.youtube.app.honeycomb.Shell$HomeActivity]@0(BLAST)#20420, id=20420, displayId=0, inputConfig=NO_INPUT_CHANNEL | TRUSTED_OVERLAY, samsungFlags=0x0, alpha=1
+      16: name=Bounds for - com.google.android.youtube/com.google.android.youtube.app.honeycomb.Shell$HomeActivity@0#20418, id=20418, displayId=0, inputConfig=NO_INPUT_CHANNEL | TRUSTED_OVERLAY, samsungFlags=0x0, alpha=1, frame=[100,32
+      17: name=Background for 90eb6e7 SurfaceView[com.google.android.youtube/com.google.android.youtube.app.honeycomb.Shell$HomeActivity]@0#20421, id=20421, displayId=0, inputConfig=NO_INPUT_CHANNEL | TRUSTED_OVERLAY, samsungFlags=0x0,
+      19: name=6fbf828 com.sec.android.app.popupcalculator/com.sec.android.app.popupcalculator.Calculator, id=20385, displayId=0, inputConfig=0x0, samsungFlags=0x0, alpha=1, frame=[0,0][1080,2400], globalScale=1, applicationInfo.name=A
+full=0
+services=2
+  * Task{46cf686 #648 type=standard A=10252:com.google.android.youtube U=0 visible=true visibleRequested=true mode=freeform translucent=false sz=1}
+cover samples 9500
+extent 104 368 800 1240

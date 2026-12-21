@@ -102,6 +102,7 @@ export interface CompleteSessionPayload {
 
 // ─── Timer ───────────────────────────────────────────────────────────────────
 export interface TimerState {
+  workLink?: import('../utils/workLedger').WorkLink | null;
   userId: string | null;
   status: 'idle' | 'running' | 'paused' | 'break' | 'completed';
   mode: FocusMode;
@@ -302,7 +303,7 @@ export interface WellbeingSummary {
 // ─── Planning & Learning ─────────────────────────────────────────────────────
 export type StudyPriority = 1 | 2 | 3 | 4;
 export type StudyPlanStatus = 'active' | 'completed' | 'archived';
-export type LongTermGoalLevel = 'annual' | 'quarterly' | 'monthly' | 'weekly';
+export type LongTermGoalLevel = 'annual' | 'quarterly' | 'monthly' | 'weekly' | 'daily';
 
 export interface LongTermGoal {
   id: string;

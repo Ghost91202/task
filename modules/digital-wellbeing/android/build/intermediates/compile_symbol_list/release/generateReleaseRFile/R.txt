@@ -1,0 +1,2 @@
+int string window_shield_description 0x0
+int xml window_shield 0x0

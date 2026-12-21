@@ -19,13 +19,13 @@ import android.hardware.display.DisplayManager
 class WindowShieldService : AccessibilityService(), SharedPreferences.OnSharedPreferenceChangeListener {
   private val handler = Handler(Looper.getMainLooper())
   private val prefs by lazy { Shield.prefs(this) }
-  private val identities = mutableMapOf<Int,String>()
+  private val identities = WindowIdentity()
   private var subscribed = emptySet<String>()
   private var bound = false
   private val covers = mutableMapOf<Int,Cover>()
   private val poll = Runnable { refresh() }
 
-  private class Cover(val target: PaneTarget, val host: SurfaceControlViewHost,
+  private class Cover(var target: PaneTarget, val host: SurfaceControlViewHost,
                       val pkg: SurfaceControlViewHost.SurfacePackage) {
     fun close() {
       runCatching { SurfaceControl.Transaction().use { it.reparent(pkg.surfaceControl,null).apply() } }
@@ -44,14 +44,17 @@ class WindowShieldService : AccessibilityService(), SharedPreferences.OnSharedPr
   private fun active() = bound && SmartShieldService.running &&
     prefs.getBoolean("smart_enabled",false) && prefs.getBoolean("window_opt_in",false) &&
     prefs.getLong("shield_break",0) <= System.currentTimeMillis() &&
-    getSystemService(PowerManager::class.java).isInteractive &&
-    !getSystemService(KeyguardManager::class.java).isKeyguardLocked
+    getSystemService(PowerManager::class.java)?.isInteractive == true &&
+    getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == false
 
   override fun onServiceConnected() {
     if (Build.VERSION.SDK_INT < 34 || !prefs.getBoolean("window_opt_in",false)) {
       disableSelf()
       return
     }
+    // Selected-package filtering excludes system resize notifications. A cached
+    // getWindows() list can preserve an intermediate animation frame indefinitely.
+    setCacheEnabled(false)
     bound = true
     Shield.connected = true
     Shield.disable = { handler.post { if (bound) { clear(); disableSelf() } } }
@@ -67,8 +70,9 @@ class WindowShieldService : AccessibilityService(), SharedPreferences.OnSharedPr
     val flag = AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
     info.flags = if (names.isEmpty()) info.flags and flag.inv() else info.flags or flag
     serviceInfo = info
+    if (isCacheEnabled) setCacheEnabled(false)
     subscribed = names
-    identities.entries.removeAll { it.value !in names }
+    identities.visible(emptySet(),names,SystemClock.elapsedRealtime())
   }
 
   override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -76,7 +80,7 @@ class WindowShieldService : AccessibilityService(), SharedPreferences.OnSharedPr
     val name = event.packageName?.toString() ?: return
     if (event.windowId < 0 || name !in subscribed || name !in SmartShieldService.verified ||
       SystemClock.uptimeMillis() - event.eventTime !in 0..1500 || ProtectedApplicationPolicy.isExplicitlyProtected(name)) return
-    identities[event.windowId] = name
+    identities.remember(event.windowId,name,SystemClock.elapsedRealtime())
     handler.removeCallbacks(poll)
     handler.postDelayed(poll,70)
   }
@@ -88,6 +92,7 @@ class WindowShieldService : AccessibilityService(), SharedPreferences.OnSharedPr
       val enabled = active()
       subscribe(if (enabled) SmartShieldService.verified else emptySet())
       if (!enabled || subscribed.isEmpty()) { clear(); return@runCatching }
+      if (isCacheEnabled) clearCache()
       val apps = windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION &&
         it.displayId == Display.DEFAULT_DISPLAY }
       val panes = apps.map {
@@ -95,25 +100,39 @@ class WindowShieldService : AccessibilityService(), SharedPreferences.OnSharedPr
         it.getBoundsInScreen(rect)
         Pane(it.id,rect.width(),rect.height(),it.isInPictureInPictureMode)
       }
-      identities.keys.retainAll(panes.map { it.id }.toSet())
-      val targets = PanePolicy.identify(panes,identities,subscribed)
-      val view = PaneSnapshot(SystemClock.elapsedRealtime(),targets,panes.size > 1 || panes.any { it.pip })
+      val known = identities.visible(panes.map { it.id }.toSet(),subscribed,SystemClock.elapsedRealtime())
+      val targets = PanePolicy.identify(panes,known,subscribed)
+      val displayBounds = getSystemService(WindowManager::class.java)?.maximumWindowMetrics?.bounds
+      val small = displayBounds != null && panes.any {
+        it.width < displayBounds.width() * .90 || it.height < displayBounds.height() * .75
+      }
+      val view = PaneSnapshot(SystemClock.elapsedRealtime(),targets,small || panes.size > 1 || panes.any { it.pip })
       Shield.panes = view
       val blocked = Shield.blockedPanes
       val wanted = if (view.multiple && view.at - blocked.first in 0..1550)
         PanePolicy.cover(view,view.at,blocked.second) else emptySet()
+      val byId = wanted.associateBy { it.pane.id }
       covers.keys.toList().forEach { id ->
-        if (covers[id]?.target !in wanted) covers.remove(id)?.close()
+        val previous = covers.getValue(id)
+        val next = byId[id]
+        if (next == null || previous.target.name != next.name ||
+            previous.target.pane.pip != next.pane.pip) {
+          covers.remove(id)?.close()
+        } else if (previous.target.pane != next.pane) {
+          // Preserve the touch layer and let the parent clip it during a live resize.
+          previous.host.relayout(next.pane.width, next.pane.height)
+          previous.target = next
+        }
       }
       wanted.forEach { if (!covers.containsKey(it.pane.id)) attach(it) }
       Shield.coveredCount = covers.size
     }.onFailure { clear() }
-    if (bound) handler.postDelayed(poll,if (subscribed.isEmpty()) 900 else 350)
+    if (bound) handler.postDelayed(poll,when { subscribed.isEmpty() -> 900L; covers.isNotEmpty() -> 125L; else -> 350L })
   }
 
   private fun attach(target: PaneTarget) {
     val p = target.pane
-    val display = getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY) ?: return
+    val display = getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY) ?: return
     val host = SurfaceControlViewHost(this,display,null as IBinder?)
     var pack: SurfaceControlViewHost.SurfacePackage? = null
     try {
@@ -130,7 +149,7 @@ class WindowShieldService : AccessibilityService(), SharedPreferences.OnSharedPr
       val pkg = host.surfacePackage ?: error("No window surface")
       pack = pkg
       attachAccessibilityOverlayToWindow(p.id,pkg.surfaceControl)
-      SurfaceControl.Transaction().use { it.setLayer(pkg.surfaceControl,1).show(pkg.surfaceControl).apply() }
+      SurfaceControl.Transaction().use { it.setLayer(pkg.surfaceControl,1).setVisibility(pkg.surfaceControl,true).apply() }
       covers[p.id] = Cover(target,host,pkg)
     } catch (_: Exception) {
       pack?.release()

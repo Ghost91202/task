@@ -1,5 +1,7 @@
 # 7ask · Fortress Intelligence QA
 
+**Newer optional Window Shield candidate 4c1279bb.** See [Window Shield QA](qa/fortress/WINDOW_SHIELD_QA.md). Built and checked locally. Physical testing is blocked. Results below apply to the earlier standard builds.
+
 **Hold for further testing.** The local standard build completed on 20 December 2026. Android release mode uses the bundled Expo application and the existing QA key. It is not the EAS development client. No production key was used.
 
 | Artifact | Value |

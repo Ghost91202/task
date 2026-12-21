@@ -290,6 +290,7 @@ function nextOccurrenceAtTime( hhmm: string ): Date {
 }
 
 export async function refreshLearningReminders( userId: string ) {
+  void refreshBlockReminders(userId).catch(()=>{});
   if ( Platform.OS === 'web' ) return;
   const { useSettingsStore } = await import( '../stores/settingsStore' );
   const settings = useSettingsStore.getState();
@@ -432,4 +433,49 @@ export async function refreshLearningReminders( userId: string ) {
   }
 
   await reconcileUserReminders( userId );
+}
+
+// Rebuild from persisted state so rapid edits and account switches cannot revive old alerts.
+export function refreshBlockReminders(userId:string){
+  return serialize(async()=>{
+    if(Platform.OS==='web')return;
+    const {useAuthStore}=await import('../stores/authStore');
+    const current=()=> (useAuthStore.getState().user?.id??'guest_user')===userId;
+    if(!current())return;
+    const {useSettingsStore}=await import('../stores/settingsStore');
+    const settings=useSettingsStore.getState();
+    const pending=new Map<string,Parameters<typeof scheduleLocalReminder>[0]>();
+    const {clock,decodeSchedule}=await import('./horizon');
+    if(settings.notificationsEnabled&&settings.notificationCategories.tasks&&(await (await import('expo-notifications')).getPermissionsAsync()).granted){
+      const {getDb}=await import('../database/localDb');
+      const {loadAdaptiveData}=await import('../repositories/adaptiveRepository');
+      const study=await (await getDb()).getAllAsync<{id:string;title:string;recurrence_rule:string}>("SELECT id,title,recurrence_rule FROM local_study_tasks WHERE user_id=? AND completed_at IS NULL AND recurrence_rule LIKE 'hz1:%'",[userId]);
+      const work=(await loadAdaptiveData(userId)).workTasks.filter(t=>t.userId===userId&&!t.archived&&!['done','cancelled'].includes(t.kanbanStatus));
+      const tasks=[...study.map(t=>({...t,horizon:decodeSchedule(t.recurrence_rule)})),...work];
+      for(const task of tasks){
+        const rule=task.horizon;
+        if(!rule?.remind||rule.paused)continue;
+        for(const b of rule.blocks){
+          const when=new Date(b.day+'T'+clock(b.at)+':00');
+          if(b.done||when.getTime()<=Date.now()||!Number.isFinite(+when))continue;
+          const scheduledAt=adjustForQuietHours(when,settings.quietHoursEnabled,settings.quietHoursStart,settings.quietHoursEnd);
+          if(+scheduledAt>=+when+b.minutes*60000||+scheduledAt<=Date.now())continue;
+          const id='hz1:'+userId+':'+task.id+':'+b.id;
+          pending.set(id,{id,userId,sourceType:'planner',sourceId:task.id,title:'Focus block',body:task.title,scheduledAt,recurrence:'ONCE',sound:settings.defaultAlarmSound,vibrate:settings.alarmVibrationEnabled});
+        }
+      }
+    }
+    if(!current())return;
+    const queue=new Map([...pending.entries()].sort((a,b)=>+a[1].scheduledAt- +b[1].scheduledAt).slice(0,32));
+    for(const row of await listUserReminders(userId,{sourceType:'planner',enabledOnly:true})){
+      if(!row.id.startsWith('hz1:'))continue;
+      const next=queue.get(row.id);
+      if(!next)await cancelLocalReminder(row.id);
+      else if(row.body===next.body&&row.scheduled_at===next.scheduledAt.toISOString()&&row.sound===next.sound&&!!row.vibrate===next.vibrate)queue.delete(row.id);
+    }
+    for(const reminder of queue.values()){
+      if(!current())return;
+      await scheduleLocalReminder(reminder);
+    }
+  });
 }

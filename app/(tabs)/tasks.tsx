@@ -1,8 +1,11 @@
+import {decodeSchedule,activeOn,shift,nextDay,encodeSchedule} from '../../utils/horizon';
+import { WorkScreen } from '../../components/adaptive/WorkScreen';
 import { planQueue, type PlanView } from '../../utils/planQueue';
 import { Alert } from '../../utils/appAlert';
 import { useAvatarStore } from '../../stores/avatarStore';
 import React, { useCallback, useMemo, useState } from 'react';
 import {
+  Pressable,
   LayoutAnimation,
   Platform,
   RefreshControl,
@@ -236,6 +239,11 @@ const TaskSwipeRow: React.FC<TaskSwipeRowProps> = ({
 };
 
 export default function TasksScreen() {
+  const professional=useSettingsStore(s=>s.userPersona==='professional');
+  const owner=useAuthStore(s=>s.user?.id??'guest_user');
+  return professional ? <WorkScreen key={owner} page="Plan"/> : <StudentTasksScreen key={owner}/>;
+}
+function StudentTasksScreen() {
   const router = useRouter();
   const { user } = useAuthStore();
   const { colors, hapticsEnabled, reducedMotion, systemReducedMotion } = useSettingsStore();
@@ -281,7 +289,8 @@ export default function TasksScreen() {
   );
 
   const undoTask = lastDone ? tasks.find(t => t.id === lastDone && t.completed_at) : undefined;
-  const todayKey = getCurrentLocalDate();
+  const [todayKey,setDayKey]=useState(getCurrentLocalDate());
+  React.useEffect(()=>{const timer=setInterval(()=>setDayKey(getCurrentLocalDate()),30000);return ()=>clearInterval(timer)},[]);
   const [view,setView] = useState<PlanView>('Today');
   const [offset,setOffset] = useState(0);
   const days = Array.from({length:7},(_,i)=>{
@@ -310,13 +319,30 @@ export default function TasksScreen() {
         done.push(t);
         continue;
       }
-      pending.push(t);
+      const rule=decodeSchedule(t.recurrence_rule);
+      if(rule){
+        const future=view==='Upcoming'?nextDay(rule,shift(todayKey,1)):undefined;
+        const display=future??selected;
+        const block=rule.blocks.find(b=>b.day===display&&!b.done);
+        if(view==='Upcoming'?!future:view==='Blocks'?!block:!activeOn(rule,selected)&&!(selected===todayKey&&rule.kind!=='repeat'&&rule.end&&rule.end<todayKey))continue;
+        pending.push({...t,scheduled_start:block?display+'T'+String(Math.floor(block.at/60)).padStart(2,'0')+':'+String(block.at%60).padStart(2,'0')+':00':null,due_at:display+'T23:59:59'});
+      }else pending.push(t);
     }
     return { queue:planQueue(pending,view,todayKey,selected), doneList:done, subtasksByParent:childMap };
   },[tasks,todayKey,searchQuery,view,offset]);
 
   const handleToggle = useCallback(
     async (task: StudyTask) => {
+      const rule=decodeSchedule(task.recurrence_rule);
+      if(rule?.kind==='repeat'&&!task.completed_at){
+        const key=view==='Upcoming'?nextDay(rule,shift(todayKey,1)):shift(todayKey,offset);
+        if(!key)return;
+        const origin=Object.keys(rule.exceptions).find(k=>rule.exceptions[k].to===key)??key;
+        const next={...rule,revision:rule.revision+1,exceptions:{...rule.exceptions,[origin]:{state:'done' as const,title:task.title,minutes:rule.total}},blocks:rule.blocks.map(b=>b.day===key?{...b,done:true}:b)};
+        try{await learningRepository.updateTask(userId,task.id,{recurrence_rule:encodeSchedule(next)});await loadTasks();}
+        catch{useToastStore.getState().show('Could not save this occurrence','error')}
+        return;
+      }
       const nextDone = !task.completed_at;
       const toast = useToastStore.getState();
       if (toast.message === 'Study task added.' || toast.message === 'Study task updated.') toast.hide();
@@ -349,7 +375,7 @@ export default function TasksScreen() {
         await loadTasks();
       }
     },
-    [hapticsEnabled, loadTasks, onTaskToggled, reducedMotion, systemReducedMotion, userId]
+    [view,offset,todayKey,hapticsEnabled, loadTasks, onTaskToggled, reducedMotion, systemReducedMotion, userId]
   );
 
   const handleDelete = useCallback(
@@ -455,6 +481,9 @@ export default function TasksScreen() {
         />
       </View>
 
+      <Pressable accessibilityRole="button" onPress={()=>router.push('/planner')} style={{marginHorizontal:16,marginBottom:6,minHeight:44,justifyContent:'center',borderRadius:14,paddingHorizontal:14,backgroundColor:colors.accentLight}}>
+        <Text style={{fontWeight:'700',color:colors.text}}>Year · Quarter · Month · Week · Day  →</Text>
+      </Pressable>
       {searchOpen && (
         <View style={styles.searchWrap}>
           <Ionicons name="search" size={18} color={colors.textTertiary} />

@@ -1,3 +1,4 @@
+import { useWorkspaceIdentity } from '../hooks/useWorkspaceIdentity';
 import React, { useCallback, useState } from 'react';
 import {
   Modal,
@@ -18,6 +19,9 @@ import { Alert } from '../utils/appAlert';
 import { StudyReminders, removeReminderChoices } from '../components/learning/StudyReminders';
 import { AppearanceSheet } from '../components/settings/AppearanceSheet';
 import { ExperienceModeSheet } from '../components/settings/ExperienceModeSheet';
+import { PersonaSwitcherSheet } from '../components/persona/PersonaSwitcherSheet';
+import { getPersonaConfig, getSubtypeConfig } from '../utils/personaEngine';
+import { getRoleConfig } from '../utils/roleIntelligence';
 import { AvatarCompanionSheet } from '../components/avatar/AvatarCompanionSheet';
 import { NotificationSettingsSheet } from '../components/settings/NotificationSettingsSheet';
 import { THEME_PALETTES } from '../theme/colors';
@@ -64,6 +68,9 @@ export default function SettingsScreen() {
     reducedMotion,
     colors,
     experienceMode,
+    userPersona,
+    personaSubtype,
+    jobRole,
     themePalette,
     resolvedTheme,
     avatarId,
@@ -100,6 +107,7 @@ export default function SettingsScreen() {
   const [ subscriptionSheetVisible, setSubscriptionSheetVisible ] = useState( false );
   const [ wellbeingSheetVisible, setWellbeingSheetVisible ] = useState( false );
   const [ experienceSheetVisible, setExperienceSheetVisible ] = useState( false );
+  const [ personaSheetVisible, setPersonaSheetVisible ] = useState( false );
   const [ avatarSheetVisible, setAvatarSheetVisible ] = useState( false );
   const [ focusLockModalVisible, setFocusLockModalVisible ] = useState( false );
   const [ privacyModalVisible, setPrivacyModalVisible ] = useState( false );
@@ -380,11 +388,12 @@ export default function SettingsScreen() {
             ? `${ syncStatus.pending } changes queued for sync`
             : 'All cloud changes synced';
 
-  const displayName = user?.display_name || 'Guest Scholar';
+
+  const {displayName, username: workspaceUsername} = useWorkspaceIdentity();
   const usernameHandle = isGuest
     ? 'Guest · offline storage'
-    : user?.username
-      ? `@${ user.username }`
+    : workspaceUsername
+      ? `@${ workspaceUsername }`
       : 'Signed-in account';
 
   const CATEGORY_ROWS: {
@@ -560,6 +569,43 @@ export default function SettingsScreen() {
         </TouchableOpacity>
 
         <View style={{ marginTop: Spacing.xs }}>
+          {!settingsSearch.trim() && (
+            <TouchableOpacity
+              accessibilityRole="button"
+              onPress={() => setPersonaSheetVisible( true )}
+              style={{
+                padding: 16,
+                backgroundColor: colors.surface,
+                borderRadius: 20,
+                borderWidth: 1,
+                borderColor: colors.accent,
+                marginBottom: 10,
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 12,
+              }}
+            >
+              <Ionicons
+                name={userPersona === 'professional' ? 'briefcase-outline' : 'school-outline'}
+                size={22}
+                color={colors.accent}
+              />
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: colors.accent, fontSize: 11, fontWeight: '700' }}>
+                  User persona & focus profile
+                </Text>
+                <Text style={{ color: colors.text, fontSize: 17, fontWeight: '700' }}>
+                  {userPersona === 'professional'
+                    ? `${ getPersonaConfig( userPersona ).label } · ${ getRoleConfig( jobRole ).shortLabel }`
+                    : `${ getPersonaConfig( userPersona ).label } · ${ getSubtypeConfig( personaSubtype ).shortLabel }`}
+                </Text>
+                <Text style={{ color: colors.textSecondary, fontSize: 12 }}>
+                  Switch anytime without losing data or Taskling progress
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={colors.accent} />
+            </TouchableOpacity>
+          )}
           {!settingsSearch.trim() && <TouchableOpacity accessibilityRole="button" onPress={() => setExperienceSheetVisible(true)}
             style={{padding:18,backgroundColor:colors.accentLight,borderRadius:20,marginBottom:14,gap:4}}>
             <Text style={{color:colors.accent,fontSize:11.5,fontWeight:'700'}}>Experience mode</Text>
@@ -919,6 +965,10 @@ export default function SettingsScreen() {
         visible={experienceSheetVisible}
         onClose={() => setExperienceSheetVisible( false )}
         userId={userId}
+      />
+      <PersonaSwitcherSheet
+        visible={personaSheetVisible}
+        onClose={() => setPersonaSheetVisible( false )}
       />
       <AvatarCompanionSheet
         visible={avatarSheetVisible}

@@ -47,7 +47,7 @@ export function CommunityStats( {
   const { colors } = useSettingsStore();
   const viewerId = user?.id || 'guest_user';
 
-  const [ scope, setScope ] = useState<'global' | 'country' | 'city' | 'friends'>( 'global' );
+  const [ scope, setScope ] = useState<'global' | 'country' | 'city' | 'friends'>( 'friends' );
   const [ metric, setMetric ] = useState<'focus' | 'xp'>( 'focus' );
   const [ timeframe, setTimeframe ] = useState<'today' | 'week' | 'month' | 'all'>( 'week' );
   const [ leaderFilterOpen, setLeaderFilterOpen ] = useState( false );

@@ -8,7 +8,7 @@ import { fetchWithCache } from '../utils/queryCache';
 import { isUuid } from '../utils/idUtils';
 import { getCurrentLocalDate, getLocalDayBoundsUTC } from '../utils/dateUtils';
 import {
-  cancelLearningReminder,
+  cancelLearningReminder,refreshBlockReminders,
   scheduleLearningReminder,
 } from '../utils/learningNotifications';
 import { calculateSM2, type SM2Rating } from '../utils/spacedRepetition';
@@ -376,6 +376,7 @@ export const learningRepository = {
       completed_at: completedAt,
       updated_at: now(),
     } );
+    void refreshBlockReminders(userId).catch(()=>{});
     if ( completed ) {
       if (!task.completed_at) activity(userId,'TASK_COMPLETED',taskId);
       await cancelLearningReminder( 'task', taskId );
@@ -443,6 +444,7 @@ export const learningRepository = {
       ]
     );
     await queueCloudChange( 'update', 'study_plan_tasks', updatedTask );
+    void refreshBlockReminders(userId).catch(()=>{});
     await scheduleLearningReminder( 'task', taskId, userId, updatedTask.title, updatedTask.due_at );
   },
 
@@ -468,6 +470,7 @@ export const learningRepository = {
     } );
     for ( const id of taskIds ) {
       await cancelLearningReminder( 'task', id );
+      void refreshBlockReminders(userId).catch(()=>{});
       await queueCloudChange( 'delete', 'study_plan_tasks', { id, user_id: userId } );
     }
   },

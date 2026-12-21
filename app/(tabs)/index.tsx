@@ -1,3 +1,4 @@
+import { WorkScreen } from '../../components/adaptive/WorkScreen';
 import { useLocalRefresh } from '../../components/useLocalRefresh';
 import { useShallow } from 'zustand/react/shallow';
 import { AppText as Text } from '../../components/ui/AppText';
@@ -35,11 +36,16 @@ import { DailyWorkspace } from '../../components/avatar/DailyWorkspace';
 import { AvatarCompanionSheet } from '../../components/avatar/AvatarCompanionSheet';
 import { SpringPress, StaggeredEntrance } from '../../components/motion/MotionPrimitives';
 import { useAvatarStore } from '../../stores/avatarStore';
+import { StudentTodayView } from '../../components/adaptive/StudentTodayView';
+import { ProfessionalTodayView } from '../../components/adaptive/ProfessionalTodayView';
+import { PersonaSwitcherSheet } from '../../components/persona/PersonaSwitcherSheet';
 import { EXPERIENCE_MODES } from '../../theme/experienceModes';
+import { getRoleConfig } from '../../utils/roleIntelligence';
 import { useToastStore } from '../../components/ui/Toast';
 import { getGreeting, formatDueStatus, formatMinutes, formatDuration } from '../../utils/timeUtils';
 import { buildHomeContextSummary } from '../../utils/homeContext';
 import { syncAndroidWidgets } from '../../utils/widgetSync';
+import { activeOn,decodeSchedule } from '../../utils/horizon';
 import { getCurrentLocalDate, toLocalDateKey } from '../../utils/dateUtils';
 import { learningRepository } from '../../repositories/learningRepository';
 import { habitRepository, isHabitDueOnDate } from '../../repositories/habitRepository';
@@ -48,6 +54,11 @@ import { Typography } from '../../theme/typography';
 import { Spacing, TouchTarget } from '../../theme/spacing';
 
 export default function HomeDashboard() {
+  const professional=useSettingsStore(s=>s.userPersona==='professional');
+  const owner=useAuthStore(s=>s.user?.id??'guest_user');
+  return professional ? <WorkScreen key={owner} page="Today"/> : <StudentHomeDashboard key={owner}/>;
+}
+function StudentHomeDashboard() {
   const router = useRouter();
   const { capture } = useLocalSearchParams<{ capture?: string }>();
   const { user, isGuest } = useAuthStore();
@@ -61,7 +72,14 @@ export default function HomeDashboard() {
     preferredHomeStat,
     pinnedSubjectIds,
     experienceMode,
+    userPersona,
+    jobRole,
+    personaSelected,
+    personaPromptDismissed,
+    dismissPersonaPrompt,
   } = useSettingsStore();
+  const isPro = userPersona === 'professional';
+  const roleCfg = getRoleConfig( jobRole );
   const modeConfig = EXPERIENCE_MODES[ experienceMode ] || EXPERIENCE_MODES.student;
   const avatarMessage = useAvatarStore(s=>s.message);
   const avatarEnabled = useSettingsStore(s=>s.avatarEnabled);
@@ -82,6 +100,7 @@ export default function HomeDashboard() {
   const [ quickCaptureVisible, setQuickCaptureVisible ] = useState( false );
   const isQuickCaptureOpen = quickCaptureVisible || capture === '1';
   const [ editDashboardVisible, setEditDashboardVisible ] = useState( false );
+  const [ personaSheetVisible, setPersonaSheetVisible ] = useState( false );
   const [ avatarSheetVisible, setAvatarSheetVisible ] = useState( false );
   const [ renderNowMs, setRenderNowMs ] = useState( () => Date.now() );
   useFocusEffect(useCallback(() => {
@@ -140,7 +159,7 @@ export default function HomeDashboard() {
       setHabitCompletions( loadedCompletions );
       setExams( loadedExams );
       const openTasks = loadedTasks
-        .filter( ( t ) => !t.completed_at )
+        .filter(t=>{const rule=decodeSchedule(t.recurrence_rule);return !t.completed_at&&(!rule||activeOn(rule,todayKey))})
         .sort( ( a, b ) => {
           const da = a.due_at ? Date.parse( a.due_at ) : Number.MAX_SAFE_INTEGER;
           const db = b.due_at ? Date.parse( b.due_at ) : Number.MAX_SAFE_INTEGER;
@@ -392,6 +411,57 @@ export default function HomeDashboard() {
       case 'focus_hero':
         return (
           <View key={widgetId} style={{ marginTop: Spacing.sm }}>
+            {!personaSelected && !personaPromptDismissed && (
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 10,
+                  padding: 12,
+                  borderRadius: 16,
+                  backgroundColor: colors.accentLight,
+                  borderWidth: 1,
+                  borderColor: colors.accent,
+                  marginBottom: Spacing.sm,
+                }}
+              >
+                <Ionicons name="sparkles-outline" size={18} color={colors.accent} />
+                <TouchableOpacity
+                  onPress={() => setPersonaSheetVisible( true )}
+                  style={{ flex: 1 }}
+                  accessibilityRole="button"
+                >
+                  <Text style={{ color: colors.text, fontWeight: '700', fontSize: 13 }}>
+                    Personalize your workspace
+                  </Text>
+                  <Text style={{ color: colors.textSecondary, fontSize: 11 }}>
+                    Choose Student or Professional without losing any data.
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={() => void dismissPersonaPrompt( userId )}
+                  accessibilityRole="button"
+                  accessibilityLabel="Dismiss persona prompt"
+                  style={{ padding: 4 }}
+                >
+                  <Ionicons name="close" size={18} color={colors.textSecondary} />
+                </TouchableOpacity>
+              </View>
+            )}
+            {userPersona === 'professional' ? (
+              <ProfessionalTodayView
+                todayMinutes={todayMinutes}
+                dailyGoalMinutes={dailyGoalMinutes}
+                onStartDeepWork={() => router.push( '/(tabs)/timer' as never )}
+              />
+            ) : (
+              <StudentTodayView
+                todayMinutes={todayMinutes}
+                dailyGoalMinutes={dailyGoalMinutes}
+                dueFlashcardsCount={dueFlashcardsCount}
+                onStartStudy={() => router.push( '/(tabs)/timer' as never )}
+              />
+            )}
             <TouchableOpacity accessibilityRole="button" onPress={()=>router.push('/(tabs)/growth' as never)}
               activeOpacity={0.85}
               style={{backgroundColor:colors.surface,borderRadius:24,padding:18,flexDirection:'row',alignItems:'center',gap:20}}>
@@ -428,14 +498,22 @@ export default function HomeDashboard() {
               </TouchableOpacity>
             </View>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm }}>
-              {( [
-                { id: 'cards', label: dueFlashcardsCount > 0 ? `Cards (${ dueFlashcardsCount })` : 'Cards', icon: 'albums-outline' as const, tint: colors.secondary, onPress: () => router.push( '/learn/cards' as never ) },
-                { id: 'exams', label: 'Exams', icon: 'school-outline' as const, tint: colors.highlight, onPress: () => router.push( '/learn/exams' as never ) },
-                { id: 'rooms', label: 'Rooms', icon: 'people-outline' as const, tint: colors.accentMuted, onPress: () => router.push( { pathname: '/(tabs)/timer', params: { view: 'rooms' } } ) },
-                { id: 'wellbeing', label: 'Wellbeing', icon: 'shield-checkmark-outline' as const, tint: colors.success, onPress: () => router.push( { pathname: '/(tabs)/timer', params: { view: 'wellbeing' } } ) },
-                { id: 'habits', label: 'Habits', icon: 'bar-chart-outline' as const, tint: colors.warning, onPress: () => setHabitsSheetVisible( true ) },
-                { id: 'more', label: 'More', icon: 'grid-outline' as const, tint: colors.textSecondary, onPress: () => router.push( '/(tabs)/subjects' as never ) },
-              ] ).map( ( act ) => (
+              {( isPro
+                ? roleCfg.quickTools.map( ( tool ) => ( {
+                    id: tool.id,
+                    label: tool.label,
+                    icon: tool.icon as keyof typeof Ionicons.glyphMap,
+                    tint: colors.accent,
+                    onPress: () => router.push( tool.route as never ),
+                  } ) )
+                : [
+                    { id: 'cards', label: dueFlashcardsCount > 0 ? `Cards (${ dueFlashcardsCount })` : 'Cards', icon: 'albums-outline' as const, tint: colors.secondary, onPress: () => router.push( '/learn/cards' as never ) },
+                    { id: 'exams', label: 'Exams', icon: 'school-outline' as const, tint: colors.highlight, onPress: () => router.push( '/learn/exams' as never ) },
+                    { id: 'rooms', label: 'Rooms', icon: 'people-outline' as const, tint: colors.accentMuted, onPress: () => router.push( { pathname: '/(tabs)/timer', params: { view: 'rooms' } } ) },
+                    { id: 'wellbeing', label: 'Wellbeing', icon: 'shield-checkmark-outline' as const, tint: colors.success, onPress: () => router.push( { pathname: '/(tabs)/timer', params: { view: 'wellbeing' } } ) },
+                    { id: 'habits', label: 'Habits', icon: 'bar-chart-outline' as const, tint: colors.warning, onPress: () => setHabitsSheetVisible( true ) },
+                    { id: 'more', label: 'More', icon: 'grid-outline' as const, tint: colors.textSecondary, onPress: () => router.push( '/(tabs)/subjects' as never ) },
+                  ] ).map( ( act ) => (
                 <SpringPress
                   key={act.id}
                   haptic
@@ -904,7 +982,7 @@ export default function HomeDashboard() {
         )}
 
         {visibleWidgets
-          .filter( ( id ) => id !== 'focus_hero' && id !== 'next_task' )
+          .filter( ( id ) => id !== 'focus_hero' && id !== 'next_task' && ( !isPro || ( id !== 'subjects' && id !== 'habits_goals' ) ) )
           .map( ( id ) => renderWidget( id ) )}
       </ScrollView>
 
@@ -927,6 +1005,10 @@ export default function HomeDashboard() {
         onClose={() => setEditDashboardVisible( false )}
         userId={userId}
         subjects={subjects}
+      />
+      <PersonaSwitcherSheet
+        visible={personaSheetVisible}
+        onClose={() => setPersonaSheetVisible( false )}
       />
 
       <HabitsGoalsSheet

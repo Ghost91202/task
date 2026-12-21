@@ -40,6 +40,9 @@ export interface AndroidPermissionHealth {
 	accessibilityConsent?: boolean;
   mixedWindow?: boolean;
   allowance?: {seconds:number;requests:number;next:number;options:number[]};
+  windowAvailable?: boolean;
+  windowConsent?: boolean;
+  windowCovers?: number;
   smartAvailable?: boolean;
   smartEnabled?: boolean;
   smartRunning?: boolean;

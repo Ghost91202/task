@@ -8,6 +8,7 @@ import { useAuthStore } from '../../stores/authStore';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { useSubjectStore } from '../../stores/subjectStore';
 import { subjectRepository } from '../../repositories/subjectRepository';
+import { getVocabulary } from '../../utils/roleIntelligence';
 import { BorderRadius, Spacing, TouchTarget } from '../../theme/spacing';
 import { Typography } from '../../theme/typography';
 import type { Subject } from '../../types';
@@ -17,7 +18,8 @@ const QUICK_SUBJECT_COLORS = ['#7864E8', '#8AC6A0', '#F1BD91', '#4C9BE8', '#F0B6
 interface SubjectSelectorSheetProps {
   visible: boolean;
   onClose: () => void;
-  subjects: Subject[];
+  subjects: (Pick<Subject,'name'|'id'|'color'> & {icon?:string|null})[];
+  createProject?: (name:string,color:string)=>Promise<string>;
   selectedSubjectId: string | null;
   onSelect: ( subjectId: string | null ) => void;
   allowNone?: boolean;
@@ -30,10 +32,14 @@ export const SubjectSelectorSheet: React.FC<SubjectSelectorSheetProps> = ( {
   subjects,
   selectedSubjectId,
   onSelect,
+  createProject,
   allowNone = true,
   userId,
 } ) => {
-  const { colors } = useSettingsStore();
+  const { colors, jobRole } = useSettingsStore();
+  const isPro = !!createProject;
+  const vocab = getVocabulary( isPro ? 'professional' : 'student', jobRole );
+  const entityLower = vocab.entitySingular.toLowerCase();
   const authUserId = useAuthStore( ( s ) => s.user?.id );
   const loadSubjects = useSubjectStore( ( s ) => s.loadSubjects );
   const effectiveUserId = userId || authUserId || 'guest_user';
@@ -47,7 +53,7 @@ export const SubjectSelectorSheet: React.FC<SubjectSelectorSheetProps> = ( {
   const handleCreate = async () => {
     const trimmed = name.trim();
     if ( !trimmed ) {
-      setError( 'Enter a subject name.' );
+      setError( `Enter a ${ entityLower } name.` );
       return;
     }
     const existing = subjects.find(
@@ -64,6 +70,13 @@ export const SubjectSelectorSheet: React.FC<SubjectSelectorSheetProps> = ( {
     setBusy( true );
     setError( '' );
     try {
+      if (createProject) {
+        onSelect(await createProject(trimmed,color));
+        setCreating(false);
+        setName('');
+        onClose();
+        return;
+      }
       const created = await subjectRepository.create( effectiveUserId, {
         name: trimmed,
         color,
@@ -75,7 +88,7 @@ export const SubjectSelectorSheet: React.FC<SubjectSelectorSheetProps> = ( {
       setName( '' );
       onClose();
     } catch ( err ) {
-      setError( err instanceof Error ? err.message : 'Could not create subject.' );
+      setError( err instanceof Error ? err.message : `Could not create ${ entityLower }.` );
     } finally {
       setBusy( false );
     }
@@ -89,8 +102,8 @@ export const SubjectSelectorSheet: React.FC<SubjectSelectorSheetProps> = ( {
         setError( '' );
         onClose();
       }}
-      title={creating ? 'Create Subject' : 'Select Subject'}
-      subtitle={creating ? 'Saved locally and synced automatically.' : 'Associate this item with a study subject.'}
+      title={creating ? `Create ${ vocab.entitySingular }` : vocab.selectEntity}
+      subtitle={creating ? 'Saved locally and synced automatically.' : `Associate this session with a ${ entityLower }.`}
     >
       {creating ? (
         <View style={styles.createBox}>
@@ -101,10 +114,10 @@ export const SubjectSelectorSheet: React.FC<SubjectSelectorSheetProps> = ( {
               setName( t );
               if ( error ) setError( '' );
             }}
-            placeholder="e.g. Organic Chemistry"
+            placeholder={isPro ? 'e.g. Mobile App v2' : 'e.g. Organic Chemistry'}
             placeholderTextColor={colors.textTertiary}
             maxLength={48}
-            accessibilityLabel="New subject name"
+            accessibilityLabel={`New ${ entityLower } name`}
             style={[
               styles.input,
               {
@@ -160,7 +173,7 @@ export const SubjectSelectorSheet: React.FC<SubjectSelectorSheetProps> = ( {
               setError( '' );
             }}
             accessibilityRole="button"
-            accessibilityLabel="Create new subject"
+            accessibilityLabel={`Create new ${ entityLower }`}
             style={[
               styles.row,
               {
@@ -171,7 +184,7 @@ export const SubjectSelectorSheet: React.FC<SubjectSelectorSheetProps> = ( {
             ]}
           >
             <Ionicons name="add-circle-outline" size={20} color={colors.accent} />
-            <Text style={[ styles.name, { color: colors.accent } ]}>+ Create subject</Text>
+            <Text style={[ styles.name, { color: colors.accent } ]}>{`+ Create ${ entityLower }`}</Text>
           </TouchableOpacity>
 
           {allowNone && (
@@ -190,7 +203,7 @@ export const SubjectSelectorSheet: React.FC<SubjectSelectorSheetProps> = ( {
               ]}
             >
               <Ionicons name="albums-outline" size={18} color={colors.textSecondary} />
-              <Text style={[ styles.name, { color: colors.text } ]}>General / No Subject</Text>
+              <Text style={[ styles.name, { color: colors.text } ]}>{`General / No ${ vocab.entitySingular }`}</Text>
               {selectedSubjectId === null && <Ionicons name="checkmark" size={18} color={colors.accent} />}
             </TouchableOpacity>
           )}
@@ -214,7 +227,7 @@ export const SubjectSelectorSheet: React.FC<SubjectSelectorSheetProps> = ( {
                 ]}
               >
                 <View style={[ styles.dot, { backgroundColor: sub.color } ]} />
-                <Text style={styles.icon}>{sub.icon || '📚'}</Text>
+                <Text style={styles.icon}>{isPro ? '💼' : ( sub.icon || '📚' )}</Text>
                 <Text style={[ styles.name, { color: colors.text } ]} numberOfLines={1}>{sub.name}</Text>
                 {selected && <Ionicons name="checkmark" size={18} color={colors.accent} />}
               </TouchableOpacity>

@@ -1,3 +1,4 @@
+import {MembershipRequests,requestAccess} from '../../components/adaptive/MembershipRequests';
 import {activity} from '../../utils/companionEvents';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -28,6 +29,7 @@ import { subscribeManagedPostgresChannel } from '../../services/supabase/managed
 import { useAuthStore } from '../../stores/authStore';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { Alert } from '../../utils/appAlert';
+import { DOMAIN_LABELS, checkRoomOrGroupAccess } from '../../utils/domainAccess';
 import { deriveRoomClockState, formatClockMMSS, type AuthoritativeRoomClock } from '../../utils/roomTimerMath';
 import { invalidateCachePrefix } from '../../utils/queryCache';
 import { shareText } from '../../utils/shareText';
@@ -42,7 +44,7 @@ export default function ActiveStudyRoomScreen() {
   const router = useRouter();
   const { width } = useWindowDimensions();
   const { user, isGuest } = useAuthStore();
-  const { colors } = useSettingsStore();
+  const { colors, userPersona, personaSubtype, jobRole } = useSettingsStore();
 
   const welcomedRoom=useRef('');
   const userId = user?.id ?? '';
@@ -60,6 +62,7 @@ export default function ActiveStudyRoomScreen() {
   const [ menuSheetOpen, setMenuSheetOpen ] = useState( false );
   const [ inviteSheetOpen, setInviteSheetOpen ] = useState( false );
   const [ announcementDraft, setAnnouncementDraft ] = useState( '' );
+  const [ requestedAccess, setRequestedAccess ] = useState( false );
 
   const loadRoomRef = useRef<() => Promise<void>>( async () => { } );
 
@@ -464,6 +467,55 @@ export default function ActiveStudyRoomScreen() {
 
   const visibleAvatars = members.slice( 0, 5 );
   const overflowMembers = Math.max( 0, members.length - 5 );
+  const isRoomHostOrMember = Boolean(
+    room.created_by === userId || members.some( ( m ) => m.user_id === userId )
+  );
+  const accessDecision = checkRoomOrGroupAccess( {
+    user: { persona: userPersona, subtype: personaSubtype, jobRole },
+    targetTitle: room.name || '',
+    targetDescription: room.description ?? '',
+    targetSubjectOrTag: room.announcement ?? '',
+    isAdminOrHost: room.created_by === userId,
+    isAlreadyApprovedMember: isRoomHostOrMember,
+  } );
+
+  if ( !accessDecision.allowed ) {
+    return (
+      <SafeAreaView style={[ styles.container, { backgroundColor: colors.background } ]} edges={[ 'top', 'bottom' ]}>
+        <View style={{ flex: 1, justifyContent: 'center', padding: Spacing.xl, gap: Spacing.md }}>
+          <View style={{ alignItems: 'center', gap: Spacing.sm }}>
+            <View style={{ width: 64, height: 64, borderRadius: 32, backgroundColor: colors.accentLight, alignItems: 'center', justifyContent: 'center' }}>
+              <Ionicons name="shield-outline" size={30} color={colors.accent} />
+            </View>
+            <Text style={{ color: colors.text, fontSize: 20, fontWeight: '800', textAlign: 'center' }}>
+              Domain-Restricted Room
+            </Text>
+            <Text style={{ color: colors.accent, fontSize: 12, fontWeight: '700' }}>
+              {DOMAIN_LABELS[ accessDecision.targetDomain ]}
+            </Text>
+            <Text style={{ color: colors.textSecondary, fontSize: 13, lineHeight: 20, textAlign: 'center' }}>
+              {accessDecision.reason}
+            </Text>
+          </View>
+          <Button
+            title={requestedAccess ? 'Approval Request Sent' : 'Request Admin Approval'}
+            disabled={requestedAccess}
+            onPress={async () => {
+                try {
+                  await requestAccess('room',room.id);
+                  setRequestedAccess(true);
+                  useToastStore.getState().show('Request sent to the administrator.','success');
+                } catch {
+                  useToastStore.getState().show('Request unavailable. Check your connection or contact the host.','error');
+                }
+              }}
+            size="lg"
+          />
+          <Button title="Go Back" variant="outline" onPress={() => router.back()} size="md" />
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView style={[ styles.container, { backgroundColor: colors.background } ]} edges={[ 'top', 'bottom' ]}>
@@ -874,6 +926,7 @@ export default function ActiveStudyRoomScreen() {
       >
         <View style={{ gap: Spacing.sm, paddingBottom: Spacing.md }}>
           <Text style={[ styles.infoTitle, { color: colors.text } ]}>{room.name}</Text>
+          {isHost && <MembershipRequests key={room.id} kind="room" target={room.id}/>}
           {room.description ? (
             <Text style={[ styles.subtitle, { color: colors.textSecondary } ]}>{room.description}</Text>
           ) : null}

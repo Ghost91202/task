@@ -7,49 +7,73 @@
 5-->INJECTED
 6
 7    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
-7-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/AndroidManifest.xml:2:3-75
-7-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/AndroidManifest.xml:2:20-73
+7-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/windows/AndroidManifest.xml:2:3-75
+7-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/windows/AndroidManifest.xml:2:20-73
 8    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-8-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/AndroidManifest.xml:3:3-74
-8-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/AndroidManifest.xml:3:20-72
+8-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/windows/AndroidManifest.xml:3:3-74
+8-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/windows/AndroidManifest.xml:3:20-72
 9    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
-9-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/AndroidManifest.xml:4:3-86
-9-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/AndroidManifest.xml:4:20-84
+9-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/windows/AndroidManifest.xml:4:3-86
+9-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/windows/AndroidManifest.xml:4:20-84
 10    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-10-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/AndroidManifest.xml:5:3-74
-10-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/AndroidManifest.xml:5:20-72
+10-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/windows/AndroidManifest.xml:5:3-74
+10-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/windows/AndroidManifest.xml:5:20-72
 11
 12    <queries>
-12-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/AndroidManifest.xml:6:3-11:13
+12-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/windows/AndroidManifest.xml:6:3-11:13
 13        <intent>
-13-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/AndroidManifest.xml:7:5-10:14
+13-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/windows/AndroidManifest.xml:7:5-10:14
 14            <action android:name="android.intent.action.VIEW" />
-14-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/AndroidManifest.xml:8:7-58
-14-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/AndroidManifest.xml:8:15-56
+14-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/windows/AndroidManifest.xml:8:7-58
+14-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/windows/AndroidManifest.xml:8:15-56
 15
 16            <data android:scheme="upi" />
-16-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/AndroidManifest.xml:9:7-35
-16-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/AndroidManifest.xml:9:13-33
+16-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/windows/AndroidManifest.xml:9:7-35
+16-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/windows/AndroidManifest.xml:9:13-33
 17        </intent>
 18    </queries>
 19
 20    <application>
-20-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/AndroidManifest.xml:12:3-18:17
+20-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/windows/AndroidManifest.xml:12:3-24:17
 21        <service
-21-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/AndroidManifest.xml:13:5-17:15
+21-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/windows/AndroidManifest.xml:13:5-17:15
 22            android:name="expo.modules.digitalwellbeing.SmartShieldService"
-22-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/AndroidManifest.xml:13:14-48
+22-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/windows/AndroidManifest.xml:13:14-48
 23            android:exported="false"
-23-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/AndroidManifest.xml:13:49-73
+23-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/windows/AndroidManifest.xml:13:49-73
 24            android:foregroundServiceType="specialUse" >
-24-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/AndroidManifest.xml:14:7-49
+24-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/windows/AndroidManifest.xml:14:7-49
 25            <property
-25-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/AndroidManifest.xml:15:7-16:111
+25-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/windows/AndroidManifest.xml:15:7-16:111
 26                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-26-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/AndroidManifest.xml:15:17-76
+26-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/windows/AndroidManifest.xml:15:17-76
 27                android:value="User-started offline distraction blocking for selected apps with visible stop action" />
-27-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/AndroidManifest.xml:16:9-109
+27-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/windows/AndroidManifest.xml:16:9-109
 28        </service>
-29    </application>
-30
-31</manifest>
+29        <service
+29-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/windows/AndroidManifest.xml:18:5-23:15
+30            android:name="expo.modules.digitalwellbeing.WindowShieldService"
+30-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/windows/AndroidManifest.xml:18:14-49
+31            android:exported="true"
+31-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/windows/AndroidManifest.xml:18:50-73
+32            android:label="7ask Window Shield"
+32-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/windows/AndroidManifest.xml:20:7-41
+33            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE" >
+33-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/windows/AndroidManifest.xml:19:7-73
+34            <intent-filter>
+34-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/windows/AndroidManifest.xml:21:7-112
+35                <action android:name="android.accessibilityservice.AccessibilityService" />
+35-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/windows/AndroidManifest.xml:21:22-96
+35-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/windows/AndroidManifest.xml:21:30-94
+36            </intent-filter>
+37
+38            <meta-data
+38-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/windows/AndroidManifest.xml:22:7-101
+39                android:name="android.accessibilityservice"
+39-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/windows/AndroidManifest.xml:22:18-61
+40                android:resource="@xml/window_shield" />
+40-->/Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/windows/AndroidManifest.xml:22:62-99
+41        </service>
+42    </application>
+43
+44</manifest>

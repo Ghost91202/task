@@ -1,2 +1,4 @@
 R_DEF: Internal format may change without notice
 local
+string window_shield_description
+xml window_shield

@@ -1,3 +1,6 @@
+import { loadAdaptiveData, updateAdaptiveData, type AdaptiveWorkspaceData } from '../../repositories/adaptiveRepository';
+import { getCurrentLocalDate } from '../../utils/dateUtils';
+import { workOptions } from '../../utils/workLedger';
 import { StudySpaces } from '../../components/StudySpaces';
 import { useLocalRefresh } from '../../components/useLocalRefresh';
 import { AppText as Text } from '../../components/ui/AppText';
@@ -23,6 +26,7 @@ import { useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '../../stores/authStore';
 import { useSettingsStore } from '../../stores/settingsStore';
+import { getVocabulary } from '../../utils/roleIntelligence';
 import { useSubjectStore } from '../../stores/subjectStore';
 import { useTimerStore } from '../../stores/timerStore';
 import { CircularTimer } from '../../components/timer/CircularTimer';
@@ -58,7 +62,7 @@ import { isStudyStorageTabConflictError } from '../../utils/persistentDatabase';
 type FocusTabView = 'timer' | 'wellbeing' | 'rooms';
 
 export default function FocusTimerScreen() {
-  const { view } = useLocalSearchParams<{ view?: string }>();
+  const { view, workTask, workProject } = useLocalSearchParams<{ view?: string; workTask?:string; workProject?:string }>();
   const router = useRouter();
   const focused = useIsFocused();
   const {height} = useWindowDimensions();
@@ -85,10 +89,18 @@ export default function FocusTimerScreen() {
     avatarId,
     avatarEnabled,
     experienceMode,
+    userPersona,
+    jobRole,
   } = useSettingsStore();
+  const vocab = getVocabulary( userPersona, jobRole );
   const avatarState = useAvatarStore( ( s ) => s.state );
   const avatarMessage = useAvatarStore( ( s ) => s.message );
-  const { subjects } = useSubjectStore();
+  const professional = userPersona === 'professional';
+  const studentSubjects = useSubjectStore(s=>s.subjects);
+  const [workspace,setWorkspace] = useState<AdaptiveWorkspaceData>();
+  const [selection,choose] = useState<{owner:string;project:string|null;task:string|null}>();
+  const options = React.useMemo(()=> workOptions(workspace,user?.id || 'guest_user'),[workspace,user?.id]);
+  const subjects = professional ? options.projects : studentSubjects;
   const {
     status,
     mode,
@@ -98,8 +110,9 @@ export default function FocusTimerScreen() {
     completedCycles,
     recommendedBreakMinutes,
     studyEnvironment,
-    selectedSubjectId,
-    selectedTaskId,
+    selectedSubjectId: studentSubject,
+    selectedTaskId: studentTask,
+    workLink,
     notes,
     strictFocusEnabled,
     isBreak,
@@ -107,8 +120,8 @@ export default function FocusTimerScreen() {
     completedSessionData,
     setStudyEnvironment,
     selectMode,
-    selectSubject,
-    selectTask,
+    selectSubject: pickStudentSubject,
+    selectTask: pickStudentTask,
     setNotes,
     setStrictFocusEnabled,
     startTimer,
@@ -146,9 +159,52 @@ export default function FocusTimerScreen() {
   const [ recommendationSpec, setRecommendationSpec ] = useState<{ mode: FocusMode; subjectId: string | null } | null>( null );
   const [ isConnected, setIsConnected ] = useState( true );
   const userId = user?.id || 'guest_user';
+  const current = selection?.owner === userId ? selection : undefined;
+  const linked = status !== 'idle' && workLink?.owner===userId ? workLink : undefined;
+  const tasks = professional ? options.tasks : studyTasks;
+  const selectedTaskId = professional ? (linked ? linked.taskId : current?.task ?? null) : studentTask;
+  const selectedSubjectId = professional ? (linked ? linked.projectId : current?.project ?? null) : studentSubject;
+  function selectSubject(id:string|null){
+    if(!professional) return pickStudentSubject(id);
+    choose({owner:userId,project:id,task:null});
+  }
+  function selectTask(id:string|null){
+    if(!professional) return pickStudentTask(id);
+    choose({owner:userId,task:id,project:id ? options.tasks.find(t=>t.id===id)?.subject_id??null : selectedSubjectId});
+  }
+  useEffect(()=>{
+    if(!professional || !focused) return;
+    let active=true;
+    void loadAdaptiveData(userId).then(data=>{
+      if(!active)return;
+      setWorkspace(data);
+      setTaskLoadError(null);
+      if(workTask || workProject){
+        const list=workOptions(data,userId);
+        const task=list.tasks.find(t=>t.id===workTask);
+        const project=list.projects.find(p=>p.id===workProject);
+        choose({owner:userId,task:task?.id??null,project:task ? task.subject_id : project?.id??null});
+        router.setParams({workTask:'',workProject:''});
+      }
+    }).catch(()=>{if(active)setTaskLoadError('Could not load projects.')});
+    return ()=>{active=false};
+  },[professional,focused,userId,workTask,workProject,router]);
+  async function createProject(name:string,color:string){
+    const stamp=new Date().toISOString();
+    const data=await updateAdaptiveData(userId,d=>{
+      if(d.projects.some(p=>p.userId===userId&&!p.archived&&p.name.trim().toLowerCase()===name.toLowerCase())) throw Error('Project already exists.');
+      return {...d,projects:[{id:'proj_'+Date.now(),userId,name,color,clientId:null,description:'',deadline:null,estimatedHours:0,billableDefault:false,hourlyRate:null,milestones:[],archived:false,createdAt:stamp,updatedAt:stamp},...d.projects]};
+    });
+    setWorkspace(data);
+    return data.projects[0].id;
+  }
   const selectedSubject = subjects.find( ( s ) => s.id === selectedSubjectId );
-  const availableTasks = studyTasks.filter( ( task ) => !task.completed_at );
-  const selectedTask = studyTasks.find( ( task ) => task.id === selectedTaskId );
+  const availableTasks = tasks.filter( ( task ) => !task.completed_at );
+  const selectedTask = tasks.find( ( task ) => task.id === selectedTaskId );
+  const beginFocus = () => startTimer(userId,professional ? {
+    owner:userId,taskId:selectedTask?.id??null,projectId:selectedTask?.subject_id??selectedSubject?.id??null,
+    objective:selectedTask?.title??selectedSubject?.name??'Deep work',day:getCurrentLocalDate(),breakMinutes:defaultShortBreakMinutes
+  }:undefined);
   const isFullscreenImmersive = timerAppearance === 'fullscreen' && ( status === 'running' || status === 'break' );
 
   const isStopwatch = mode === 'stopwatch' && !isBreak;
@@ -193,6 +249,7 @@ export default function FocusTimerScreen() {
   } )();
 
   useLocalRefresh( userId, useCallback( async ( isCurrent: () => boolean ) => {
+    if(professional){setRecommendationText(null);setRecommendationSpec(null);return;}
     await Promise.all( [
       learningRepository.getTasks( userId ),
       sessionRepository.getAll( userId ),
@@ -203,7 +260,7 @@ export default function FocusTimerScreen() {
       setTaskLoadError( null );
       const rec = buildFocusRecommendation( {
         sessions: loadedSessions,
-        subjects,
+        subjects: studentSubjects,
         exams: loadedExams,
       } );
       setRecommendationText( rec.reason );
@@ -216,7 +273,7 @@ export default function FocusTimerScreen() {
       console.error( '[Timer] Could not load planner tasks:', error );
       if ( isCurrent() ) setTaskLoadError( 'Could not load study tasks.' );
     } );
-  }, [ subjects, userId ] ) );
+  }, [ studentSubjects, userId, professional ] ) );
 
   const handleModeChange = ( newMode: FocusMode ) => {
     setModeSheetVisible( false );
@@ -240,7 +297,7 @@ export default function FocusTimerScreen() {
 
   const handleStartOrPause = () => {
     if ( status === 'idle' ) {
-      void startTimer( userId );
+      void beginFocus();
     } else if ( status === 'running' ) {
       void pauseTimer();
     } else if ( status === 'paused' ) {
@@ -300,7 +357,7 @@ export default function FocusTimerScreen() {
               />
               {activeView !== 'timer' && <Text style={{ color: colors.textSecondary, fontSize: Typography.fontSize.xs, textAlign: 'center', marginTop: 6 }}>
                 {activeView === 'rooms'
-                    ? 'Study quietly alongside friends or labeled Bot co-study desks.'
+                    ? vocab.roomSubtitle
                     : 'Choose distraction limits, schedules and breaks.'}
               </Text>}
             </View>
@@ -423,7 +480,7 @@ export default function FocusTimerScreen() {
                   </TouchableOpacity>)}
                 </View>
                 <Card variant="flat" style={{backgroundColor:colors.surface,paddingVertical:0}}>
-                  <ListRow title={selectedSubject?.name ?? 'Select subject'} icon="book-outline" onPress={()=>setSubjectPickerVisible(true)}/>
+                  <ListRow title={selectedSubject?.name ?? vocab.selectEntity} icon={userPersona === 'professional' ? 'briefcase-outline' : 'book-outline'} onPress={()=>setSubjectPickerVisible(true)}/>
                   <ListRow title={selectedTask?.title ?? 'Link a task'} icon="checkbox-outline" onPress={()=>setTaskPickerVisible(true)}/>
                   <ListRow title={strictFocusEnabled?'Protection profile selected':'Distraction protection'} icon="shield-outline" showDivider={false} onPress={()=>router.setParams({view:'wellbeing'})}/>
                 </Card>
@@ -610,8 +667,8 @@ export default function FocusTimerScreen() {
             {!preparing && !isFullscreenImmersive && (
               <Card variant="flat" style={[ styles.selectorGroupCard, { backgroundColor: colors.surface } ]}>
                 <ListRow
-                  title={selectedSubject?.name ?? 'General Study'}
-                  subtitle="Study subject"
+                  title={selectedSubject?.name ?? ( userPersona === 'professional' ? 'General Work' : 'General Study' )}
+                  subtitle={vocab.entitySingular}
                   icon="book-outline"
                   disabled={status === 'running'}
                   onPress={() => setSubjectPickerVisible( true )}
@@ -642,7 +699,7 @@ export default function FocusTimerScreen() {
             {!isConnected && (
               <Card variant="outlined" style={[ styles.offlineBanner, { borderColor: colors.warning, backgroundColor: colors.warningLight } ]}>
                 <Text style={[ styles.envBannerText, { color: colors.text } ]}>
-                  You appear offline. Reconnect to join or sync shared study rooms; your solo timer works offline.
+                  {vocab.offlineRoomNote}
                 </Text>
               </Card>
             )}
@@ -817,6 +874,7 @@ export default function FocusTimerScreen() {
         visible={subjectPickerVisible}
         onClose={() => setSubjectPickerVisible( false )}
         subjects={subjects}
+        createProject={professional ? createProject : undefined}
         selectedSubjectId={selectedSubjectId}
         onSelect={( nextId ) => selectSubject( nextId )}
         userId={userId}
@@ -835,11 +893,11 @@ export default function FocusTimerScreen() {
           onPress={() => setTaskPickerVisible( false )}
         >
           <View style={[ styles.modalCard, { backgroundColor: colors.surface } ]}>
-            <Text style={[ styles.modalTitle, { color: colors.text } ]}>Choose a study task</Text>
+            <Text style={[ styles.modalTitle, { color: colors.text } ]}>{vocab.chooseTaskTitle}</Text>
             <TouchableOpacity
               onPress={() => {
                 setTaskPickerVisible( false );
-                router.push( '/planner/task-editor' as never );
+                router.push( professional ? '/adaptive/professional?tab=board&compose=1' : '/planner/task-editor' );
               }}
               accessibilityRole="button"
               accessibilityLabel="Create new task"
@@ -878,7 +936,7 @@ export default function FocusTimerScreen() {
                     key={task.id}
                     onPress={() => {
                       selectTask( task.id );
-                      selectSubject( task.subject_id );
+                      if(!professional) selectSubject( task.subject_id );
                       setTaskPickerVisible( false );
                     }}
                     style={[ styles.taskPickerItem, { borderBottomColor: colors.border } ]}
@@ -984,7 +1042,7 @@ export default function FocusTimerScreen() {
           subjects.find( ( s ) => s.id === ( completedSessionData?.subject_id ?? selectedSubjectId ) )?.name ?? null
         }
         taskTitle={
-          studyTasks.find( ( t ) => t.id === ( completedSessionData?.task_id ?? selectedTaskId ) )?.title ?? null
+          tasks.find( ( t ) => t.id === ( completedSessionData?.task_id ?? selectedTaskId ) )?.title ?? null
         }
         hasLinkedTask={Boolean( completedSessionData?.task_id )}
         taskCompleted={completedTaskMarked}
@@ -1004,7 +1062,7 @@ export default function FocusTimerScreen() {
         onStartAnother={() => {
           setCompletedTaskMarked( false );
           dismissReflectionModal();
-          void startTimer( userId );
+          void beginFocus();
         }}
         onOpenPlanner={() => {
           setCompletedTaskMarked( false );

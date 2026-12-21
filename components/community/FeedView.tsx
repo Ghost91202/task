@@ -19,6 +19,7 @@ import { communityRepository, type FeedFilter } from '../../repositories/communi
 import { useAuthStore } from '../../stores/authStore';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { Alert } from '../../utils/appAlert';
+import { getPostDomainRelevance,rankInterest } from '../../utils/domainAccess';
 import { Spacing } from '../../theme/spacing';
 import type { SocialPost } from '../../types/social';
 
@@ -51,10 +52,11 @@ export const FeedView: React.FC<FeedViewProps> = ({
 }) => {
   const router = useRouter();
   const { user, isGuest } = useAuthStore();
-  const { colors } = useSettingsStore();
+  const { colors, userPersona, personaSubtype, jobRole, secondaryInterests, onboardingProfile } = useSettingsStore();
 
   const [filter, setFilter] = useState<FeedFilter>(initialFilter);
   const [sortMode, setSortMode] = useState<FeedSortMode>('latest');
+  const [domainOnly, setDomainOnly] = useState(true);
   const [posts, setPosts] = useState<SocialPost[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -350,9 +352,19 @@ export const FeedView: React.FC<FeedViewProps> = ({
   );
 
   const orderedPosts = useMemo(() => {
-    const visible = posts.filter((p) => !mutedUserIds.has(p.user_id));
+    const userDomainCtx = { persona: userPersona, subtype: personaSubtype, jobRole };
+    const visible = posts.filter((p) => {
+      if (mutedUserIds.has(p.user_id)) return false;
+      if (!domainOnly || filter === 'following' || filter === 'friends' || filter === 'saved') {
+        return true;
+      }
+      const text = `${p.content ?? ''} ${p.post_type ?? ''}`;
+      return getPostDomainRelevance(userDomainCtx, text).relevant;
+    });
     if (sortMode === 'latest') return visible;
     const weight = (p: SocialPost) => {
+      const domainScore = rankInterest(userDomainCtx, [p.content,p.post_type].join(' '),secondaryInterests,
+        [onboardingProfile?.educationLevel,onboardingProfile?.targetExamOrSemester].join(' ')).score;
       const typeBonus =
         p.post_type === 'question' || p.post_type === 'study_tip' || p.post_type === 'achievement'
           ? 3
@@ -360,10 +372,10 @@ export const FeedView: React.FC<FeedViewProps> = ({
       const reactionCount = (p.reactions ?? []).reduce((s, r) => s + r.count, 0);
       const discussion = p.comments_count * 2 + p.likes_count + reactionCount;
       const ageHours = Math.max(1, (nowMs - Date.parse(p.created_at)) / 3_600_000);
-      return (typeBonus * 4 + discussion) / Math.pow(ageHours + 2, 0.7);
+      return domainScore + (typeBonus * 4 + discussion) / Math.pow(ageHours + 2, 0.7);
     };
-    return [...visible].sort((a, b) => weight(b) - weight(a));
-  }, [mutedUserIds, nowMs, posts, sortMode]);
+    return visible.map(post=>({post,score:weight(post)})).sort((a,b)=>b.score-a.score).map(item=>item.post);
+  }, [secondaryInterests,onboardingProfile,domainOnly, filter, jobRole, mutedUserIds, nowMs, personaSubtype, posts, sortMode, userPersona]);
 
   const headerNode = (
     <View style={styles.headerBlock}>
@@ -386,6 +398,11 @@ export const FeedView: React.FC<FeedViewProps> = ({
                 onPress={() => setFilter(item.id)}
               />
             ))}
+            <Chip
+              label={domainOnly ? 'For My Domain' : 'All Domains'}
+              selected={domainOnly}
+              onPress={() => setDomainOnly((prev) => !prev)}
+            />
           </View>
         ) : showFollowingSubFilter ? (
           <View style={styles.filterRow}>

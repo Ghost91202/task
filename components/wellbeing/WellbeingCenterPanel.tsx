@@ -605,13 +605,19 @@ export function WellbeingCenterPanel({ userId }: { userId: string }) {
           {health?.smartAvailable && (
             <View style={styles.stack}>
               <Text style={sectionTitle}>Smart Shield · {smart ? paused ? 'Paused' : 'Running' : 'Off'}</Text>
-              <Text style={caption}>
-                Usage access checks which app is open. Appear on top shows a focus screen over selected apps.
-                Your activity stays on this device. Stop anytime from the notification. Keep Play Protect on.
-              </Text>
-              <Text style={caption}>
-                Mixed split screen and pop-ups can bypass blocking. Close floating video and use one app full screen.
-              </Text>
+
+              {health.windowAvailable && <View style={styles.stack}>
+                <Text style={sectionTitle}>Window Shield · {health.windowConsent && health.accessibilityConnected ? smart && !paused ? 'Connected' : 'Idle' : 'Off'}</Text>
+
+                {!health.windowConsent ? <Button title="Review Window Shield" onPress={() =>
+                  Alert.alert('Allow window detection?', 'When Smart Shield runs, use Accessibility to match selected app events to window IDs and cover restricted panes. Android grants access to window content. 7ask does not read text or send window data. Turn it off here or in Android settings.', [
+                    {text:'Cancel',style:'cancel'},
+                    {text:'Agree and open settings',onPress:()=>{setAccessibilityConsent(true);void refresh();openAccessibilitySettings();}},
+                  ])}/> : <>
+                  {!health.accessibilityConnected && <Button title="Open Accessibility settings" onPress={openAccessibilitySettings}/>}
+                  <Button title="Turn off Window Shield" variant="outline" onPress={()=>{setAccessibilityConsent(false);void refresh();}}/>
+                </>}
+              </View>}
               {health.mixedWindow && <Text style={[body,{color:colors.warning}]}>Multiple apps detected. Protection is limited to avoid covering allowed apps.</Text>}
               {locked && <Text style={body}>Commitment active · Open a restricted app to request temporary access. Your schedule stays in place.</Text>}
               {!health.usageAccessEnabled && <Button title="Allow usage access" onPress={openUsageAccessSettings} />}
@@ -630,13 +636,11 @@ export function WellbeingCenterPanel({ userId }: { userId: string }) {
               <View style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: colors.surfaceSecondary, alignItems: 'center', justifyContent: 'center' }}>
                 <Ionicons name="information-circle-outline" size={18} color={colors.textSecondary} />
               </View>
-              <View style={{ flex: 1, gap: 2 }}>
+              <View style={{  gap: 2 }}>
                 <Text style={{ fontSize: 13.5, fontWeight: '700', color: colors.text }}>
                   Voluntary Focus Timers Active
                 </Text>
-                <Text style={caption}>
-                  Native Android app blocking requires the shield-internal Android build. Focus sessions, schedules, and insights remain active on this device.
-                </Text>
+
               </View>
             </View>
           )}
@@ -652,12 +656,9 @@ export function WellbeingCenterPanel({ userId }: { userId: string }) {
               onPress={() => setSetup('consent')}
             />
           )}
-          {(advanced || health?.accessibilityEnabled) && (
+          {!health?.windowAvailable && (advanced || health?.accessibilityEnabled) && (
             <View style={[styles.compatBox, { borderColor: colors.borderSubtle, backgroundColor: colors.surfaceSecondary }]}>
-              <Text style={caption}>
-                Pausing rules may not resolve banking or UPI app conflicts while Accessibility remains on.
-                Turn off 7ask Distraction Shield in Android Settings → Accessibility → Installed apps.
-              </Text>
+
               <View style={styles.actionRow}>
                 <Button
                   size="sm"

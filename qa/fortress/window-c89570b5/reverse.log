@@ -1,0 +1,15 @@
+id=923 task=648
+id=923 task=648
+18:06:38
+      14: name=Embedded{}, id=21614, displayId=0, inputConfig=TRUSTED_OVERLAY, samsungFlags=0x0, alpha=1, frame=[0,0][1080,1190], globalScale=0, applicationInfo.name=, applicationInfo.token=<null>, touchableRegion=[0,0][1080,1190], pTo
+      15: name=4223fed com.google.android.youtube/com.google.android.youtube.app.honeycomb.Shell$HomeActivity, id=21581, displayId=0, inputConfig=0x0, samsungFlags=0x0, alpha=1, frame=[0,0][1080,1190], globalScale=1, applicationInfo.na
+      22: name=6fbf828 com.sec.android.app.popupcalculator/com.sec.android.app.popupcalculator.Calculator, id=21598, displayId=0, inputConfig=0x0, samsungFlags=0x0, alpha=1, frame=[0,1211][1080,2400], globalScale=1, applicationInfo.nam
+full=0
+services=2
+18:06:40
+      14: name=6fbf828 com.sec.android.app.popupcalculator/com.sec.android.app.popupcalculator.Calculator, id=21598, displayId=0, inputConfig=0x0, samsungFlags=0x0, alpha=1, frame=[0,0][1080,1189], globalScale=1, applicationInfo.name=A
+      20: name=Embedded{}, id=21614, displayId=0, inputConfig=TRUSTED_OVERLAY, samsungFlags=0x0, alpha=1, frame=[0,1210][1080,2400], globalScale=0, applicationInfo.name=, applicationInfo.token=<null>, touchableRegion=[0,1210][1080,2400
+      21: name=4223fed com.google.android.youtube/com.google.android.youtube.app.honeycomb.Shell$HomeActivity, id=21581, displayId=0, inputConfig=0x0, samsungFlags=0x0, alpha=1, frame=[0,1210][1080,2400], globalScale=1, applicationInfo
+full=0
+services=2
+Status: ok

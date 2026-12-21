@@ -9,6 +9,12 @@ export interface FeatureFlags {
   redesignV2TasksAndFocus: boolean;
   redesignV2LearnAndFlashcards: boolean;
   redesignV2CommunityAndSettings: boolean;
+  // Project Adaptive flags (unfinished external integrations stay OFF by default)
+  googleCalendarSync: boolean;
+  teamFocusRooms: boolean;
+  slackStatusSync: boolean;
+  organizationSubscriptions: boolean;
+  upskillingTrack: boolean;
 }
 
 function readEnvFlag( envKey: string, defaultValue: boolean ): boolean {
@@ -27,6 +33,11 @@ export const FEATURE_FLAGS: FeatureFlags = {
   redesignV2TasksAndFocus: readEnvFlag( 'EXPO_PUBLIC_FLAG_REDESIGN_V2_TASKS_FOCUS', true ),
   redesignV2LearnAndFlashcards: readEnvFlag( 'EXPO_PUBLIC_FLAG_REDESIGN_V2_LEARN', true ),
   redesignV2CommunityAndSettings: readEnvFlag( 'EXPO_PUBLIC_FLAG_REDESIGN_V2_COMMUNITY', true ),
+  googleCalendarSync: readEnvFlag( 'EXPO_PUBLIC_FLAG_GOOGLE_CALENDAR_SYNC', false ),
+  teamFocusRooms: readEnvFlag( 'EXPO_PUBLIC_FLAG_TEAM_FOCUS_ROOMS', false ),
+  slackStatusSync: readEnvFlag( 'EXPO_PUBLIC_FLAG_SLACK_STATUS_SYNC', false ),
+  organizationSubscriptions: readEnvFlag( 'EXPO_PUBLIC_FLAG_ORG_SUBSCRIPTIONS', false ),
+  upskillingTrack: readEnvFlag( 'EXPO_PUBLIC_FLAG_UPSKILLING_TRACK', true ),
 };
 
 export function isFeatureEnabled( flag: keyof FeatureFlags ): boolean {

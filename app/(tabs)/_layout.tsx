@@ -20,6 +20,7 @@ import { useMessagingStore } from '../../stores/messagingStore';
 import { useNotificationStore } from '../../stores/notificationStore';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { useTimerStore } from '../../stores/timerStore';
+import { getPersonaConfig } from '../../utils/personaEngine';
 import { MiniFocusTimer } from '../../components/timer/MiniFocusTimer';
 import { BorderRadius, Spacing } from '../../theme/spacing';
 
@@ -37,10 +38,10 @@ const TAB_ICONS: Record<string, { active: keyof typeof Ionicons.glyphMap; inacti
 function AnimatedTabBar({ state, descriptors, emitter, navigateToTab, position }: MaterialTopTabBarProps) {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
-  const { colors, experienceMode } = useSettingsStore(
-    useShallow((s) => ({ colors: s.colors, experienceMode: s.experienceMode }))
+  const { colors, userPersona } = useSettingsStore(
+    useShallow((s) => ({ colors: s.colors, userPersona: s.userPersona }))
   );
-  const isWorkMode = experienceMode === 'professional';
+  const personaConfig = getPersonaConfig(userPersona);
   const totalUnreadMessages = useMessagingStore((s) => s.totalUnreadMessages);
   const timerStatus = useTimerStore((s) => s.status);
 
@@ -95,9 +96,21 @@ function AnimatedTabBar({ state, descriptors, emitter, navigateToTab, position }
           label: options.title || route.name,
         };
         const meta =
-          route.name === 'subjects' && isWorkMode
-            ? { active: 'briefcase' as const, inactive: 'briefcase-outline' as const, label: 'Work' }
-            : rawMeta;
+          route.name === 'subjects'
+            ? {
+                active: personaConfig.navigation.workspaceIconActive as keyof typeof Ionicons.glyphMap,
+                inactive: personaConfig.navigation.workspaceIconInactive as keyof typeof Ionicons.glyphMap,
+                label: personaConfig.navigation.workspace,
+              }
+            : route.name === 'growth'
+              ? { ...rawMeta, label: personaConfig.navigation.growth }
+              : route.name === 'index'
+                ? { ...rawMeta, label: personaConfig.navigation.today }
+                : route.name === 'tasks'
+                  ? { ...rawMeta, label: personaConfig.navigation.plan }
+                  : route.name === 'timer'
+                    ? { ...rawMeta, label: personaConfig.navigation.focus }
+                    : rawMeta;
 
         const onPress = () => {
           const event = emitter.emit({

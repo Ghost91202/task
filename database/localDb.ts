@@ -713,6 +713,11 @@ async function initTables( db: SQLite.SQLiteDatabase ): Promise<void> {
   if ( !taskCols.has( 'goal_id' ) ) await db.execAsync( 'ALTER TABLE local_study_tasks ADD COLUMN goal_id TEXT' );
   if ( !taskCols.has( 'scheduled_start' ) ) await db.execAsync( 'ALTER TABLE local_study_tasks ADD COLUMN scheduled_start TEXT' );
   if ( !taskCols.has( 'scheduled_end' ) ) await db.execAsync( 'ALTER TABLE local_study_tasks ADD COLUMN scheduled_end TEXT' );
+  await db.execAsync(`
+    CREATE INDEX IF NOT EXISTS idx_horizon_period ON local_long_term_goals(user_id, category, period_key);
+    CREATE INDEX IF NOT EXISTS idx_horizon_parent ON local_long_term_goals(user_id, parent_goal_id);
+    CREATE INDEX IF NOT EXISTS idx_horizon_goal ON local_study_tasks(user_id, goal_id);
+  `);
   if ( !taskCols.has( 'recurrence_rule' ) ) await db.execAsync( 'ALTER TABLE local_study_tasks ADD COLUMN recurrence_rule TEXT' );
 
   const legacyChanges = await db.getAllAsync<{

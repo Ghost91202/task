@@ -74,7 +74,7 @@ export function buildSmartScheduleProposal( params: {
   );
 
   const candidates = params.tasks
-    .filter( ( t ) => !t.completed_at && !t.scheduled_start )
+    .filter( ( t ) => !t.completed_at && !t.scheduled_start && !t.recurrence_rule?.startsWith("hz1:") )
     .sort( ( a, b ) => {
       const aExamBoost = a.subject_id && examSubjectIds.has( a.subject_id ) ? 1 : 0;
       const bExamBoost = b.subject_id && examSubjectIds.has( b.subject_id ) ? 1 : 0;

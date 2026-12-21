@@ -1,0 +1,9 @@
+4c1279bb7c158d36ba888cc0c635f7971259c085f1e2adf83b68c79f72616c76
+Status: ok
+17:40:28
+  * Task{83497d #611 type=standard A=10252:com.google.android.youtube U=0 visible=true visibleRequested=true mode=fullscreen translucent=false sz=1}
+      * Task{83497d #611 type=standard A=10252:com.google.android.youtube U=0 visible=true visibleRequested=true mode=fullscreen translucent=false sz=1}
+full=1
+services=2
+RequestedLayerState{SurfaceControlViewHostAdapter surface#11467 z=-1}
+RequestedLayerState{SurfaceControlViewHostAdapter surface#11016 z=-1}

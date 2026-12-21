@@ -19,3 +19,28 @@ internal object PanePolicy {
     return snapshot.targets.filterTo(mutableSetOf()) { it.name in blocked }
   }
 }
+
+// A Samsung task may disappear from the window list while its partner launches
+// and then return with the same window ID and no new state-change event.
+internal class WindowIdentity {
+  private val observations = linkedMapOf<Int,Pair<String,Long>>()
+  fun remember(id: Int, name: String, now: Long) {
+    if (id < 0 || name.isBlank()) return
+    observations.remove(id)
+    observations[id] = name to now
+    while (observations.size > 48) observations.remove(observations.keys.first())
+  }
+  fun visible(ids: Set<Int>, verified: Set<String>, now: Long): Map<Int,String> {
+    observations.entries.removeAll { (_,entry) ->
+      entry.first !in verified || now - entry.second !in 0..120_000L
+    }
+    val matches = mutableMapOf<Int,String>()
+    for (id in ids) {
+      val name = observations[id]?.first ?: continue
+      observations[id] = name to now
+      matches[id] = name
+    }
+    return matches
+  }
+  fun clear() = observations.clear()
+}

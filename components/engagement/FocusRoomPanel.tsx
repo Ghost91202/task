@@ -1,3 +1,5 @@
+import {getPostDomainRelevance,checkRoomOrGroupAccess} from '../../utils/domainAccess';
+import {requestAccess} from '../adaptive/MembershipRequests';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   StyleSheet,
@@ -103,7 +105,7 @@ function getSubjectIcon( subject?: string | null ): keyof typeof Ionicons.glyphM
 
 export function FocusRoomPanel( { userId }: FocusRoomPanelProps ) {
   const router = useRouter();
-  const { colors } = useSettingsStore();
+  const { colors,userPersona,personaSubtype,jobRole } = useSettingsStore();
 
   const [ tab, setTab ] = useState<LandingTab>( 'discover' );
   const [ searchOpen, setSearchOpen ] = useState( false );
@@ -342,10 +344,26 @@ export function FocusRoomPanel( { userId }: FocusRoomPanelProps ) {
     }
   };
 
+  function offerRequest(target:string){
+    Alert.alert('Approval required','Ask the host for permission to join this room?',[
+      {text:'Cancel',style:'cancel'},
+      {text:'Request access',onPress:()=>void requestAccess('room',target)
+        .then(()=>useToastStore.getState().show('Request sent','success'))
+        .catch(()=>useToastStore.getState().show('Request unavailable. Contact the host.','error'))}
+    ]);
+  }
   const handleJoinDiscoverable = async ( roomId: string ) => {
     setBusyRoomId( roomId );
     try {
+      const room=discoverRooms.find(r=>r.id===roomId);
+      if(room && !checkRoomOrGroupAccess({user:{persona:userPersona,subtype:personaSubtype,jobRole},
+        targetTitle:room.name,targetDescription:room.description,targetSubjectOrTag:room.subject_name,
+        isAdminOrHost:room.created_by===userId,isAlreadyApprovedMember:myRooms.some(r=>r.id===roomId)}).allowed){
+        offerRequest(roomId);
+        return;
+      }
       const { error: joinErr } = await supabase.rpc( 'join_discoverable_focus_room', { p_room_id: roomId } );
+      if(joinErr?.message.includes('Approval required')){offerRequest(roomId);return;}
       if ( joinErr ) throw joinErr;
       invalidateCachePrefix( 'world_activity', userId );
       invalidateCachePrefix( 'country_details', userId );
@@ -405,8 +423,10 @@ export function FocusRoomPanel( { userId }: FocusRoomPanelProps ) {
         ( r.host_username || '' ).toLowerCase().includes( q ) ||
         ( r.host_display_name || '' ).toLowerCase().includes( q )
       );
-    } );
-  }, [ discoverRooms, searchQuery ] );
+    } ).map(room=>({room,score:getPostDomainRelevance({persona:userPersona,subtype:personaSubtype,jobRole},
+      [room.name,room.subject_name,room.description].join(' ')).score}))
+      .sort((a,b)=>b.score-a.score).map(item=>item.room);
+  }, [ discoverRooms, searchQuery,userPersona,personaSubtype,jobRole ] );
 
   const scheduledRooms = useMemo(
     () => filteredDiscover.filter( ( r ) => r.scheduled_start_at && Date.parse( r.scheduled_start_at ) > nowMs ),

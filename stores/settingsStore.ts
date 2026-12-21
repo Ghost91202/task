@@ -10,6 +10,14 @@ import {
   type ThemeColors,
 } from '../theme/colors';
 import { applyHighContrast, EXPERIENCE_MODES, type ExperienceMode } from '../theme/experienceModes';
+import { getDefaultSubtype, inferPersonaFromLegacyMode, isSubtypeValidForPersona } from '../utils/personaEngine';
+import type {
+  AdaptiveOnboardingProfile,
+  FocusProfileKind,
+  PersonaSubtype,
+  UserPersona,
+} from '../types/adaptive';
+import type { ProfessionalJobRole, WorkStyle } from '../types/roleIntelligence';
 import type { AgeProfileId } from '../theme/ageProfiles';
 import type { AvatarId } from '../utils/avatarEngine';
 import type { MotionProfile } from '../theme/motion';
@@ -54,6 +62,18 @@ interface DisplayPreferencesPayload {
   reducedMotion: boolean;
   motionProfile: MotionProfile;
   experienceMode: ExperienceMode;
+  // Project Adaptive: Three independent personalization systems
+  userPersona: UserPersona;
+  personaSubtype: PersonaSubtype;
+  personaSelected: boolean;
+  personaPromptDismissed: boolean;
+  activeFocusProfile: FocusProfileKind;
+  onboardingProfile: AdaptiveOnboardingProfile | null;
+  // Project Adaptive 2.0: Role Intelligence
+  jobRole: ProfessionalJobRole;
+  customRoleName: string;
+  workStyle: WorkStyle;
+  secondaryInterests: string[];
   ageProfile: AgeProfileId;
   highContrastMode: boolean;
   avatarId: AvatarId;
@@ -122,6 +142,16 @@ const defaultDisplay: DisplayPreferencesPayload = {
   reducedMotion: false,
   motionProfile: 'balanced',
   experienceMode: 'student',
+  userPersona: 'student',
+  personaSubtype: 'college',
+  personaSelected: false,
+  personaPromptDismissed: false,
+  activeFocusProfile: 'study',
+  onboardingProfile: null,
+  jobRole: 'software_developer',
+  customRoleName: '',
+  workStyle: 'deep_blocks',
+  secondaryInterests: [],
   ageProfile: 'adult',
   highContrastMode: false,
   avatarId: 'zen',
@@ -207,6 +237,14 @@ interface SettingsState extends DisplayPreferencesPayload {
   toggleReducedMotion: ( userId: string ) => Promise<void>;
   setMotionProfile: ( profile: MotionProfile, userId: string ) => Promise<void>;
   setExperienceMode: ( mode: ExperienceMode, userId: string, applyDefaults?: boolean ) => Promise<void>;
+  setUserPersona: ( persona: UserPersona, userId: string, subtype?: PersonaSubtype ) => Promise<void>;
+  setPersonaSubtype: ( subtype: PersonaSubtype, userId: string ) => Promise<void>;
+  setActiveFocusProfile: ( profile: FocusProfileKind, userId: string ) => Promise<void>;
+  dismissPersonaPrompt: ( userId: string ) => Promise<void>;
+  saveOnboardingProfile: ( profile: AdaptiveOnboardingProfile, userId: string ) => Promise<void>;
+  setJobRole: ( role: ProfessionalJobRole, userId: string, customName?: string ) => Promise<void>;
+  setWorkStyle: ( style: WorkStyle, userId: string ) => Promise<void>;
+  setSecondaryInterests: ( interests: string[], userId: string ) => Promise<void>;
   setAgeProfile: ( profile: AgeProfileId, userId: string ) => Promise<void>;
   setHighContrastMode: ( enabled: boolean, userId: string ) => Promise<void>;
   setAvatarPreferences: (
@@ -286,6 +324,16 @@ function extractDisplayPayload( state: SettingsState ): DisplayPreferencesPayloa
     reducedMotion: state.reducedMotion,
     motionProfile: state.motionProfile,
     experienceMode: state.experienceMode,
+    userPersona: state.userPersona,
+    personaSubtype: state.personaSubtype,
+    personaSelected: state.personaSelected,
+    personaPromptDismissed: state.personaPromptDismissed,
+    activeFocusProfile: state.activeFocusProfile,
+    onboardingProfile: state.onboardingProfile,
+    jobRole: state.jobRole,
+    customRoleName: state.customRoleName,
+    workStyle: state.workStyle,
+    secondaryInterests: state.secondaryInterests,
     ageProfile: state.ageProfile,
     highContrastMode: state.highContrastMode,
     avatarId: state.avatarId,
@@ -410,6 +458,17 @@ export const useSettingsStore = create<SettingsState>( ( set, get ) => {
         const display: DisplayPreferencesPayload = {
           ...defaultDisplay,
           ...parsedRaw,
+          userPersona:
+            parsedRaw.userPersona === 'student' || parsedRaw.userPersona === 'professional'
+              ? parsedRaw.userPersona
+              : inferPersonaFromLegacyMode( parsedRaw.experienceMode ?? defaultDisplay.experienceMode ),
+          personaSubtype: parsedRaw.personaSubtype
+            ? parsedRaw.personaSubtype
+            : getDefaultSubtype(
+                parsedRaw.userPersona === 'student' || parsedRaw.userPersona === 'professional'
+                  ? parsedRaw.userPersona
+                  : inferPersonaFromLegacyMode( parsedRaw.experienceMode ?? defaultDisplay.experienceMode )
+              ),
           dashboardWidgets: Array.isArray( parsedRaw.dashboardWidgets ) && parsedRaw.dashboardWidgets.length > 0
             ? parsedRaw.dashboardWidgets
             : DEFAULT_DASHBOARD_WIDGETS,
@@ -552,6 +611,72 @@ export const useSettingsStore = create<SettingsState>( ( set, get ) => {
         resolvedTheme: resolved,
         colors,
       } );
+      await saveDisplay( userId, get() );
+    },
+
+    setUserPersona: async ( userPersona: UserPersona, userId: string, subtype?: PersonaSubtype ) => {
+      const currentSubtype = get().personaSubtype;
+      const nextSubtype =
+        subtype && isSubtypeValidForPersona( userPersona, subtype )
+          ? subtype
+          : isSubtypeValidForPersona( userPersona, currentSubtype )
+            ? currentSubtype
+            : getDefaultSubtype( userPersona );
+      // Intentionally preserves experienceMode, tasks, sessions, subjects, subscriptions & Taskling progression.
+      set( {
+        userPersona,
+        personaSubtype: nextSubtype,
+        personaSelected: true,
+        personaPromptDismissed: true,
+      } );
+      await saveDisplay( userId, get() );
+    },
+
+    setPersonaSubtype: async ( personaSubtype: PersonaSubtype, userId: string ) => {
+      if ( !isSubtypeValidForPersona( get().userPersona, personaSubtype ) ) return;
+      set( { personaSubtype, personaSelected: true } );
+      await saveDisplay( userId, get() );
+    },
+
+    setActiveFocusProfile: async ( activeFocusProfile: FocusProfileKind, userId: string ) => {
+      // Never silently activates Android blocking or requests permissions.
+      set( { activeFocusProfile } );
+      await saveDisplay( userId, get() );
+    },
+
+    dismissPersonaPrompt: async ( userId: string ) => {
+      set( { personaPromptDismissed: true } );
+      await saveDisplay( userId, get() );
+    },
+
+    saveOnboardingProfile: async ( onboardingProfile: AdaptiveOnboardingProfile, userId: string ) => {
+      set( {
+        onboardingProfile,
+        userPersona: onboardingProfile.persona,
+        personaSubtype: onboardingProfile.subtype,
+        activeFocusProfile: onboardingProfile.recommendedFocusProfile,
+        personaSelected: true,
+        personaPromptDismissed: true,
+      } );
+      await saveDisplay( userId, get() );
+    },
+
+    setJobRole: async ( jobRole: ProfessionalJobRole, userId: string, customName?: string ) => {
+      set( {
+        jobRole,
+        customRoleName: customName !== undefined ? customName : get().customRoleName,
+        personaSelected: true,
+      } );
+      await saveDisplay( userId, get() );
+    },
+
+    setWorkStyle: async ( workStyle: WorkStyle, userId: string ) => {
+      set( { workStyle } );
+      await saveDisplay( userId, get() );
+    },
+
+    setSecondaryInterests: async ( secondaryInterests: string[], userId: string ) => {
+      set( { secondaryInterests } );
       await saveDisplay( userId, get() );
     },
 

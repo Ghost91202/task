@@ -1,4 +1,19 @@
 import { createClient } from "@supabase/supabase-js";
+import { isAuthorizedPushRequest } from "./auth.ts";
+import {
+  buildPushMessage,
+  chunkArray,
+  collectInvalidTokens,
+  computeNextAttemptIso,
+  shouldSuppressNotification,
+  type DetailedNotificationPref,
+  type OutboxRow,
+  type QueuedPushDelivery,
+  type UserNotificationPref,
+} from "./batch.ts";
+
+const OUTBOX_BATCH_LIMIT = 200;
+const EXPO_PUSH_CHUNK_SIZE = 100;
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -13,30 +28,42 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-function isQuietHoursNow(enabled: boolean, startHHMM: string, endHHMM: string, timezone: string): boolean {
-  if (!enabled) return false;
-  const parseMins = (v: string) => {
-    const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(v);
-    return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+async function claimOutboxRows(supabase: ReturnType<typeof createClient>): Promise<{
+  rows: OutboxRow[];
+  error: string | null;
+}> {
+  const { data: claimed, error: rpcError } = await supabase.rpc("claim_notification_outbox", {
+    p_limit: OUTBOX_BATCH_LIMIT,
+  });
+
+  if (!rpcError && Array.isArray(claimed)) {
+    return { rows: claimed as OutboxRow[], error: null };
+  }
+
+  // Fallback for environments where 20261221000700_claim_notification_outbox.sql is not yet applied.
+  const { data: pendingRows, error: selectError } = await supabase
+    .from("notification_outbox")
+    .select("id,event_id,recipient_id,event_type,payload,attempts")
+    .eq("status", "pending")
+    .lte("next_attempt_at", new Date().toISOString())
+    .lt("attempts", 5)
+    .order("next_attempt_at", { ascending: true })
+    .limit(OUTBOX_BATCH_LIMIT);
+
+  if (selectError) {
+    return { rows: [], error: selectError.message };
+  }
+
+  const rows = (pendingRows ?? []) as OutboxRow[];
+  if (rows.length === 0) return { rows: [], error: null };
+
+  const ids = rows.map((row) => row.id);
+  await supabase.from("notification_outbox").update({ status: "processing" }).in("id", ids);
+
+  return {
+    rows: rows.map((row) => ({ ...row, attempts: Number(row.attempts) + 1 })),
+    error: null,
   };
-  const s = parseMins(startHHMM);
-  const e = parseMins(endHHMM);
-  if (s === null || e === null || s === e) return false;
-
-  let curMins = new Date().getUTCHours() * 60 + new Date().getUTCMinutes();
-  try {
-    const parts = new Intl.DateTimeFormat("en-GB", {
-      timeZone: timezone || "UTC",
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
-    }).formatToParts(new Date());
-    const hh = Number(parts.find((p) => p.type === "hour")?.value ?? "0");
-    const mm = Number(parts.find((p) => p.type === "minute")?.value ?? "0");
-    curMins = hh * 60 + mm;
-  } catch { }
-
-  return s > e ? curMins >= s || curMins < e : curMins >= s && curMins < e;
 }
 
 Deno.serve(async (request) => {
@@ -49,8 +76,8 @@ Deno.serve(async (request) => {
     return jsonResponse({ error: "Push delivery is not configured" }, 503);
   }
 
-  const authorization = request.headers.get("Authorization") ?? "";
-  if (!authorization.endsWith(serviceRoleKey)) {
+  const expectedSecret = Deno.env.get("PUSH_WEBHOOK_SECRET") || serviceRoleKey;
+  if (!isAuthorizedPushRequest(request.headers.get("Authorization"), expectedSecret)) {
     return jsonResponse({ error: "Unauthorized" }, 401);
   }
 
@@ -58,173 +85,182 @@ Deno.serve(async (request) => {
     auth: { persistSession: false, autoRefreshToken: false },
   });
 
-  const { data: rows, error: outboxError } = await supabase
-    .from("notification_outbox")
-    .select("id,event_id,recipient_id,event_type,payload,attempts")
-    .eq("status", "pending")
-    .lte("next_attempt_at", new Date().toISOString())
-    .lt("attempts", 5)
-    .limit(100);
+  const { rows, error: outboxError } = await claimOutboxRows(supabase);
+  if (outboxError) return jsonResponse({ error: outboxError }, 500);
+  if (rows.length === 0) {
+    return jsonResponse({ processed: 0, delivered: 0, suppressed: 0, failed: 0 });
+  }
 
-  if (outboxError) return jsonResponse({ error: outboxError.message }, 500);
+  const recipientIds = [...new Set(rows.map((row) => row.recipient_id))];
 
-  let delivered = 0;
-  let suppressed = 0;
-  let failed = 0;
+  const [
+    { data: userPrefs },
+    { data: notifPrefs },
+    { data: devices, error: deviceError },
+  ] = await Promise.all([
+    supabase
+      .from("user_preferences")
+      .select("user_id,notifications_enabled")
+      .in("user_id", recipientIds),
+    supabase
+      .from("notification_preferences")
+      .select("*")
+      .in("user_id", recipientIds),
+    supabase
+      .from("push_devices")
+      .select("user_id,push_token")
+      .in("user_id", recipientIds)
+      .eq("active", true),
+  ]);
 
-  for (const row of rows ?? []) {
+  const userPrefMap = new Map<string, UserNotificationPref>();
+  for (const pref of (userPrefs ?? []) as UserNotificationPref[]) {
+    userPrefMap.set(pref.user_id, pref);
+  }
+
+  const notifPrefMap = new Map<string, DetailedNotificationPref>();
+  for (const pref of (notifPrefs ?? []) as DetailedNotificationPref[]) {
+    notifPrefMap.set(pref.user_id, pref);
+  }
+
+  const devicesByUser = new Map<string, string[]>();
+  if (!deviceError) {
+    for (const device of (devices ?? []) as { user_id: string; push_token: string }[]) {
+      const existing = devicesByUser.get(device.user_id) ?? [];
+      existing.push(device.push_token);
+      devicesByUser.set(device.user_id, existing);
+    }
+  }
+
+  const suppressedIds: string[] = [];
+  const noDeviceIds: string[] = [];
+  const deliveries: QueuedPushDelivery[] = [];
+  const now = new Date();
+
+  for (const row of rows) {
+    const userPref = userPrefMap.get(row.recipient_id);
+    const notifPref = notifPrefMap.get(row.recipient_id);
+
+    if (shouldSuppressNotification(row.event_type, userPref, notifPref, now)) {
+      suppressedIds.push(row.id);
+      continue;
+    }
+
+    const userTokens = devicesByUser.get(row.recipient_id) ?? [];
+    if (userTokens.length === 0) {
+      noDeviceIds.push(row.id);
+      continue;
+    }
+
+    for (const token of userTokens) {
+      deliveries.push({
+        outboxId: row.id,
+        recipientId: row.recipient_id,
+        pushToken: token,
+        attempts: Number(row.attempts),
+        message: buildPushMessage(row, token, notifPref),
+      });
+    }
+  }
+
+  const nowIso = now.toISOString();
+  if (suppressedIds.length > 0) {
     await supabase
       .from("notification_outbox")
-      .update({ status: "processing", attempts: Number(row.attempts) + 1 })
-      .eq("id", row.id);
+      .update({ status: "suppressed", last_error: "Recipient notification preferences or quiet hours" })
+      .in("id", suppressedIds);
+  }
+  if (noDeviceIds.length > 0) {
+    await supabase
+      .from("notification_outbox")
+      .update({ status: "delivered", delivered_at: nowIso, last_error: null })
+      .in("id", noDeviceIds);
+  }
 
-    const [
-      { data: userPref },
-      { data: notifPref },
-      { data: devices, error: deviceError },
-    ] = await Promise.all([
-      supabase.from("user_preferences").select("notifications_enabled").eq("user_id", row.recipient_id).maybeSingle(),
-      supabase.from("notification_preferences").select("*").eq("user_id", row.recipient_id).maybeSingle(),
-      supabase.from("push_devices").select("push_token").eq("user_id", row.recipient_id).eq("active", true),
-    ]);
+  const deliveredIds = new Set<string>();
+  const failedRows = new Map<string, { attempts: number; error: string }>();
+  const invalidTokensByUser = new Map<string, Set<string>>();
 
-    const isMsgEvent =
-      row.event_type === "dm_message" ||
-      row.event_type === "group_message" ||
-      row.event_type === "message_reply" ||
-      row.event_type === "message_accepted";
-    const isMsgReqEvent = row.event_type === "message_request";
-    const isMentionEvent = row.event_type === "mention";
-
-    const categorySuppressed =
-      userPref?.notifications_enabled === false ||
-      (notifPref &&
-        ((row.event_type.includes("room") && notifPref.study_rooms_enabled === false) ||
-          (row.event_type.includes("group") && !isMsgEvent && notifPref.groups_enabled === false) ||
-          (row.event_type.includes("achievement") && notifPref.achievements_enabled === false) ||
-          (isMsgEvent && notifPref.messages_enabled === false) ||
-          (isMsgReqEvent && notifPref.message_requests_enabled === false) ||
-          (isMentionEvent && notifPref.mentions_enabled === false) ||
-          (!row.event_type.includes("room") &&
-            !row.event_type.includes("group") &&
-            !row.event_type.includes("achievement") &&
-            !isMsgEvent &&
-            !isMsgReqEvent &&
-            !isMentionEvent &&
-            notifPref.social_enabled === false))) ||
-      (notifPref &&
-        isQuietHoursNow(
-          Boolean(notifPref.quiet_hours_enabled),
-          notifPref.quiet_hours_start ?? "22:00",
-          notifPref.quiet_hours_end ?? "07:00",
-          notifPref.timezone ?? "UTC"
-        ));
-
-    if (categorySuppressed) {
-      await supabase
-        .from("notification_outbox")
-        .update({ status: "suppressed", last_error: "Recipient notification preferences or quiet hours" })
-        .eq("id", row.id);
-      suppressed++;
-      continue;
-    }
-
-    if (deviceError || !devices?.length) {
-      await supabase
-        .from("notification_outbox")
-        .update({ status: "delivered", delivered_at: new Date().toISOString() })
-        .eq("id", row.id);
-      continue;
-    }
-
-    const payload = row.payload as { title?: string; body?: string; entity_type?: string; entity_id?: string };
-    const privacyMode = notifPref?.preview_privacy ?? "hide_sensitive";
-
-    const pushTitle = privacyMode === "generic" ? "7ask" : payload.title ?? "7ask notification";
-    const pushBody =
-      privacyMode === "generic"
-        ? isMsgEvent || isMsgReqEvent
-          ? "You have a new message."
-          : "Open 7ask to view your activity."
-        : privacyMode === "hide_sensitive" &&
-            (payload.entity_type === "journal" ||
-              payload.entity_type === "group" ||
-              payload.entity_type === "conversation")
-          ? isMsgEvent
-            ? "New message"
-            : "Open 7ask to view this private study update."
-          : payload.body ?? "Open 7ask for the latest update.";
-
-    const threadId =
-      payload.entity_type === "conversation" && payload.entity_id
-        ? `conv_${payload.entity_id}`
-        : undefined;
-
-    const messages = devices.map((device) => ({
-      to: device.push_token,
-      sound: "default",
-      title: pushTitle,
-      body: pushBody,
-      channelId: isMsgEvent || isMsgReqEvent ? "messages" : "default",
-      categoryId: isMsgEvent ? "7ask_direct_message" : undefined,
-      ...(threadId ? { threadId, collapseId: threadId } : {}),
-      data: {
-        eventId: row.event_id,
-        kind: row.event_type,
-        entityType: payload.entity_type ?? null,
-        entityId: payload.entity_id ?? null,
-      },
-    }));
-
+  for (const batch of chunkArray(deliveries, EXPO_PUSH_CHUNK_SIZE)) {
     try {
       const response = await fetch("https://exp.host/--/api/v2/push/send", {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify(messages),
+        body: JSON.stringify(batch.map((item) => item.message)),
       });
 
-      if (!response.ok) throw new Error(`Expo Push HTTP ${response.status}`);
+      if (!response.ok) {
+        throw new Error(`Expo Push HTTP ${response.status}`);
+      }
+
       const receipt = await response.json();
       const receiptEntries = Array.isArray(receipt.data) ? receipt.data : [];
 
-      const invalidTokens: string[] = [];
-      receiptEntries.forEach((entry: { status?: string; details?: { error?: string } }, index: number) => {
-        if (
-          entry.status === "error" &&
-          ["DeviceNotRegistered", "InvalidCredentials"].includes(entry.details?.error ?? "") &&
-          devices[index]?.push_token
-        ) {
-          invalidTokens.push(devices[index].push_token);
-        }
-      });
-
-      if (invalidTokens.length > 0) {
-        await supabase
-          .from("push_devices")
-          .update({ active: false })
-          .eq("user_id", row.recipient_id)
-          .in("push_token", invalidTokens);
+      for (const invalid of collectInvalidTokens(receiptEntries, batch)) {
+        const tokens = invalidTokensByUser.get(invalid.recipientId) ?? new Set<string>();
+        tokens.add(invalid.pushToken);
+        invalidTokensByUser.set(invalid.recipientId, tokens);
       }
 
-      await supabase
-        .from("notification_outbox")
-        .update({ status: "delivered", delivered_at: new Date().toISOString(), last_error: null })
-        .eq("id", row.id);
-      delivered++;
+      for (const item of batch) {
+        deliveredIds.add(item.outboxId);
+      }
     } catch (error) {
-      const attempts = Number(row.attempts) + 1;
-      const delayMs = Math.min(60_000 * Math.pow(2, attempts), 60 * 60 * 1000);
-      await supabase
-        .from("notification_outbox")
-        .update({
-          status: attempts >= 5 ? "failed" : "pending",
-          next_attempt_at: new Date(Date.now() + delayMs).toISOString(),
-          last_error: error instanceof Error ? error.message : "Push delivery failed",
-        })
-        .eq("id", row.id);
-      failed++;
+      const message = error instanceof Error ? error.message : "Push delivery failed";
+      for (const item of batch) {
+        if (!deliveredIds.has(item.outboxId)) {
+          failedRows.set(item.outboxId, { attempts: item.attempts, error: message });
+        }
+      }
     }
   }
 
-  return jsonResponse({ processed: delivered + suppressed + failed, delivered, suppressed, failed });
+  // Ensure rows that partially succeeded on another device are marked delivered, not retried.
+  for (const id of deliveredIds) {
+    failedRows.delete(id);
+  }
+
+  if (invalidTokensByUser.size > 0) {
+    await Promise.all(
+      Array.from(invalidTokensByUser.entries()).map(([userId, tokens]) =>
+        supabase
+          .from("push_devices")
+          .update({ active: false })
+          .eq("user_id", userId)
+          .in("push_token", [...tokens]),
+      ),
+    );
+  }
+
+  if (deliveredIds.size > 0) {
+    await supabase
+      .from("notification_outbox")
+      .update({ status: "delivered", delivered_at: new Date().toISOString(), last_error: null })
+      .in("id", [...deliveredIds]);
+  }
+
+  if (failedRows.size > 0) {
+    const nowMs = Date.now();
+    await Promise.all(
+      Array.from(failedRows.entries()).map(([id, info]) =>
+        supabase
+          .from("notification_outbox")
+          .update({
+            status: info.attempts >= 5 ? "failed" : "pending",
+            attempts: info.attempts,
+            next_attempt_at: computeNextAttemptIso(info.attempts, nowMs),
+            last_error: info.error,
+          })
+          .eq("id", id),
+      ),
+    );
+  }
+
+  return jsonResponse({
+    processed: deliveredIds.size + noDeviceIds.length + suppressedIds.length + failedRows.size,
+    delivered: deliveredIds.size + noDeviceIds.length,
+    suppressed: suppressedIds.length,
+    failed: failedRows.size,
+    batches: Math.ceil(deliveries.length / EXPO_PUSH_CHUNK_SIZE),
+  });
 });

@@ -1,3 +1,5 @@
+import { creditSession, type WorkLink } from '../utils/workLedger';
+import { updateAdaptiveData } from '../repositories/adaptiveRepository';
 import {activity} from '../utils/companionEvents';
 import { tagSession } from '../repositories/studySpaces';
 import { create } from 'zustand';
@@ -41,7 +43,7 @@ interface TimerStoreState extends PersistedTimerState {
   selectTask: ( taskId: string | null ) => void;
   setNotes: ( notes: string ) => void;
   setStrictFocusEnabled: ( enabled: boolean, owner: string ) => Promise<void>;
-  startTimer: ( userId: string ) => Promise<void>;
+  startTimer: ( userId: string, workLink?: WorkLink ) => Promise<void>;
   pauseTimer: () => Promise<void>;
   resumeTimer: () => Promise<void>;
   extendSession: ( extraMinutes?: number ) => Promise<void>;
@@ -279,9 +281,14 @@ export const useTimerStore = create<TimerStoreState>( ( set, get ) => ( {
     await storage.setStrictFocusEnabled( enabled, owner );
   },
 
-  startTimer: async ( userId: string ) => {
+  startTimer: async ( userId: string, workLink?: WorkLink ) => {
     if ( resetInFlight || get().status !== 'idle' || sessionCompletionInFlight ) return;
-    const { durationSeconds, mode, selectedSubjectId, selectedTaskId, keepAwakeEnabled, hapticsEnabled, notes, strictFocusEnabled } = get();
+    if (workLink && workLink.owner !== userId) return;
+    const professional = useSettingsStore.getState().userPersona === 'professional';
+    if (workLink && !professional) return;
+    const selectedSubjectId = professional ? null : get().selectedSubjectId;
+    const selectedTaskId = professional ? null : get().selectedTaskId;
+    const { durationSeconds, mode, keepAwakeEnabled, hapticsEnabled, notes, strictFocusEnabled } = get();
 
     if ( hapticsEnabled ) {
       Haptics.notificationAsync( Haptics.NotificationFeedbackType.Success ).catch( () => { } );
@@ -302,6 +309,7 @@ export const useTimerStore = create<TimerStoreState>( ( set, get ) => ( {
     activity(userId,'FOCUS_STARTED',sessionId,durationSeconds / 60);
     void tagSession(userId, sessionId, nowMs).catch(() => {});
     const newState: TimerState = {
+      workLink: workLink ?? null,
       userId,
       status: 'running',
       mode,
@@ -321,6 +329,7 @@ export const useTimerStore = create<TimerStoreState>( ( set, get ) => ( {
 
     set( {
       ...newState,
+      selectedSubjectId,
       elapsedSeconds: 0,
     } );
     useAvatarStore.getState().dispatch( { type: 'focus_started' }, true );
@@ -583,10 +592,11 @@ export const useTimerStore = create<TimerStoreState>( ( set, get ) => ( {
         } );
         await activeSessionPersistence;
         void useStudyStore.getState().onSessionCompleted( sessionData, useAuthStore.getState().user?.daily_goal_minutes ?? 120 );
+        const link = get().workLink;
         await sessionRepository.saveCompletedSession(
           sessionData,
           useAuthStore.getState().user?.daily_goal_minutes ?? 120
-        ).catch( ( error: unknown ) => {
+        ).then(() => link && updateAdaptiveData(link.owner, d => creditSession(d,link,sessionData))).catch( ( error: unknown ) => {
           console.error( '[Timer] Could not save completed session:', error );
         } );
         void checkAutoHabits( userId );
@@ -787,10 +797,12 @@ export const useTimerStore = create<TimerStoreState>( ( set, get ) => ( {
         } );
         useAvatarStore.getState().dispatch({ type: 'focus_completed' });
         void useStudyStore.getState().onSessionCompleted( sessionData, dailyGoalMinutes );
+        const link = get().workLink;
         void activeSessionPersistence.then( () => sessionRepository.saveCompletedSession(
           sessionData,
           dailyGoalMinutes
         ) )
+          .then(() => link && updateAdaptiveData(link.owner, d => creditSession(d,link,sessionData)))
           .then( () => checkAutoHabits( sessionData.user_id ) )
           .catch( ( error: unknown ) => {
             console.error( '[Timer] Could not save completed session:', error );

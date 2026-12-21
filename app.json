@@ -72,7 +72,8 @@
         }
       ],
       "expo-sharing",
-      "./plugins/withDigitalWellbeing"
+      "./plugins/withDigitalWellbeing",
+      "expo-secure-store"
     ],
     "extra": {
       "eas": {

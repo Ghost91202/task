@@ -48,6 +48,7 @@ function withDigitalWellbeing(config) {
     const manifest = mod.modResults;
     const application =
       AndroidConfig.Manifest.getMainApplicationOrThrow(manifest);
+    application.$["android:allowBackup"] = "false";
     const queries = manifest.manifest.queries ?? [];
     const hasCategoryQuery = (categoryName) =>
       queries.some((query) =>

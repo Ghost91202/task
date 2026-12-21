@@ -1,3 +1,4 @@
+import { useWorkspaceIdentity } from '../../hooks/useWorkspaceIdentity';
 import { CompanionAvatar } from '../../components/avatar/CompanionAvatar';
 import React, { useCallback, useState } from 'react';
 import {
@@ -38,6 +39,7 @@ import { isSupabaseConfigured, supabase } from '../../services/supabase/client';
 import { useAuthStore } from '../../stores/authStore';
 import { useNotificationStore } from '../../stores/notificationStore';
 import { useSettingsStore } from '../../stores/settingsStore';
+import { getVocabulary } from '../../utils/roleIntelligence';
 import { useStudyStore } from '../../stores/studyStore';
 import { fetchWithCache, invalidateCachePrefix } from '../../utils/queryCache';
 import { formatMinutes, stripMarkdownPreview, toWholeFocusMinutes } from '../../utils/timeUtils';
@@ -45,7 +47,7 @@ import { computeBloomGrowthStage } from '../../utils/avatarEngine';
 import { BorderRadius, Spacing, TouchTarget } from '../../theme/spacing';
 import { Typography } from '../../theme/typography';
 import type { DailyStatistic, LearningNote, StudyPlan, StudyTask } from '../../types';
-import type { EditableSocialProfile, SocialPost } from '../../types/social';
+import type { SocialPost } from '../../types/social';
 import type { VisibleStudyStatus } from '../../types/messaging';
 
 type ProfileSection = 'overview' | 'posts' | 'achievements' | 'journals' | 'plans';
@@ -66,15 +68,21 @@ function getBadgeVectorIcon(type: string): keyof typeof Ionicons.glyphMap {
 }
 
 export default function ProfileScreen() {
+  const owner = useAuthStore(s => s.user?.id);
+  return <AccountProfile key={owner ?? 'guest_user'} />;
+}
+
+function AccountProfile() {
   const router = useRouter();
   const { user, isGuest } = useAuthStore();
-  const { colors, avatarEnabled, avatarId } = useSettingsStore();
+  const { colors, avatarEnabled, avatarId, userPersona, jobRole } = useSettingsStore();
+  const vocab = getVocabulary(userPersona, jobRole);
   const currentStreak = useStudyStore(s => s.currentStreak);
   const { unreadCount, refresh: refreshNotifications } = useNotificationStore();
 
   const userId = user?.id || 'guest_user';
   const [section, setSection] = useState<ProfileSection>('overview');
-  const [socialProfile, setSocialProfile] = useState<EditableSocialProfile | null>(null);
+  const {socialProfile, displayName, username} = useWorkspaceIdentity();
   const [followersCount, setFollowersCount] = useState(0);
   const [followingCount, setFollowingCount] = useState(0);
   const [friendsCount, setFriendsCount] = useState(0);
@@ -170,10 +178,6 @@ export default function ProfileScreen() {
   useFocusEffect(useCallback(() => {
     if (isGuest || !isSupabaseConfigured) return;
     let current = true;
-    void fetchWithCache({
-      userId, namespace: 'own_profile', staleTimeMs: 300_000,
-      fetcher: () => socialProfileRepository.getOwnEditableProfile(userId),
-    }).then(result => { if (current) setSocialProfile(result.data); }).catch(() => {});
     void socialProfileRepository.getConnectionsOverview(userId).then(connections => {
       if (!current) return;
       setFollowersCount(connections.followers.length);
@@ -188,8 +192,6 @@ export default function ProfileScreen() {
     return () => { current = false; };
   }, [isGuest, refreshNotifications, userId]));
 
-  const displayName = socialProfile?.display_name || user?.display_name || 'Guest Scholar';
-  const username = socialProfile?.username || user?.username || null;
   const avatarUrl = socialProfile?.avatar_url || user?.avatar_url || null;
   const bio = socialProfile?.bio || null;
   const xpIntoLevel = totalXp % 500;
@@ -356,7 +358,7 @@ export default function ProfileScreen() {
               {!isGuest && (
                 <TouchableOpacity onPress={() => setStatusOpen(true)} style={{ alignSelf: 'flex-start', marginTop: 6, paddingHorizontal: 10, paddingVertical: 4, borderRadius: BorderRadius.full, backgroundColor: colors.surfaceSecondary }}>
                   <Text style={{ color: colors.textSecondary, fontSize: 11.5, fontWeight: '600' }} numberOfLines={1}>
-                    {formatStudyStatusLabel(myStatus) || '+ Set study status'}
+                    {formatStudyStatusLabel(myStatus) || vocab.statusActionLabel}
                   </Text>
                 </TouchableOpacity>
               )}
@@ -524,12 +526,12 @@ export default function ProfileScreen() {
 
             <View style={[styles.levelStrip, { backgroundColor: colors.surface, borderColor: colors.borderSubtle }]}>
               <Text style={[styles.levelTitle, { color: colors.text, marginBottom: Spacing.xs }]}>
-                30-Day Study Consistency
+                {vocab.consistencyTitle}
               </Text>
               <HeatmapChart stats={dailyStats} />
             </View>
 
-            <Text style={[styles.sectionTitle, { color: colors.text }]}>Study journey</Text>
+            <Text style={[styles.sectionTitle, { color: colors.text }]}>{vocab.journeyHeading}</Text>
             <View style={{ backgroundColor: colors.surface, borderRadius: BorderRadius.xl, paddingHorizontal: Spacing.md }}>
               <ListRow
                 icon="analytics-outline"
@@ -539,13 +541,13 @@ export default function ProfileScreen() {
               />
               <ListRow
                 icon="sparkles-outline"
-                title="Weekly study recap"
+                title={vocab.recapTitle}
                 subtitle="Summary, comparison & shareable report card"
                 onPress={() => router.push('/insights/weekly-recap' as never)}
               />
               <ListRow
                 icon="compass-outline"
-                title="Study passport"
+                title={vocab.passportTitle}
                 subtitle="All earned milestones & public showcase selection"
                 onPress={() => router.push('/profile/passport' as never)}
               />
@@ -557,13 +559,13 @@ export default function ProfileScreen() {
               />
               <ListRow
                 icon="create-outline"
-                title="Study journal"
+                title={vocab.journalTitle}
                 subtitle="Open private writing in Learn"
                 onPress={() => router.push('/learn/journal' as never)}
               />
               <ListRow
                 icon="today-outline"
-                title="Study planner"
+                title={vocab.plannerTitle}
                 subtitle="Open canonical agenda & goals"
                 onPress={() => router.push('/planner' as never)}
                 showDivider={false}
@@ -577,8 +579,8 @@ export default function ProfileScreen() {
             {isGuest ? (
               <EmptyState
                 icon="✍️"
-                title="Sign In to Share Study Updates"
-                description="Your published thoughts, study reflections, and verified achievements appear here."
+                title={vocab.shareEmptyTitle}
+                description={vocab.shareEmptyDesc}
                 actionLabel="Sign In"
                 onAction={() => router.push('/(auth)/login')}
               />
@@ -882,7 +884,7 @@ export default function ProfileScreen() {
             {plans.length === 0 ? (
               <EmptyState
                 icon="🗺️"
-                title="No Study Plans Yet"
+                title={vocab.emptyPlanTitle}
                 description="Turn big goals into structured milestone roadmaps."
                 actionLabel="Create Plan"
                 onAction={() => router.push('/planner' as never)}

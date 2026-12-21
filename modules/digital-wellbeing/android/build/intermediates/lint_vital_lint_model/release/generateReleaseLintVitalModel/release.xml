@@ -10,9 +10,9 @@
   <buildFeatures/>
   <sourceProviders>
     <sourceProvider
-        manifests="src/main/AndroidManifest.xml"
-        javaDirectories="src/main/java:src/release/java:src/main/kotlin:src/release/kotlin"
-        resDirectories="src/main/res:src/release/res"
+        manifests="src/windows/AndroidManifest.xml"
+        javaDirectories="src/main/java:src/windows/java:src/release/java:src/main/kotlin:src/release/kotlin"
+        resDirectories="src/main/res:src/windows/res:src/release/res"
         assetsDirectories="src/main/assets:src/release/assets"
         keepRulesDirectories="src/main/keepRules:src/release/keepRules"
         aarKeepRulesDirectories="src/main/aarKeepRules:src/release/aarKeepRules"/>

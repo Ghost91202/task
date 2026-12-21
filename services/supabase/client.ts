@@ -1,5 +1,20 @@
 import { createClient } from '@supabase/supabase-js';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as SecureStore from 'expo-secure-store';
+import { Platform } from 'react-native';
+import { createMigratingSecureStorage } from './secureAuthStorage';
+
+const authStorage =
+  Platform.OS === 'web'
+    ? AsyncStorage
+    : createMigratingSecureStorage({
+        secure: {
+          getItem: (key) => SecureStore.getItemAsync(key),
+          setItem: (key, value) => SecureStore.setItemAsync(key, value),
+          removeItem: (key) => SecureStore.deleteItemAsync(key),
+        },
+        legacy: AsyncStorage,
+      });
 
 const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL?.trim() ?? '';
 const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY?.trim() ?? '';
@@ -63,7 +78,7 @@ export const supabase = createClient(
     global: __DEV__ ? { fetch: tracedFetch } : {},
     db: { timeout: 15_000 },
     auth: {
-      storage: AsyncStorage,
+      storage: authStorage,
       autoRefreshToken: true,
       persistSession: true,
       detectSessionInUrl: false,

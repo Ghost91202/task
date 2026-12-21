@@ -6,4 +6,5 @@ expo.modules.digitalwellbeing.digital-wellbeing-release-4 /Users/zarvis/Download
 expo.modules.digitalwellbeing.digital-wellbeing-release-5 /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/build/intermediates/packaged_res/release/packageReleaseResources
 expo.modules.digitalwellbeing.digital-wellbeing-main-6 /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/main/res
 expo.modules.digitalwellbeing.digital-wellbeing-release-7 /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/release/res
-gradleHome-0 /Users/zarvis/.gradle
+expo.modules.digitalwellbeing.digital-wellbeing-windows-8 /Users/zarvis/Downloads/projects/task/modules/digital-wellbeing/android/src/windows/res
+gradleHome-0 /private/tmp/fortress-intel-gradle

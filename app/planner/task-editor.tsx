@@ -1,6 +1,8 @@
+import {ScheduleFields} from '../../components/planner/ScheduleFields';
+import {freshSchedule,validDay,deadline,encodeSchedule,decodeSchedule,validate,type Schedule} from '../../utils/horizon';
 import React, { useEffect, useMemo, useState } from 'react';
 import { StyleSheet, TouchableOpacity, View } from 'react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { AppText as Text } from '../../components/ui/AppText';
 import { Button } from '../../components/ui/Button';
@@ -33,8 +35,15 @@ const PRIORITIES: { id: StudyPriority; label: string }[] = [
 ];
 
 export default function TaskEditorScreen() {
-  const { id, parentTaskId, planId: initialPlanId, subjectId: initialSubjectId } = useLocalSearchParams<{
+  const professional=useSettingsStore(s=>s.userPersona==='professional');
+  const {id}=useLocalSearchParams<{id?:string}>();
+  if(professional)return <Redirect href={id?'/(tabs)/tasks':'/adaptive/professional?tab=board&compose=1'}/>;
+  return <StudyTaskEditor/>;
+}
+function StudyTaskEditor() {
+  const { id, planDay,parentTaskId, planId: initialPlanId, subjectId: initialSubjectId } = useLocalSearchParams<{
     id?: string;
+    planDay?: string;
     parentTaskId?: string;
     planId?: string;
     subjectId?: string;
@@ -52,6 +61,8 @@ export default function TaskEditorScreen() {
   const [ planId, setPlanId ] = useState<string | null>( initialPlanId || null );
   const [ subjectId, setSubjectId ] = useState<string | null>( initialSubjectId || null );
   const [ dueDate, setDueDate ] = useState<string | null>( null );
+  const [schedule,setSchedule]=useState<Schedule|undefined>(()=>!id&&planDay&&validDay(planDay)?freshSchedule(planDay,30):undefined);
+  const [goal,setGoal]=useState<string|null>(null);
   const [ priority, setPriority ] = useState<StudyPriority>( 2 );
   const [ estimatedMinutes, setEstimatedMinutes ] = useState( 30 );
   const [ subjectPickerOpen, setSubjectPickerOpen ] = useState( false );
@@ -115,6 +126,7 @@ export default function TaskEditorScreen() {
         const found = loadedTasks.find( ( t ) => t.id === id );
         if ( found ) {
           setLoadedTask( found );
+          setSchedule(decodeSchedule(found.recurrence_rule));setGoal(found.goal_id??null);
           setTitle( found.title );
           setDetails( found.details ?? '' );
           setPlanId( found.plan_id );
@@ -144,23 +156,27 @@ export default function TaskEditorScreen() {
     setTitleError( null );
     setSaving( true );
     try {
+      if(schedule)validate(schedule);
+      const due=schedule?deadline(schedule):dueDate;
+      const dueAt=due?due+'T23:59:59':null;
+      const rule=schedule?encodeSchedule({...schedule,revision:schedule.revision+1}):loadedTask?.recurrence_rule??null;
       if ( loadedTask ) {
         await learningRepository.updateTask( userId, loadedTask.id, {
           title: title.trim(),
           details: details.trim() || null,
           plan_id: planId,
           subject_id: subjectId,
-          due_at: dueDate,
+          due_at: dueAt,goal_id:goal,recurrence_rule:rule,
           priority,
-          estimated_minutes: estimatedMinutes,
+          estimated_minutes: schedule?Math.min(1440,schedule.total):estimatedMinutes,
         } );
-        await saveTaskReminderConfig( loadedTask.id, dueDate ? reminderOffsets : [] );
+        await saveTaskReminderConfig( loadedTask.id, due ? reminderOffsets : [] );
         void scheduleLearningReminder(
           'task',
           loadedTask.id,
           userId,
           title.trim(),
-          dueDate,
+          dueAt,
           { subjectName: selectedSubject?.name ?? null }
         );
         useToastStore.getState().show( 'Study task updated.', 'success' );
@@ -171,17 +187,17 @@ export default function TaskEditorScreen() {
           planId,
           parentTaskId: parentTaskId || null,
           subjectId,
-          dueAt: dueDate ? `${ dueDate }T23:59:59` : null,
+          dueAt,goalId:goal,recurrenceRule:rule,
           priority,
-          estimatedMinutes,
+          estimatedMinutes:schedule?Math.min(1440,schedule.total):estimatedMinutes,
         } );
-        await saveTaskReminderConfig( created.id, dueDate ? reminderOffsets : [] );
+        await saveTaskReminderConfig( created.id, due ? reminderOffsets : [] );
         void scheduleLearningReminder(
           'task',
           created.id,
           userId,
           title.trim(),
-          dueDate ? `${ dueDate }T09:00:00` : null,
+          dueAt,
           { subjectName: selectedSubject?.name ?? null }
         );
         useToastStore.getState().show( 'Study task added.', 'success' );
@@ -238,14 +254,15 @@ export default function TaskEditorScreen() {
         </TouchableOpacity>
       </View>
 
-      <DatePickerField
+      <ScheduleFields owner={userId} professional={false} goal={goal} link={setGoal} day={dueDate} estimate={estimatedMinutes} value={schedule} change={setSchedule}/>
+      {!schedule&&<DatePickerField
         label="Due Date"
         value={dueDate}
         onChange={setDueDate}
         placeholder="Today, Tomorrow, or pick a date"
-      />
+      />}
 
-      <DurationPickerField
+      {!schedule&&<DurationPickerField
         label="Duration"
         minutes={estimatedMinutes}
         onChange={setEstimatedMinutes}
@@ -253,7 +270,7 @@ export default function TaskEditorScreen() {
         step={5}
         min={5}
         max={360}
-      />
+      />}
 
       <View style={styles.section}>
         <Text style={[ styles.label, { color: colors.textSecondary } ]}>Priority</Text>
@@ -316,7 +333,7 @@ export default function TaskEditorScreen() {
             </View>
           )}
 
-          {dueDate ? (
+          {(schedule?deadline(schedule):dueDate) ? (
             <View style={styles.section}>
               <Text style={[ styles.label, { color: colors.textSecondary } ]}>Reminders</Text>
               <View style={styles.chipWrap}>
